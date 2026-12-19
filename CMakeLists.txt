@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(Osmium
+    VERSION 0.1.0
+    DESCRIPTION "A GPU-rendered code editor built on Slag"
+    LANGUAGES CXX C) # C: SDL3 is a C library built from source
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+# Settings every Osmium target shares (spec §11): C++23, no exceptions,
+# no RTTI, warnings on. Linked by every module instead of repeating them.
+add_library(osmium_options INTERFACE)
+target_compile_features(osmium_options INTERFACE cxx_std_23)
+if(MSVC)
+    target_compile_options(osmium_options INTERFACE /W4 /EHs-c- /GR- /utf-8)
+    target_compile_definitions(osmium_options INTERFACE _HAS_EXCEPTIONS=0)
+else()
+    # -Wno-missing-field-initializers: Slag's descriptor structs are meant to
+    # be filled with designated initializers that name only what differs from
+    # the defaults, which GCC would otherwise warn about.
+    target_compile_options(osmium_options INTERFACE
+        -Wall -Wextra -Wshadow -Wno-missing-field-initializers -fno-exceptions -fno-rtti)
+endif()
+
+# Third-party code: Slag and SDL3, pinned (spec §4.1, §12.2).
+include(OsmiumDependencies)
+
+# Modules, lowest layer first (spec §6.3). Each one is a static library
+# that may only link the ones above it in this list.
+add_subdirectory(src/core)
+add_subdirectory(src/platform)
+add_subdirectory(src/render)
+add_subdirectory(src/app)

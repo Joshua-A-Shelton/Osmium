@@ -1,0 +1,843 @@
+# Osmium — Specification
+
+**Status:** Draft 6 (2026-12-19).
+
+**How to read this spec.** Only items marked **Decided** (with a date)
+are settled. Everything else, including architecture described in plain
+prose, is a **proposal** until the owner decides it. **Every
+architectural decision goes to the owner first**: data structures,
+threading, module layout, protocols, file formats, and any algorithm
+with design impact. Items marked **[Open]** are known questions; §15
+lists both what's decided and what's still open. Names of types, files
+and modules are placeholders until confirmed.
+
+Osmium is a code editor / lightweight IDE written in C++, rendered on the
+GPU through [Slag](https://github.com/Joshua-A-Shelton/Slag). It talks to
+language servers (LSP) and debug adapters (DAP) so that new languages can
+be added without changing the editor, and it supports plugins.
+
+It is also a learning project: the owner will read, walk through and debug
+all of it by hand. That shapes the code style as much as the goals do (§11).
+
+---
+
+## 1. Goals
+
+In priority order. When two goals conflict, the earlier one wins unless the
+owner decides otherwise.
+
+1. **Fast.** The editor never makes the user wait for work they didn't ask
+   for.
+2. **Low memory.** It uses memory in proportion to what is open, not to
+   what *might* be opened.
+3. **User friendly.** It works well with no configuration, and its features
+   can be found without reading documentation.
+
+Goals are only useful if they can be checked, so each has budgets. They
+are measured on the reference machine (the owner's Linux desktop) in a
+release build, and checked again before each milestone closes (§13).
+
+| Goal | Budget (initial; revise with data) |
+|---|---|
+| Fast | Cold start to an interactive window with a file shown: **< 200 ms** |
+| Fast | Keypress to the changed pixels on screen: **< 1 frame** at the display rate (no extra frame of latency added by Osmium) |
+| Fast | Open a 100 MB file: interactive in **< 500 ms**; a 1 GB file opens and scrolls smoothly |
+| Fast | No UI-thread stall over **8 ms** from LSP, DAP, plugins, file I/O or search: all of those are asynchronous |
+| Fast | Idle CPU: **~0 %**. Nothing redraws unless something changed (input, a blinking caret, an animation, new data) |
+| Low memory | Idle with one small file open: **< 60 MB** resident (the editor process; language servers, debug adapters and plugin hosts are counted separately). GPU driver overhead is measured separately and tracked |
+| Low memory | Opening a file costs roughly its size once, not several times over (no full UTF-16 copy, no per-line objects) |
+| User friendly | C++ and C# work after installing their language servers, with no Osmium configuration |
+| User friendly | Every command is reachable from the command palette, with its keybinding shown next to it |
+
+Budgets are a starting point, not a promise. If one turns out to be
+unrealistic (e.g. the Vulkan driver's own footprint), the budget is revised
+in a decision note rather than quietly missed.
+
+## 2. Non-goals
+
+- Not a web-technology editor: no browser engine, no JavaScript runtime.
+- Not a full Visual Studio / CLion replacement in v1: no visual designers,
+  profilers, refactoring engines of its own, or project-system wizards.
+  Language intelligence comes from language servers.
+- No remote development (SSH / containers) in v1.
+- No built-in AI features in v1. They can arrive later as plugins.
+- No notebooks, no rich-text or WYSIWYG editing.
+- Not a game-engine editor; Crucible has its own.
+
+## 3. Platforms
+
+| Platform | Priority | Graphics (through Slag) | Windowing (through SDL3) |
+|---|---|---|---|
+| Linux x64 | Primary | Vulkan | Wayland, X11 |
+| Windows 10/11 x64 | Secondary | D3D12 (Vulkan also compiled in) | Win32 |
+| macOS 26+, Apple silicon | Future | Metal (Slag 2.0) | Cocoa |
+
+- ARM64 must compile (it becomes supported with macOS). No 32-bit, no
+  big-endian, no x86-only code without a portable fallback.
+- Compilers: GCC 14+, Clang 18+, current MSVC. (Slag accepts GCC 13 and Clang 17, but Osmium is C++23 and uses `<print>` and `std::expected`, §11.)
+- **GPU baseline is inherited from Slag:** Vulkan 1.4 with
+  `VK_EXT_descriptor_heap` (Mesa 26.2+, NVIDIA 610+, recent AMD), D3D12
+  with Enhanced Barriers and Shader Model 6.8. **Accepted (2026-12-19):**
+  Osmium is the owner's personal editor and always runs on machines that
+  meet this baseline. There is no fallback renderer; on unsupported
+  hardware Osmium reports why (through Slag's debug callback) and exits.
+
+## 4. Licensing and dependencies
+
+Osmium is licensed under **zlib**.
+
+Dependencies must be permissive: zlib preferred, MIT/BSD/Apache-2.0
+acceptable. No copyleft (GPL, LGPL, MPL), no paid licenses. Every
+shipped dependency's notice goes in `licenses/`.
+
+**Rule: every dependency is cleared with the owner first, without
+exception.** That covers libraries linked into Osmium, header-only
+libraries, vendored or copied code, build-time tools, and test-only
+libraries. Being listed in §4.1 as *proposed* is not approval. Each
+approval is recorded in a decision note with the dependency's license and
+the reason it was accepted.
+
+The aim is few dependencies. The rule of thumb: depend on a library when
+the problem is a *domain of its own* that would take months to get right
+(font rasterization, text shaping, cross-platform windows and IME); write
+it ourselves when it's a contained problem that's also worth learning
+(JSON, the text buffer, the terminal emulator, the UI).
+
+### 4.1 Proposed dependency list
+
+| Dependency | License | Use | Status |
+|---|---|---|---|
+| Slag (`metal` branch) | zlib | GPU abstraction | Required by the owner |
+| SDL3 | zlib | Windows, input, IME, clipboard, DPI, display info | Approved (2026-12-19) |
+| FreeType | FTL (BSD-style; credit in documentation). FreeType is dual-licensed; we use the FTL, never the GPL option | Glyph rasterization | On hold until the text-rendering evaluation (§10.4) |
+| HarfBuzz | Old MIT | Text shaping (ligatures, combining marks, complex scripts); can also supply glyph outlines | On hold until §10.4 |
+| msdfgen (core only) | MIT | Multi-channel signed distance field generation | Candidate in §10.4 |
+| .NET runtime and SDK | MIT | Runs the plugin host (§9.3); the SDK builds it. Not linked into the editor | **Approved (2026-12-19)** |
+| doctest | MIT | Tests only, never shipped | **Approved (2026-12-19)** |
+| Slang | Apache-2.0 with LLVM exception | Build-time shader compiler (as in Slag), never shipped | **Approved (2026-12-19)** |
+| One bundled monospace font | SIL OFL | Default editor font | **Approved (2026-12-19)** in principle; the specific font is chosen at M1 |
+
+**Fonts. Decided (2026-12-19):** Osmium bundles one OFL-licensed coding
+font (e.g. JetBrains Mono), so it looks the same everywhere out of the
+box. OFL only requires that modified versions of the font file stay
+under OFL; Osmium's code is unaffected. Users can also pick any installed
+font, which Osmium finds with its **own scan** of the standard font
+folders (no fontconfig).
+
+### 4.2 Written in-house (no dependency)
+
+JSON (LSP, DAP, settings), the text buffer, the UI toolkit, the terminal
+emulator (VT parser and screen grid), the regex engine used for search,
+process spawning and pipes, PTYs (`forkpty`/`posix_openpt` on Linux,
+ConPTY on Windows), file watching (inotify, `ReadDirectoryChangesW`,
+FSEvents later), syntax lexers for the built-in languages, and the
+plugin IPC.
+
+### 4.3 External programs (spawned, never linked or bundled)
+
+Language servers (clangd; a C# server, §8.2), debug adapters (lldb-dap,
+gdb's DAP mode, netcoredbg), shells, and build tools. Osmium only starts
+them as separate processes, so their licenses don't affect Osmium's. We
+don't redistribute them in v1. We find them on `PATH` or through settings,
+and say clearly how to install one when it's missing.
+
+## 5. Features
+
+### 5.1 v1 (the 1.0 release)
+
+**Editing**
+- Open, edit and save files of any size (§7); UTF-8 primary; detect
+  UTF-16 (BOM) and convert; preserve line endings and the final newline.
+- Unlimited undo/redo with sensible grouping; multiple cursors and
+  selections; column (box) selection.
+- Find/replace in file (literal, whole word, case, regex); find in files
+  across the workspace.
+- Auto-indent, bracket matching, auto-closing pairs, comment toggle.
+- Syntax highlighting (§8.4), with semantic highlighting from the
+  language server layered on top.
+- Tabs, split panes (horizontal/vertical), minimap (**Decided
+  2026-12-19:** in v1, part of M3).
+
+**Workspace**
+- Open a folder as the workspace; file tree with create, rename, delete
+  (to the OS trash), and live updates from the file watcher.
+- Fuzzy file finder (quick open), recent files and workspaces.
+- Respect `.gitignore` in the tree and in search (our own parser for the
+  pattern syntax).
+
+**Language intelligence (LSP)**
+- Diagnostics, completion, hover, signature help, go to
+  definition/declaration/implementation/references, document and
+  workspace symbols, rename, code actions, formatting, semantic tokens,
+  inlay hints.
+- C++ (clangd) and C# working out of the box once their servers are
+  installed.
+- Any other language added through configuration (server command + file
+  patterns + lexer), which is how the owner's own language gets support.
+
+**Integrated terminal**
+- One or more terminal panels running the user's shell in a PTY.
+- xterm-compatible enough for shells, editors (vim, less), and colored
+  build output: our own VT parser, 256-color and truecolor, alternate
+  screen, scrollback, mouse reporting, bracketed paste.
+
+**Build and run tasks**
+- Tasks defined per workspace (command, arguments, working directory,
+  environment), with auto-detected presets for CMake (`CMakePresets.json`)
+  and `dotnet`.
+- Output in a panel; compiler errors parsed (GCC/Clang/MSVC/`dotnet`
+  formats) into a Problems list, clickable to the source location.
+
+**Debugger (DAP)**
+- Launch and attach; breakpoints (line, conditional, logpoints); step
+  in/over/out, continue, pause; call stack, threads, variables, watch
+  expressions, debug console.
+- Adapters: lldb-dap or gdb (C++), netcoredbg (C#). Configured per
+  workspace with launch configurations.
+
+**Plugins** (§9)
+- Plugins in a separate host process, so a crash can't take down the
+  editor; language to be decided (§9.3).
+
+**Usability**
+- Command palette listing every command with its keybinding.
+- Keybindings are remappable, with defaults that follow common
+  conventions (Ctrl+S, Ctrl+P, Ctrl+Shift+P, F12, ...), so users coming
+  from other editors feel at home.
+- Light and dark themes, and user themes.
+- Settings in a readable file with defaults documented inline; a settings
+  UI later (§5.2).
+- Session restore: open files, cursor positions, layout, unsaved changes
+  (hot exit).
+- Per-monitor DPI scaling; font and UI zoom.
+- Notifications for problems (server not found, server crashed, plugin
+  crashed), each saying what to do about it.
+
+### 5.2 After v1 (not designed yet, but not ruled out)
+
+Settings UI, git integration (status in the tree, diff view, blame),
+macOS, plugin panels (§9.5), accessibility through screen
+readers (§14, R4), remote development, snippet support, a more complete
+Vim mode, multiple windows.
+
+## 6. Architecture
+
+### 6.1 Processes
+
+```
+ ┌───────────────────────── osmium (editor process) ─────────────────────────┐
+ │  main thread: SDL events → input → editor model → UI → Slag rendering     │
+ │  I/O thread(s): pipes to child processes, file watching                   │
+ │  worker pool: file loading, search, indexing, syntax lexing               │
+ └───────┬──────────────┬───────────────┬─────────────────┬──────────────────┘
+         │ JSON-RPC     │ DAP (JSON)    │ plugin IPC      │ PTY
+   language servers  debug adapters  osmium-plugin-host  shells / tasks
+   (clangd, ...)     (lldb-dap, ...)  (loads plugins)
+```
+
+Everything that can crash, hang, or be slow and isn't the editor's own
+core (language servers, debug adapters, plugins, shells) runs in another
+process. The editor keeps working when any of them dies, and offers to
+restart it.
+
+### 6.2 Threads
+
+**Decided (2026-12-19).**
+
+- **Main thread.** Owns SDL, the editor model, the UI and all Slag
+  submissions. It never blocks on I/O or on another process. It sleeps in
+  `SDL_WaitEvent` when there's nothing to do.
+- **I/O thread(s).** Read and write the child-process pipes, parse
+  JSON-RPC messages into typed messages, and post them to the main thread
+  (which is woken with `SDL_PushEvent`, safe to call from any thread).
+  **One I/O thread per child process**: with only a handful of children,
+  that is simpler to follow than one thread multiplexing every pipe
+  (`epoll` / overlapped I/O). Revisit only if the number of children
+  grows.
+- **Worker pool.** A small fixed pool (CPU count − 1, at least 1) for
+  file loads, search, lexing large files and similar work. Jobs operate on
+  immutable rope snapshots (§7), so they need no locks on text.
+
+Ownership rule: the main thread owns mutable editor state. Other threads
+get immutable snapshots or messages, and hand results back by message.
+No shared mutable state between threads beyond the message queues. That
+keeps the threading debuggable by hand.
+
+### 6.3 Modules
+
+**Decided (2026-12-19):** one repository, one CMake project. Each module
+is a static library with a narrow interface; dependencies point downward
+only, and CMake's target links enforce it. A module's library is created
+only when a milestone first needs it (M0: `core`, `platform`, `render`,
+`app`). Osmium has no public API, so headers sit next to their sources
+(`src/buffer/Rope.h`, placeholder); tests live in `tests/`. Module names
+below are placeholders.
+
+```
+app            main(), startup, wiring
+  ├─ editor    views, cursors, commands, keymaps, settings, themes
+  ├─ workspace file tree, file watcher, search, tasks, .gitignore
+  ├─ lsp       LSP client: lifecycle, capabilities, requests, document sync
+  ├─ dap       DAP client: sessions, breakpoints, stack, variables
+  ├─ terminal  PTY session, VT parser, screen grid, scrollback
+  ├─ plugin    editor side of the plugin API; IPC; host supervision
+  ├─ ui        layout, widgets, input routing, focus, drawing commands
+  ├─ text      font reading, shaping, glyph cache, text layout (§10.4)
+  ├─ render    2D renderer on Slag: quads, glyphs, clip rects, atlases
+  ├─ buffer    text storage (§7), line index, edits, undo, snapshots, encodings
+  ├─ platform  SDL3 wrapper, processes, pipes, PTYs, file system, paths
+  └─ core      strings/UTF-8, JSON, logging, assertions, memory accounting
+osmium-plugin-host   separate executable: loads plugins, speaks plugin IPC
+```
+
+`buffer`, `core` and the protocol parts of `lsp`/`dap`/`terminal` never
+touch SDL or Slag, so they can be unit-tested without a window or a GPU.
+
+## 7. Text buffer
+
+The buffer is the heart of the editor, and the main lever on both speed
+and memory.
+
+**Decided (2026-12-19): a persistent B-tree rope.**
+
+- Text lives in **leaves** holding chunks of UTF-8. **Internal nodes**
+  have many children and record a summary of everything below them (at
+  least the byte count and the newline count). A 1 GB file is only a few
+  levels deep.
+- **Persistent:** nodes are never modified once built. An edit copies
+  only the path from the root to the changed leaf and shares the rest;
+  the old root stays valid. Nodes are freed through thread-safe reference
+  counts when no version uses them any more. This gives:
+  - **snapshots for free**: a snapshot is a pointer to a root;
+  - **lock-free reading from other threads**: workers, LSP sync and the
+    plugin IPC read their snapshot while editing continues;
+  - **simple undo**: a past version is a past root.
+- Chosen over a piece table because it stays compact over long editing
+  sessions (memory ≈ the current text plus a few percent), reads in
+  contiguous chunks (fast lexing, search and drawing), and makes
+  snapshots and threading straightforward. Its cost: opening a file
+  copies it into leaves, and a file needs about its own size in memory
+  (see §7.2). The same family of structure is used by Zed, Helix and
+  Lapce.
+
+Details still to decide (proposals):
+
+- Leaf size around **1 KB** and branching factor around **8–16**, set
+  by measurement.
+- A leaf never splits a UTF-8 sequence or a CRLF pair across a boundary.
+- What else the node summaries record (e.g. UTF-16 counts, if LSP
+  servers that need them turn out to be common).
+- How undo groups versions (by time, by kind of action) and how many it
+  keeps.
+
+Requirements the rope must meet:
+
+- Edits anywhere in the file in O(log n), whatever the file size.
+- Offset ↔ line/column lookups in O(log n) (internal nodes cache byte and
+  newline counts).
+- Content stored as **UTF-8**: no per-line objects, no second copy in
+  another encoding.
+- Cheap immutable **snapshots** that other threads can read (workers, LSP
+  sync, plugin IPC) without locks.
+- Undo/redo with sensible grouping.
+- Large files (§1's 100 MB and 1 GB budgets): see §7.2.
+
+### 7.2 Large files **[Open]**
+
+A rope normally loads the whole file into its leaves, so a 1 GB file
+needs about 1 GB of memory. Two options:
+
+- **Relax the budget:** files are loaded fully; §1's 1 GB target becomes
+  "opens and scrolls smoothly, using about its size in memory".
+- **Hybrid leaves:** a leaf may point into a memory-mapped copy of the
+  file until it's edited. Low memory for huge files, but more complexity,
+  and the usual mapping hazards (the file changing underneath us on
+  Linux, file locking on Windows).
+
+Proposal: load files fully for now (M2), and decide before 1.0 whether
+huge files are common enough to justify the hybrid.
+
+### 7.3 Positions (proposal)
+
+Positions inside Osmium are byte offsets. LSP positions are
+(line, character), where "character" defaults to UTF-16 code units.
+Osmium asks for UTF-8 position encoding (LSP 3.17
+`general.positionEncodings`), which clangd supports, and converts to
+UTF-16 per line for servers that don't.
+
+## 8. Language support
+
+### 8.1 LSP client
+
+- Our own JSON parser/writer and a hand-written subset of LSP 3.17 types:
+  only the messages we use, as plain structs with explicit parse/write
+  functions. No code generation, so the code can be read and stepped
+  through.
+- Incremental document sync (`didChange` with ranges), which comes
+  directly from the buffer's edit stream.
+- Requests can be cancelled (`$/cancelRequest`) and are versioned:
+  results for a stale document version are discarded.
+- The server's capabilities decide which UI features appear.
+- One server instance per (language, workspace root). Crash → notify →
+  restart with backoff, and stop after repeated crashes.
+
+### 8.2 Language configuration
+
+A language is data, not code:
+
+```jsonc
+// placeholder format (see §10.2)
+"languages": {
+  "cpp": {
+    "files": ["*.cpp", "*.cc", "*.h", "*.hpp", "*.inl"],
+    "server": { "command": "clangd", "args": ["--background-index"] },
+    "lexer": "cpp",
+    "comment": { "line": "//", "block": ["/*", "*/"] },
+    "pairs": ["()", "[]", "{}", "\"\"", "''"]
+  }
+}
+```
+
+- **C++:** clangd (reads `compile_commands.json`; Osmium offers to turn
+  on `CMAKE_EXPORT_COMPILE_COMMANDS` for CMake projects).
+- **C#:** **Decided (2026-12-19):** Roslyn's language server
+  (`Microsoft.CodeAnalysis.LanguageServer`, MIT source, the most
+  complete) is the default. It needs a few non-standard messages (such as
+  opening a solution or project), which Osmium implements. Other servers
+  (csharp-ls, OmniSharp) still work through configuration.
+- **The owner's language:** gets a language entry, a lexer definition,
+  and its own LSP server. Nothing in Osmium is specific to C++ or C#
+  beyond default configuration and task presets.
+
+### 8.3 Debug adapters (DAP)
+
+The same pattern as LSP: our own client for the subset of DAP we use,
+adapters spawned as processes and configured per language. Debugging the
+owner's language later needs only a DAP adapter for it.
+
+### 8.4 Syntax highlighting
+
+Highlighting must be instant (before any server has started) and must not
+need a server at all. **[Open — deferred]** Two options:
+
+- **(a) In-house lexers.** A small, data-driven lexer format (keywords,
+  string/comment/number rules, nesting states) with incremental
+  re-lexing from the edited line onward. No dependency, easy to
+  understand, and easy to write one for a new language. Less precise
+  than a parser; semantic tokens from LSP fill in the rest.
+- **(b) Tree-sitter** (MIT). Real incremental parsing, great precision,
+  and it also gives folding and structural selection. But it's a sizable
+  C dependency, each grammar is a generated C file of its own (most MIT,
+  each to be checked), and the owner's language would need a grammar
+  written in JavaScript to generate it.
+
+**Status (2026-12-19):** the owner deferred this decision. M5 starts
+with (a), the cheaper one to try; tree-sitter is revisited later. Either
+way, **LSP semantic tokens** are layered on top: they come from the real
+compiler, so they stay correct when a language gains new syntax and the
+first-pass highlighter lags behind. Trade-offs as discussed: an
+outdated lexer mis-colors a token, while an outdated tree-sitter grammar
+can mis-color a whole block; tree-sitter gives structure (folding,
+outline, selection) without a server, while lexers need no dependency,
+use less memory, and are trivial to write for the owner's language.
+
+## 9. Plugins
+
+### 9.1 Requirements
+
+From the owner:
+
+- A plugin should not be able to crash the editor, if that can be
+  avoided.
+- Plugins should run as fast as possible.
+- Preferably, a plugin is written once and runs on every platform without
+  being compiled (or recompiled) per platform. That's a preference, not a
+  hard requirement, and it trades against speed: the aim is a happy
+  medium.
+- WebAssembly is not an option.
+
+Two separate questions follow from that: **where** plugin code runs
+(isolation, §9.2) and **what** it's written in (§9.3).
+
+### 9.2 Isolation: plugins run in a separate host process
+
+Whatever the language, plugins are loaded by **`osmium-plugin-host`**
+(placeholder), a separate process, not by the editor:
+
+- If a plugin crashes, it takes down the host, not the editor. The editor
+  notices, tells the user which plugin was running, restarts the host,
+  and disables a plugin that keeps crashing.
+- The editor **never waits** on a plugin. Every plugin request has a
+  deadline; a late answer is dropped (with a warning that names the
+  plugin), never a frozen UI.
+- To keep process crossings rare, the host keeps its **own copy of every
+  open document**, kept in sync with incremental edits (the same edit
+  stream LSP uses). A plugin reading the document is a local call, not a
+  round trip.
+- Plugin code runs at the full speed of its language inside the host. The
+  only isolation cost is latency per message (tens of microseconds over a
+  pipe or shared memory), which is fine for everything plugins do in v1.
+- **Decided (2026-12-19):** one shared host for all plugins by default
+  (the .NET runtime is loaded once); a plugin marked `isolated`
+  (placeholder) gets a host of its own, so its crashes affect only
+  itself.
+
+This is the model VS Code uses with its extension host. Because the
+editor talks to the host only through a message protocol, the host
+itself can be built around any language runtime, without changing the
+editor.
+
+### 9.3 Plugin language: .NET (C#)
+
+**Decided (2026-12-19): plugins are written in C# and run on .NET, in the
+out-of-process host, with an optional native tier for later.** The
+options that were considered are kept below for the record.
+
+Write-once-run-everywhere without WebAssembly means a portable form of
+code run by a VM, ideally one with a JIT so it gets close to native speed.
+
+| Option | Write once, run anywhere | Speed | Memory (host) | Size / dependency | Notes |
+|---|---|---|---|---|---|
+| **Native C ABI** | No: compiled per platform | Native | ~1–5 MB | None | Any language with a C FFI (C, C++, Rust, Zig, the owner's language later) |
+| **Lua 5.4** (MIT) | Yes (source) | Interpreted: fine for event handlers, slow for heavy loops | ~1–3 MB | ~300 KB of C, easy to embed and read | Small, simple, and a well-known embedding API |
+| **LuaJIT** (MIT) | Yes (source) | JIT: close to native for most code; very fast FFI to C | ~2–5 MB | ~1 MB, C + assembly per CPU | Lua 5.1 dialect; distributed as rolling releases rather than versions; JIT on x64 and ARM64 (incl. macOS) |
+| **.NET / C#** (MIT) | Yes (compiled IL) | JIT with tiered compilation: close to native | ~30–60 MB | The .NET runtime, installed or bundled (tens of MB) | The owner already uses C# (Crucible), and C# is one of Osmium's own target languages. Startup of the host ~100–200 ms, off the editor's critical path |
+| **QuickJS** (MIT) | Yes (source) | Interpreted, slower than LuaJIT | ~2–5 MB | ~1 MB of C | JavaScript |
+| **The owner's language** | Depends on its design (needs a portable bytecode/VM, or a native C FFI) | Depends | Depends | None external | The long-term ideal; not available for v1 |
+
+Whatever is chosen, the editor-side protocol stays the same, and a
+**native C ABI tier can exist alongside** a portable language, for the
+rare plugin that needs native speed and is willing to ship per-platform
+binaries.
+
+**Why .NET.** C# is one of the owner's most-used languages and one of
+Osmium's own target languages. Plugins are compiled once to IL and run on
+every platform, and tiered JIT compilation brings them close to native
+speed. Lightweight editors rarely use .NET, mostly for reasons that don't
+apply here. .NET was Windows-only when most of them chose a plugin
+language. Embedding its runtime in C++ is harder than embedding Lua, and
+the out-of-process design means we don't embed it. And a broad audience
+would have to install a large runtime, while this is a personal editor
+whose owner has .NET installed anyway. IDEs often use managed runtimes:
+Visual Studio (whose newer extension model runs .NET extensions out of
+process, as here), Rider/ReSharper, and the JVM-based IDEs.
+
+**How it works.**
+- `osmium-plugin-host` is an ordinary **C# console application**, started
+  by the editor as a child process and connected over a pipe (§9.4). The
+  editor never hosts the .NET runtime itself, so the editor stays pure
+  C++ and the host is plain C#, debuggable with normal .NET tools.
+- The host starts **lazily, in the background**, and only if plugins are
+  installed. It is not on the editor's startup path, and with no plugins
+  it costs no memory at all. Its memory (roughly 20–60 MB) is counted
+  against the host process, not the editor's budget in §1.
+- Each plugin is loaded into its own **collectible
+  `AssemblyLoadContext`**, so it can be unloaded and reloaded (hot reload
+  during plugin development) without restarting the host.
+- The host runs on the JIT, not NativeAOT: NativeAOT can't load plugin
+  assemblies at run time.
+- Plugin authors reference a small API assembly (`Osmium.Plugins`,
+  placeholder) that wraps the IPC protocol in ordinary C# types and
+  events.
+- Target: the current .NET LTS release at the time M10 starts **[confirm
+  then]**.
+
+**Native tier (later).** The editor-side protocol doesn't care what
+language the host is written in. A native host loading C-ABI shared
+libraries can be added later, for plugins that need native speed and are
+willing to ship per-platform binaries. This is also the route for plugins
+written in the owner's own language, which compiles to native code
+through LLVM and so can't run on .NET directly.
+
+### 9.4 IPC
+
+A binary message protocol over a pipe, with a shared-memory ring buffer
+added later if pipe throughput turns out to matter. Messages are
+versioned; the editor and the host check the protocol version on
+connect.
+
+### 9.5 What plugins can do in v1
+
+- Register commands (listed in the palette) and default keybindings.
+- Read documents; propose edits (applied by the editor as one undo step).
+- Add decorations (highlights, underlines, inline text, gutter icons) and
+  diagnostics.
+- Add status-bar items and show notifications.
+- Contribute languages: lexers, language configuration, server commands.
+- Subscribe to events (open, save, change, cursor move, ...).
+
+Plugins can't draw arbitrary UI in v1. Plugin panels (with a declarative
+widget description sent over IPC) come later.
+
+### 9.6 API stability
+
+The plugin API is versioned from day one. New functions and messages are
+appended; existing ones never change meaning. Before 1.0 the API may
+break between minor versions.
+
+## 10. User interface
+
+### 10.1 UI toolkit
+
+Our own, built on the `render` and `text` modules.
+
+**Decided (2026-12-19): retained mode.** A persistent tree of widgets
+with layout and dirty tracking. Only what changed is laid out and
+redrawn, and frames still happen only on events. A retained tree also
+makes screen-reader support (R4) much easier later, since the platform
+accessibility APIs expect a persistent tree. The widget set, layout
+model, and event routing are design decisions still to come.
+
+### 10.2 Settings and themes
+
+- User settings, workspace settings (in `.osmium/`, placeholder) and
+  defaults, layered in that order.
+- **Decided (2026-12-19):** **JSON with comments** (and trailing
+  commas), sharing the JSON parser needed for LSP and DAP.
+- Themes are settings files of the same format. Light and dark ship
+  built-in.
+
+### 10.3 Rendering
+
+**Decided (2026-12-19): full redraw, with geometry cached by the UI.**
+
+- A frame is drawn only when something changed (input, caret blink, an
+  animation, new data). Otherwise the main thread sleeps.
+- Each frame redraws the **whole window**. The retained UI (§10.1) keeps
+  each widget's quads and rebuilds them only for widgets marked dirty, so
+  the CPU work is proportional to what changed. The GPU cost of a full
+  redraw is small (a 4K screen of text is ~30k quads, ~1 MB of instance
+  data). Redrawing only damaged regions was rejected: Slag's swapchain
+  images don't keep their contents, so it would need an offscreen copy of
+  the window and region tracking.
+- **One pipeline draws instanced quads.** Each instance carries its
+  rectangle, texture coordinates, color, clip rectangle, and a kind
+  (solid, glyph, image, rounded rectangle; placeholders). Textures,
+  including glyph atlases, are found through Slag's bindless resource
+  heap by index, so one or a few draw calls cover a frame.
+- **Latency:** FIFO present mode (vsync), 2 swapchain images, and a
+  maximum frame latency of 1 where the device supports it (Slag's
+  `frameLatency` capability), so a keypress shows up in the next frame.
+- How the glyph atlas is filled is the subject of §10.4.
+- Shaders are written in Slang and compiled at build time with Slag's
+  `slag_add_shader`.
+- Per-monitor DPI: handled by the glyph approach chosen in §10.4.
+
+### 10.4 Text rendering evaluation (MSDF first) **[Open]**
+
+The owner wants to evaluate **MSDF** (multi-channel signed distance
+fields) before committing to FreeType and HarfBuzz. Text rendering breaks
+down into three separate problems, and MSDF only answers one of them:
+
+| Problem | What it means | Options |
+|---|---|---|
+| **1. Reading the font** | Parse the font file: map characters to glyphs (`cmap`), get advances (`hmtx`), get glyph outlines (`glyf` for TrueType, `CFF`/`CFF2` for OpenType-CFF) | FreeType; HarfBuzz (it can draw outlines too, through its `hb-draw` API); or our own parser |
+| **2. Shaping** | Turn a run of characters into positioned glyphs: ligatures (`->` in Fira Code), combining accents, kerning, right-to-left and complex scripts | HarfBuzz; or our own simple shaper (one character → one glyph, plus optional ligatures read from the font's `GSUB` table) |
+| **3. Rasterizing** | Turn outlines into pixels on screen | FreeType (coverage, with hinting); our own coverage rasterizer; **MSDF** (msdfgen, or our own generator), rendered by a shader |
+
+**What MSDF offers.** One atlas, generated once per font, serves every size
+and DPI: zooming, scaling and per-monitor DPI changes cost nothing, and
+corners stay sharp at large sizes. The shader that draws it is small.
+
+**What to check.** Distance fields store a smoothed shape. At typical code
+sizes (11–16 px on a ~96 DPI display) text can look softer than hinted,
+coverage-rasterized text, with thin strokes and small details (the dot in
+`i`, the gaps in `e`) losing contrast. On high-DPI displays the difference
+mostly disappears. Color emoji (bitmap or layered color fonts) can't be
+MSDF and need a plain bitmap path regardless.
+
+**Evaluation (spike, before M1 closes).**
+1. A minimal font reader of our own: `cmap`, `hmtx`, `glyf` outlines
+   (TrueType only to start). This is needed by every no-FreeType option,
+   and it's a contained, well-documented piece of learning.
+2. Render the same screen of code three ways, side by side, at 11, 13, 16
+   and 24 px, and at 1× and 2× scale:
+   - (a) MSDF (msdfgen's core, MIT, which takes outlines we supply and
+     needs no FreeType; **to be approved** before the spike uses it, or
+     our own generator),
+   - (b) our own exact-coverage rasterizer at the target pixel size (no
+     hinting),
+   - (c) FreeType with light hinting, as the reference (**to be
+     approved** for the spike only).
+3. Measure atlas memory, glyph generation time, and frame time for each.
+4. The owner judges the visual quality on their own displays, and we
+   record the result as a decision.
+
+**Likely outcomes:** MSDF alone; coverage at small sizes with MSDF for
+large or zoomed text (both built from the same outlines); or FreeType.
+Shaping is decided separately: for a monospace code editor in
+Latin-script languages, our own simple shaper may be enough, with
+HarfBuzz reserved for when ligatures or complex scripts are wanted.
+
+## 11. Code style and conventions
+
+The owner reads and debugs all of the code, so code is written to be read.
+
+- **C++23. Decided (2026-12-19).** Slag stays on C++20; Osmium uses
+  C++23 for `std::expected` (below), and may use other C++23 features
+  that GCC, Clang and MSVC all support. Namespace `osmium`.
+- **Readable over clever.** No template metaprogramming beyond the
+  basics, no macro-generated code where a plain function will do, no
+  hidden control flow. Prefer straightforward structs and functions.
+- **Debuggable.** Debug builds that are fast to build and fast enough to
+  use. Data structures that a debugger can show (std types, or our own
+  with GDB pretty-printers / a `.natvis` file).
+- **Standard library allowed** (it isn't a dependency). Our own containers
+  only where measured need justifies them (the text buffer, arenas).
+- **Errors. Decided (2026-12-19):** like Slag, no exceptions and no RTTI
+  (`-fno-exceptions -fno-rtti`, `/EHs-c- /GR-`); fallible functions
+  return **`std::expected<T, Error>`** (**Decided 2026-12-19**), where
+  `Error` (placeholder) holds an error code and a message (e.g. which
+  file, and the OS error text). Results are `[[nodiscard]]`. (Applies to the C++ code; the C# plugin host uses .NET's
+  normal exceptions.)
+- **Memory accounting.** Large allocations are tagged by subsystem
+  (buffers, glyph atlas, LSP, ...) so a debug overlay can show where the
+  memory went. That's what makes the low-memory goal checkable.
+- **Naming. Decided (2026-12-19):** as in Slag and Crucible: namespace
+  `osmium`, PascalCase types, camelCase functions and variables, no `m_`,
+  `PascalCase.h/.cpp` files, lowercase folders.
+- **Formatting:** `.clang-format` in the repo root (start from Slag's).
+- **C#. Decided (2026-12-19):** as in Crucible: standard .NET
+  conventions, root namespace `Osmium`, PascalCase types, members and
+  files, `_camelCase` private fields, file-scoped namespaces, nullable
+  reference types on; `.editorconfig` is authoritative and checked by
+  `dotnet format`.
+- Comments explain *why*, not *what*.
+- Design decisions are recorded as short notes in `docs/decisions/`, as
+  in Slag and Crucible.
+
+## 12. Build, Slag tracking, and testing
+
+### 12.1 Build
+
+- Osmium is a two-language repository: C++ for the editor, C# for the
+  plugin host and the plugin API assembly. CMake drives both (the C#
+  projects are built with `dotnet build` from CMake). A build without the
+  .NET SDK still produces a working editor, just without plugin support.
+- CMake with presets (`debug`, `release`) and Ninja, output in
+  `build/<preset>/`.
+- Dependencies are fetched at configure time with `FetchContent`, pinned
+  by tag or commit and SHA-256.
+- Windows uses the D3D12 Agility SDK through Slag's export macro, which
+  ships `D3D12Core.dll` next to the executable.
+
+### 12.2 Tracking Slag's `metal` branch
+
+- Osmium pins Slag to a **specific commit on `metal`**, never the moving
+  branch head. Updating Slag is a deliberate commit in Osmium.
+- The pin lives in `cmake/OsmiumDependencies.cmake`: currently
+  `bd29bf9` ("Time render graph passes on the GPU (ADR 0075)"), fetched
+  with git, so the commit hash itself verifies the content.
+- During development, `FETCHCONTENT_SOURCE_DIR_SLAG` points at the local
+  checkout (`~/Claude/Slag`), so Slag changes can be tried in Osmium
+  before they are pushed. The `local-debug` and `local-release` presets
+  in `CMakeUserPresets.json` (machine-local, not committed) set it.
+- When `metal` is merged into `master` (Slag 2.0), Osmium switches its
+  pin to the corresponding `master` commit or release tag. This is
+  tracked as open item 16 in §15.2 and checked at each milestone.
+
+### 12.3 Testing
+
+- doctest unit tests for everything that doesn't need a window: buffer
+  (including randomized edit sequences checked against a naive string
+  model), JSON, LSP/DAP message parsing, VT parser, lexers, `.gitignore`
+  matching, settings layering.
+- Protocol tests against scripted fake servers (an LSP "server" that
+  replays recorded conversations).
+- Performance benchmarks for the budgets in §1, run by hand before each
+  milestone closes.
+- Visual tests (screenshot comparison) later.
+
+## 13. Milestones
+
+Each milestone is small enough to walk through in full. The order puts a
+usable editor as early as possible.
+
+| # | Milestone | Done when |
+|---|---|---|
+| M0 | Skeleton | CMake project, Slag + SDL3 fetched; a window that clears to a color through Slag on Linux; redraws only on events. **Done 2026-12-19** (see below) |
+| M1 | Text on screen | Own font reader; text-rendering evaluation (§10.4) decided; glyph atlas; a read-only view of a file with scrolling |
+| M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests |
+| M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar |
+| M4 | Workspace | File tree, file watcher, quick open, find in file and in files, `.gitignore` |
+| M5 | Highlighting | Lexer format, C++ and C# lexers, incremental re-lexing |
+| M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C# |
+| M7 | Terminal | PTY, VT parser, terminal panel |
+| M8 | Tasks | Task definitions, CMake and dotnet presets, problem matchers |
+| M9 | Debugger | DAP client, breakpoints, stepping, variables, debug console |
+| M10 | Plugins | C# plugin host and API assembly (§9.3), IPC, crash recovery, hot reload, an example plugin |
+| M11 | Windows | Feature parity on Windows (D3D12), installer **[Open]** |
+| 1.0 | Release | Budgets met, docs written, licenses collected |
+
+**M0 results (2026-12-19, release build, RX 7900 XT, Mesa 26.3, Wayland):**
+idle CPU 0 (no ticks over 4 s); resident memory 49 MB, of which 5 MB is
+Osmium's own heap and 44 MB is mapped shared libraries, mostly the GPU
+driver; executable 3.5 MB. Startup time is not measured yet.
+
+Windows builds are kept compiling from M0 on, even though parity comes
+at M11, so platform assumptions don't creep in unnoticed.
+
+## 14. Risks
+
+- **R1 — GPU baseline.** *Closed (2026-12-19):* accepted as-is, no
+  fallback renderer (§3).
+- **R2 — Slag is changing.** The `metal` branch is in active development
+  and pre-1.0 releases may break the API. Pinning (§12.2) contains this.
+- **R3 — Scope.** v1 includes an editor, LSP, a terminal, tasks, a
+  debugger and plugins. Each is a project on its own. Milestones keep the
+  editor usable early; any milestone can move after 1.0 if needed.
+- **R4 — Accessibility.** A custom GPU-rendered UI is invisible to screen
+  readers unless we implement the platform accessibility APIs (AT-SPI on
+  Linux, UI Automation on Windows) ourselves. Not planned for v1;
+  user-friendly includes this eventually. The retained widget tree
+  (§10.1) maps onto these APIs naturally.
+- **R5 — IME and text input.** Complex input (CJK IME, dead keys) depends
+  on SDL3's support on each platform, Wayland especially. Tested early
+  (M2).
+
+## 15. Decisions
+
+### 15.1 Decided
+
+| Decision | Section | Date |
+|---|---|---|
+| Goals: fast, low memory, user friendly | §1 | 2026-12-19 |
+| Built on Slag, tracking the `metal` branch; C++ | §12.2 | 2026-12-19 |
+| Linux primary, Windows secondary, macOS later | §3 | 2026-12-19 |
+| GPU baseline accepted, no fallback renderer | §3 | 2026-12-19 |
+| Osmium is zlib-licensed; permissive dependencies only, each cleared with the owner first | §4 | 2026-12-19 |
+| SDL3 for the platform layer | §4.1 | 2026-12-19 |
+| Approved dependencies: SDL3, .NET runtime/SDK, doctest, Slang, one bundled OFL font | §4.1 | 2026-12-19 |
+| Fonts: one bundled OFL font + system fonts via our own scan | §4.1 | 2026-12-19 |
+| v1 scope: LSP editing, file tree/projects, terminal, tasks, DAP debugger, plugins, minimap | §5.1 | 2026-12-19 |
+| C# default language server: Roslyn LanguageServer | §8.2 | 2026-12-19 |
+| Text buffer: persistent B-tree rope | §7 | 2026-12-19 |
+| Plugins: C# on .NET in an out-of-process host; shared host + `isolated` flag; native tier later | §9 | 2026-12-19 |
+| UI toolkit: our own, retained mode | §10.1 | 2026-12-19 |
+| Settings, keybindings, themes: JSON with comments | §10.2 | 2026-12-19 |
+| C++: no exceptions, no RTTI | §11 | 2026-12-19 |
+| Naming: as in Slag and Crucible (C++ and C#) | §11 | 2026-12-19 |
+| Threads: main thread owns state; one I/O thread per child; worker pool; only snapshots and messages shared | §6.2 | 2026-12-19 |
+| Modules: one static library per module, created as needed; headers next to sources | §6.3 | 2026-12-19 |
+| Rendering: on demand; full redraw with UI-cached geometry; one instanced-quad pipeline, bindless textures | §10.3 | 2026-12-19 |
+| C++23; errors as `std::expected<T, Error>` | §11 | 2026-12-19 |
+
+### 15.2 Open
+
+| # | Question | Section | Status / proposal |
+|---|---|---|---|
+| 1 | Rope details: leaf size, branching, summaries, undo grouping | §7 | Proposals in §7; measure in M2 |
+| 2 | Large files: relax the 1 GB budget or hybrid memory-mapped leaves | §7.2 | Load fully for now; decide before 1.0 |
+| 3 | Text rendering: MSDF, own coverage rasterizer, FreeType, or a mix; own shaper vs HarfBuzz | §10.4 | Evaluate in M1 (msdfgen and FreeType need approval for the evaluation) |
+| 4 | Syntax highlighting: in-house lexers vs tree-sitter | §8.4 | Deferred; M5 starts with lexers |
+| 5 | Process model: LSP, DAP, plugins, shells as child processes | §6.1 | Proposal, not yet reviewed |
+| 8 | Position encoding: byte offsets, UTF-8 to LSP | §7.3 | Proposal, not yet reviewed |
+| 9 | Plugin IPC transport and message format | §9.4 | Proposal, not yet reviewed |
+| 11 | Retained UI design: widgets, layout model, event routing | §10.1 | To design |
+| 13 | In-house components: JSON, regex, VT parser, file watching, PTYs | §4.2 | Proposal, not yet reviewed |
+| 14 | Windows installer format | §13 | Decide at M11 |
+| 15 | .NET version for the plugin host | §9.3 | Current LTS when M10 starts |
+| 16 | Switch the Slag pin from `metal` to `master` once merged | §12.2 | Check at each milestone |
+| 17 | Which GPU on multi-GPU machines: Slag's default `HighPerformance` (used in M0) or `LowPower` (integrated GPU, less power; but the monitor may hang off the discrete GPU) | §10.3 | Keep default; revisit if power matters |
+| 18 | Color space: blend and author colors in sRGB (M0 writes sRGB values through the plain view) or render through the sRGB view in linear space | §10.3 | Decide in M1, with text rendering |
+| 19 | D3D12 Agility SDK (Microsoft license, pulled in by Slag on Windows): accept for Osmium's Windows builds | §4 | Decide before M11 |

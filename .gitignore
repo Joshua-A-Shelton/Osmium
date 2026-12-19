@@ -1,0 +1,10 @@
+# Build output (CMakePresets.json puts every preset in build/<preset>)
+/build/
+/cmake-build-*/
+
+# Machine-local CMake presets, e.g. pointing Slag at a local checkout
+CMakeUserPresets.json
+
+# IDE folders
+/.idea/
+/.vscode/

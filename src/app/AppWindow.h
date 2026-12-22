@@ -14,6 +14,7 @@
 #include "editor/Menu.h"
 #include "editor/MenuPopup.h"
 #include "editor/PaneArea.h"
+#include "editor/PanelWidgets.h"
 #include "editor/StatusLine.h"
 #include "editor/TextPainter.h"
 #include "editor/TitleBar.h"
@@ -51,6 +52,7 @@ public:
         editor::TextPainter& painter;
         editor::UserFiles& userFiles;
         editor::Workspace& workspace;
+        editor::PanelWidgets& panels;
         editor::ButtonLayout buttons;
         // The new window, by its number, that was made by dragging a tab
         // outside: it goes where the pointer is.
@@ -157,6 +159,7 @@ private:
     void showCaret(bool on);
     bool caretBlinks() const;
     bool visible() const;
+    const editor::Tab* shownFile() const;
     void waitForWindow();
     Result<void> draw();
 

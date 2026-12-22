@@ -1,7 +1,8 @@
 #pragma once
 
-// Shows the panes of one of a Workspace's windows (spec §10.5): each with its tabs and text, and
-// between them dividers, which can be dragged. It draws what the Workspace
+// Shows the panes of one of a Workspace's windows (spec §10.5): each with its
+// tabs, and below them the active one's text or panel (§10.6); and between
+// them dividers, which can be dragged. It draws what the Workspace
 // says and turns clicks into calls on it.
 //
 // A dragged tab can be dropped on any pane: on its tabs, to go to that
@@ -12,6 +13,7 @@
 // that are new, takes out ones that are gone, and updates the rest.
 
 #include "core/Error.h"
+#include "editor/PanelWidgets.h"
 #include "editor/TabBar.h"
 #include "editor/TextPainter.h"
 #include "editor/TextView.h"
@@ -33,19 +35,21 @@ class PaneArea : public ui::Widget
 {
 public:
     // `message` is shown while nothing is open.
-    PaneArea(TextPainter& painter, const Theme& theme, Workspace& workspace, uint64_t window, std::string message);
+    PaneArea(TextPainter& painter, const Theme& theme, Workspace& workspace, PanelWidgets& panels, uint64_t window,
+             std::string message);
     ~PaneArea() override;
 
     void sync();
-    // The window is gone from the workspace: lets go of its tabs. After this
+    // The window is gone from the workspace: lets go of its tabs and panels. After this
     // it can only be destroyed.
     void detach();
     // Shows the tabs there instead of above the text, as long as there's just
     // one pane; or never (null). `area` is what counts as being on them when
     // a tab is dropped.
     void setTitleTabs(TabBar* tabs, const ui::Widget* area);
-    // The text of the window's focused pane: what should have the keyboard.
-    TextView& focusedView() const;
+    // What the window's focused pane shows: it should have the keyboard.
+    ui::Widget& focusedContent() const;
+    TextView* focusedText() const; // the same, or null if it's a panel
 
     // For every pane's view, those made later included.
     void setStyle(const TextViewStyle& style);
@@ -82,12 +86,16 @@ private:
     }
     void reportTabClicks(TabBar& tabBar);
     float dividerThickness() const;
+    PaneLayout::Units units() const;
+    PaneLayout::Places places() const; // where everything belongs now
+    PaneView& focusedPaneView() const;
     void rebuildDividers(const PaneLayout::Places& places);
     void dragDivider(PaneLayout::Divider divider, float position);
 
     TextPainter& painter;
     const Theme& theme;
     Workspace& workspace;
+    PanelWidgets& panels;
     const uint64_t window; // which of the workspace's
     std::string message;
     TextViewStyle style;

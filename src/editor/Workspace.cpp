@@ -26,6 +26,11 @@ Tab* Pane::find(uint64_t tab) const
     return found != tabs.end() ? found->get() : nullptr;
 }
 
+bool Pane::hasOnlyPanels() const
+{
+    return !tabs.empty() && std::ranges::all_of(tabs, [](const auto& t) { return t->panel() != nullptr; });
+}
+
 Workspace::Workspace(Host workspaceHost, size_t tabWidth)
     : host(std::move(workspaceHost)),
       session(
@@ -46,8 +51,12 @@ Workspace::Workspace(Host workspaceHost, size_t tabWidth)
 
 void Workspace::notify()
 {
-    host.changed();
     Tab* active = activeTab();
+    if (!active || active->view())
+    {
+        lastFileTab = active ? active->number : 0;
+    }
+    host.changed();
     if (uint64_t number = active ? active->number : 0; number != toldActive)
     {
         toldActive = number;
@@ -91,9 +100,10 @@ std::vector<uint64_t> Workspace::filesOnlyIn(uint64_t window) const
         std::vector<uint64_t>& files = windowOf(pane->number).number == window ? here : elsewhere;
         for (const std::unique_ptr<Tab>& tab : pane->tabs)
         {
-            if (!std::ranges::contains(files, tab->file.number))
+            const FileView* view = tab->view();
+            if (view && !std::ranges::contains(files, view->file.number))
             {
-                files.push_back(tab->file.number);
+                files.push_back(view->file.number);
             }
         }
     }
@@ -138,7 +148,7 @@ void Workspace::mergeIntoMain(uint64_t number)
     while (findWindow(number))
     {
         uint64_t tab = focusedPane(number).tabs.front()->number;
-        moveTabTo(tab, focusedPane(mainWindow()).number, SIZE_MAX);
+        moveTabTo(tab, mainFilePane().number, SIZE_MAX);
     }
 }
 
@@ -166,6 +176,40 @@ Pane& Workspace::focusedPane(uint64_t window) const
     std::vector<uint64_t> inWindow = layout(window).panes();
     return *findPane(
         *std::ranges::find_if(recentPanes, [&](uint64_t pane) { return std::ranges::contains(inWindow, pane); }));
+}
+
+Pane& Workspace::mainFilePane() const
+{
+    std::vector<uint64_t> inMain = layout(mainWindow()).panes();
+    return *findPane(*std::ranges::find_if(recentPanes, [&](uint64_t pane) {
+        return std::ranges::contains(inMain, pane) && !findPane(pane)->hasOnlyPanels();
+    }));
+}
+
+Tab* Workspace::fileTab() const
+{
+    Tab* active = activeTab();
+    if (!active || active->view())
+    {
+        return active;
+    }
+    if (const Pane* pane = paneOf(lastFileTab))
+    {
+        return pane->find(lastFileTab);
+    }
+    // It's closed, or none was: the most recent one there is, then.
+    for (uint64_t number : recentPanes)
+    {
+        const Pane& pane = *findPane(number);
+        for (uint64_t recent : pane.recent)
+        {
+            if (Tab* tab = pane.find(recent); tab->view())
+            {
+                return tab;
+            }
+        }
+    }
+    return nullptr;
 }
 
 void Workspace::setFocused(uint64_t pane)
@@ -219,19 +263,21 @@ Pane& Workspace::addPaneWithNumber(uint64_t number)
 
 void Workspace::split(Side side)
 {
-    if (Tab* tab = activeTab())
+    Tab* tab = activeTab();
+    if (const FileView* view = tab ? tab->view() : nullptr)
     {
         Pane& pane = addPane(recentPanes.front(), side);
-        append(pane, std::unique_ptr<Tab>(new Tab{++lastNumber, tab->file, TextState(tab->state)}));
+        append(pane, std::unique_ptr<Tab>(new Tab{++lastNumber, FileView{view->file, TextState(view->state)}}));
         setFocused(pane.number);
         notify();
     }
 }
 
-void Workspace::moveDivider(uint64_t window, PaneLayout::Divider divider, double fraction)
+void Workspace::moveDivider(uint64_t window, const PaneLayout::DividerPlace& divider, float before,
+                            PaneLayout::Units units)
 {
     auto found = std::ranges::find_if(windowList, [&](const auto& w) { return w->number == window; });
-    (*found)->layout.moveDivider(divider, fraction);
+    (*found)->layout.moveDivider(divider, before, units);
 }
 
 void Workspace::evenOut(uint64_t window, PaneLayout::Divider divider)
@@ -250,6 +296,12 @@ void Workspace::append(Pane& pane, std::unique_ptr<Tab> tab)
         pane.active = tab->number;
     }
     pane.tabs.push_back(std::move(tab));
+}
+
+Tab* Workspace::findTab(uint64_t number) const
+{
+    const Pane* pane = paneOf(number);
+    return pane ? pane->find(number) : nullptr;
 }
 
 void Workspace::activate(uint64_t tab)
@@ -292,23 +344,68 @@ std::unique_ptr<Tab> Workspace::takeOut(Pane& pane, uint64_t tab)
     {
         pane.active = pane.recent.empty() ? 0 : pane.recent.front();
     }
-    uint64_t number = pane.number;
-    DocumentArea& window = windowOf(number);
-    bool alone = window.layout.panes().size() == 1;
-    if (pane.tabs.empty() && !(alone && window.number == mainWindow()))
-    {
-        if (alone)
-        {
-            std::erase_if(windowList, [&](const auto& w) { return w.get() == &window; });
-        }
-        else
-        {
-            window.layout.remove(number);
-        }
-        std::erase(recentPanes, number); // if it had the focus, the one before gets it
-        std::erase_if(paneList, [&](const auto& p) { return p->number == number; });
-    }
     return taken;
+}
+
+void Workspace::closePane(uint64_t number, bool keepPlace)
+{
+    DocumentArea& window = windowOf(number);
+    if (window.layout.panes().size() == 1)
+    {
+        std::erase_if(windowList, [&](const auto& w) { return w.get() == &window; });
+    }
+    else
+    {
+        keepPlace ? window.layout.hide(number) : window.layout.remove(number);
+    }
+    bool wasFocused = recentPanes.front() == number;
+    std::erase(recentPanes, number);
+    std::erase_if(paneList, [&](const auto& p) { return p->number == number; });
+    if (wasFocused)
+    {
+        // The one before gets the focus. Not a panel: that's only for when
+        // it's asked for.
+        auto files = std::ranges::find_if(recentPanes, [&](uint64_t p) { return !findPane(p)->hasOnlyPanels(); });
+        if (files != recentPanes.end())
+        {
+            moveToFront(recentPanes, *files);
+        }
+    }
+}
+
+void Workspace::tidy()
+{
+    std::vector<uint64_t> inMain = layout(mainWindow()).panes();
+    std::vector<uint64_t> empty;
+    bool hasFiles = false; // in the main window
+    for (const std::unique_ptr<Pane>& pane : paneList)
+    {
+        if (pane->tabs.empty())
+        {
+            empty.push_back(pane->number);
+        }
+        else if (std::ranges::contains(inMain, pane->number))
+        {
+            hasFiles |= !pane->hasOnlyPanels();
+        }
+    }
+    for (uint64_t pane : empty)
+    {
+        if (!hasFiles && std::ranges::contains(inMain, pane))
+        {
+            hasFiles = true; // this one is kept for them
+            continue;
+        }
+        closePane(pane, false);
+    }
+    if (!hasFiles)
+    {
+        addPane(focusedPane(mainWindow()).number, Side::Right);
+    }
+    for (const std::unique_ptr<Pane>& pane : paneList)
+    {
+        windowOf(pane->number).layout.setFixed(pane->number, pane->hasOnlyPanels());
+    }
 }
 
 void Workspace::moveTab(Side side)
@@ -326,6 +423,7 @@ void Workspace::moveTab(Side side)
     }
     uint64_t tab = from.active;
     append(*to, takeOut(from, tab));
+    tidy();
     activate(tab);
 }
 
@@ -345,6 +443,7 @@ void Workspace::moveTabToNewWindow(uint64_t tab)
     uint64_t pane = ++lastNumber;
     windowList.push_back(std::make_unique<DocumentArea>(++lastNumber, PaneLayout(pane)));
     append(addPaneWithNumber(pane), takeOut(*from, tab));
+    tidy();
     activate(tab);
 }
 
@@ -361,6 +460,7 @@ void Workspace::moveTabToNextWindow()
     const DocumentArea& next = at + 1 != windowList.end() ? **(at + 1) : *windowList.front();
     uint64_t tab = from.active;
     append(focusedPane(next.number), takeOut(from, tab));
+    tidy();
     activate(tab);
 }
 
@@ -385,6 +485,7 @@ void Workspace::moveTabTo(uint64_t tab, uint64_t pane, size_t index)
     {
         append(*to, takeOut(*from, tab));
         std::rotate(to->tabs.begin() + place, to->tabs.end() - 1, to->tabs.end()); // from last to its place
+        tidy();
     }
     activate(tab);
 }
@@ -396,7 +497,7 @@ void Workspace::moveTabBeside(uint64_t tab, uint64_t pane, Side side)
     {
         return; // the last: a new pane for the only tab would look just like this one
     }
-    if (findPane(pane)->tabs.empty())
+    if (findPane(pane)->tabs.empty() && from->find(tab)->view())
     {
         moveTabTo(tab, pane, 0); // the empty main window: nothing to be beside
         return;
@@ -404,6 +505,7 @@ void Workspace::moveTabBeside(uint64_t tab, uint64_t pane, Side side)
     finishSwitch();
     Pane& to = addPane(pane, side);
     append(to, takeOut(*from, tab));
+    tidy();
     activate(tab);
 }
 
@@ -414,11 +516,17 @@ void Workspace::closeTab(uint64_t tab)
     {
         return;
     }
-    const FileSession::File* file = &pane->find(tab)->file;
+    const FileView* view = pane->find(tab)->view();
+    if (!view)
+    {
+        removeTab(tab);
+        return;
+    }
+    const FileSession::File* file = &view->file;
     std::ptrdiff_t others = -1;
     for (const std::unique_ptr<Pane>& each : paneList)
     {
-        others += std::ranges::count_if(each->tabs, [&](const auto& t) { return &t->file == file; });
+        others += std::ranges::count_if(each->tabs, [&](const auto& t) { return t->view() && &t->view()->file == file; });
     }
     if (others > 0)
     {
@@ -430,6 +538,25 @@ void Workspace::closeTab(uint64_t tab)
     }
 }
 
+void Workspace::closeAllFiles()
+{
+    std::vector<uint64_t> tabs;
+    for (const std::unique_ptr<Pane>& pane : paneList)
+    {
+        for (const std::unique_ptr<Tab>& tab : pane->tabs)
+        {
+            if (tab->view())
+            {
+                tabs.push_back(tab->number);
+            }
+        }
+    }
+    for (uint64_t tab : tabs)
+    {
+        removeTab(tab);
+    }
+}
+
 void Workspace::removeTab(uint64_t tab)
 {
     Pane* pane = paneOf(tab);
@@ -437,17 +564,120 @@ void Workspace::removeTab(uint64_t tab)
     {
         return; // closed already
     }
+    auto at = std::ranges::find_if(pane->tabs, [&](const auto& t) { return t->number == tab; });
+    size_t index = static_cast<size_t>(at - pane->tabs.begin());
     std::unique_ptr<Tab> removed = takeOut(*pane, tab);
+    if (const PanelKind* panel = removed->panel())
+    {
+        panelPlaces[*panel] = {pane->number, index};
+        if (pane->tabs.empty())
+        {
+            closePane(pane->number, true);
+        }
+    }
+    tidy();
     notify(); // while it still exists, so that views can let go of it
-    FileSession::File& file = removed->file;
+    if (removed->panel())
+    {
+        return;
+    }
+    FileSession::File& file = removed->view()->file;
     removed.reset();
     // Another tab may have been opened on it while a save was running.
     bool open = std::ranges::any_of(paneList, [&](const auto& p) {
-        return std::ranges::any_of(p->tabs, [&](const auto& t) { return &t->file == &file; });
+        return std::ranges::any_of(p->tabs, [&](const auto& t) { return t->view() && &t->view()->file == &file; });
     });
     if (!open)
     {
         session.close(file.number);
+    }
+}
+
+// --- Panels ---------------------------------------------------------------------
+
+Tab* Workspace::findPanel(PanelKind panel) const
+{
+    for (const std::unique_ptr<Pane>& pane : paneList)
+    {
+        for (const std::unique_ptr<Tab>& tab : pane->tabs)
+        {
+            if (tab->panel() && *tab->panel() == panel)
+            {
+                return tab.get();
+            }
+        }
+    }
+    return nullptr;
+}
+
+void Workspace::showPanel(PanelKind panel)
+{
+    if (const Tab* shown = findPanel(panel))
+    {
+        Pane& pane = *paneOf(shown->number); // maybe behind another tab
+        pane.active = shown->number;
+        moveToFront(pane.recent, pane.active);
+        notify();
+        return;
+    }
+    PanelPlace place = panelPlaces[panel];
+    Pane* pane = findPane(place.pane);
+    if (!pane || pane->tabs.empty()) // an empty one is for files
+    {
+        // It had one to itself, which its window's layout may still know.
+        bool known = std::ranges::any_of(windowList, [&](const auto& w) { return w->layout.show(place.pane); });
+        if (!known)
+        {
+            place.pane = ++lastNumber;
+            windowList.front()->layout.addAtEdge(Side::Left, place.pane, true);
+        }
+        pane = &addPaneWithNumber(place.pane);
+    }
+    if (pane == &focusedPane())
+    {
+        finishSwitch();
+    }
+    std::unique_ptr<Tab> tab(new Tab{++lastNumber, panel});
+    pane->active = tab->number;
+    pane->recent.insert(pane->recent.begin(), tab->number);
+    pane->tabs.insert(pane->tabs.begin() + static_cast<std::ptrdiff_t>(std::min(place.index, pane->tabs.size())),
+                      std::move(tab));
+    tidy();
+    notify();
+}
+
+void Workspace::hidePanel(PanelKind panel)
+{
+    if (const Tab* tab = findPanel(panel))
+    {
+        removeTab(tab->number);
+    }
+}
+
+void Workspace::togglePanel(PanelKind panel)
+{
+    const Tab* tab = findPanel(panel);
+    tab && paneOf(tab->number)->active == tab->number ? hidePanel(panel) : showPanel(panel);
+}
+
+void Workspace::focusPanel(PanelKind panel)
+{
+    if (!findPanel(panel))
+    {
+        showPanel(panel);
+    }
+    activate(findPanel(panel)->number);
+}
+
+void Workspace::focusFiles()
+{
+    if (const Tab* tab = fileTab())
+    {
+        activate(tab->number);
+    }
+    else
+    {
+        focusPane(mainFilePane().number);
     }
 }
 
@@ -456,7 +686,9 @@ void Workspace::removeTab(uint64_t tab)
 void Workspace::fileOpened(uint64_t number)
 {
     FileSession::File& file = *session.find(number);
-    append(focusedPane(), std::unique_ptr<Tab>(new Tab{++lastNumber, file, TextState(file.buffer)}));
+    const Tab* active = activeTab();
+    Pane& pane = active && active->panel() ? mainFilePane() : focusedPane();
+    append(pane, std::unique_ptr<Tab>(new Tab{++lastNumber, FileView{file, TextState(file.buffer)}}));
     notify();
 }
 
@@ -468,7 +700,8 @@ void Workspace::showFile(uint64_t number)
         const Pane& pane = *findPane(recentPane);
         for (uint64_t tab : pane.recent)
         {
-            if (pane.find(tab)->file.number == number)
+            const FileView* view = pane.find(tab)->view();
+            if (view && view->file.number == number)
             {
                 activate(tab);
                 return;

@@ -12,6 +12,12 @@
 // in is the focused one, here at least: the system may take a moment to
 // follow, or refuse.
 //
+// A tab holds a file or a **panel** (the file tree, say), of which there's
+// one of each kind at most (spec §10.6). A panel is hidden rather than
+// closed, and comes back where it was. A pane with only panels isn't for
+// files: they open elsewhere, and the main window always keeps a pane for
+// them, even an empty one.
+//
 // Loading, saving and asking about unsaved changes are the FileSession's.
 // There are no widgets here: PaneArea shows the panes.
 
@@ -22,17 +28,43 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace osmium::editor {
 
+enum class PanelKind : uint8_t
+{
+    Files, // the opened folder's tree
+};
+
+// A file as one tab shows it.
+struct FileView
+{
+    FileSession::File& file;
+    TextState state;
+};
+
 struct Tab
 {
     uint64_t number; // never used again for another tab or pane
-    FileSession::File& file;
-    TextState state;
+    std::variant<FileView, PanelKind> content;
+
+    FileView* view() // null for a panel
+    {
+        return std::get_if<FileView>(&content);
+    }
+    const FileView* view() const
+    {
+        return std::get_if<FileView>(&content);
+    }
+    const PanelKind* panel() const // null for a file
+    {
+        return std::get_if<PanelKind>(&content);
+    }
 };
 
 struct Pane
@@ -47,6 +79,7 @@ struct Pane
     {
         return find(active);
     }
+    bool hasOnlyPanels() const; // and at least one
 };
 
 // A window, as far as the model goes: how its area is divided among panes.
@@ -126,17 +159,21 @@ public:
     {
         return focusedPane().activeTab();
     }
+    // What commands about a file are for: the active tab, or if that's a
+    // panel, the file that was active last. Null if there's none.
+    Tab* fileTab() const;
     void focusPane(uint64_t number);
     // To the pane on that side, in the same window; if several touch this one, the one that had
     // the focus last.
     void focusSide(Side side);
     // A new pane on that side of the focused one, with the same file at the
-    // same place. It gets the focus.
+    // same place. It gets the focus. Not for a panel.
     void split(Side side);
-    void moveDivider(uint64_t window, PaneLayout::Divider divider, double fraction);
+    void moveDivider(uint64_t window, const PaneLayout::DividerPlace& divider, float before, PaneLayout::Units units);
     void evenOut(uint64_t window, PaneLayout::Divider divider);
 
     // --- Tabs ---
+    Tab* findTab(uint64_t number) const; // null if it's gone
     // Makes a tab active, and focuses its pane.
     void activate(uint64_t tab);
     // Goes through the focused pane's tabs by how recently they were active
@@ -158,8 +195,22 @@ public:
     // Moves the active tab to the next window, last in its focused pane.
     void moveTabToNextWindow();
     // Closes a tab. If it's the last one on its file, the file is closed
-    // too: only once its changes are saved or discarded.
+    // too: only once its changes are saved or discarded. A panel is hidden.
     void closeTab(uint64_t tab);
+    // Closes all files, without asking. Panels stay.
+    void closeAllFiles();
+
+    // --- Panels ---
+    Tab* findPanel(PanelKind panel) const; // null while it's hidden
+    // Shows a panel where it was, or if that place is gone, at the left of
+    // the main window. The focus stays, unless it's in the same pane.
+    void showPanel(PanelKind panel);
+    void hidePanel(PanelKind panel);
+    // Hides it if it can be seen, and shows it if not.
+    void togglePanel(PanelKind panel);
+    void focusPanel(PanelKind panel); // and shows it
+    // From a panel back to the file that was active last.
+    void focusFiles();
 
 private:
     void fileOpened(uint64_t file); // gets its first tab
@@ -170,8 +221,13 @@ private:
     Pane& addPaneWithNumber(uint64_t number); // that a layout has already
     Pane* neighbor(Side side) const; // of the focused pane, or null
     Pane& addPane(uint64_t beside, Side side); // without the focus
-    std::unique_ptr<Tab> takeOut(Pane& pane, uint64_t tab); // and closes the pane, or window, if that was the last
+    static std::unique_ptr<Tab> takeOut(Pane& pane, uint64_t tab); // which may leave it empty: see tidy()
     static void append(Pane& pane, std::unique_ptr<Tab> tab); // not active, unless it's the only one
+    void closePane(uint64_t pane, bool keepPlace); // and its window, if it was the only one
+    // After tabs have moved: closes empty panes, but sees to it that the main
+    // window has one for files; and tells the layouts which have only panels.
+    void tidy();
+    Pane& mainFilePane() const; // the main window's most recently used one
     void setFocused(uint64_t pane);
     void removeTab(uint64_t tab);
     // Tells the host, once everything is in its new state.
@@ -184,6 +240,15 @@ private:
     std::vector<uint64_t> recentPanes; // every pane, the focused one first
     std::vector<std::unique_ptr<DocumentArea>> windowList;
     uint64_t toldActive = 0; // the active tab, as the host knows it
+    uint64_t lastFileTab = 0; // the active one, unless that's a panel
+    // Where each hidden panel was: in this pane, at that place among its
+    // tabs. If it was alone, the pane is hidden in its layout.
+    struct PanelPlace
+    {
+        uint64_t pane = 0;
+        size_t index = 0;
+    };
+    std::map<PanelKind, PanelPlace> panelPlaces;
 };
 
 } // namespace osmium::editor

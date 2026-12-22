@@ -278,7 +278,7 @@ below are placeholders.
 ```
 app            main(), startup, wiring
   ├─ editor    views, cursors, commands, keymaps, settings, themes
-  ├─ workspace file tree, file watcher, search, tasks, .gitignore
+  ├─ project   the opened folder: file tree, file watcher, search, tasks, .gitignore
   ├─ lsp       LSP client: lifecycle, capabilities, requests, document sync
   ├─ dap       DAP client: sessions, breakpoints, stack, variables
   ├─ terminal  PTY session, VT parser, screen grid, scrollback
@@ -668,7 +668,7 @@ neither SDL nor Slag, so layout and routing are unit tested.
   starts and runs ranking higher), and M4's file finder will share the
   matcher. Commands run from the palette come first until Osmium closes.
   The one-line **text field** is a `Buffer` limited to one line. Contexts
-  are now "editor", "field" and "palette".
+  are now "editor", "field", "palette", "menu" and "tree".
 - Themes are settings files of the same format. Light and dark ship
   built-in.
 - **Settings and themes, decided (2026-12-21):** a theme names its colors
@@ -841,7 +841,8 @@ the optional last step. In short:
   scroll position.
 - There is one **main window**, with the menu, the project browser and the
   other panels. Torn-off windows are **document windows**: tabs and panes
-  only. Closing the main window **quits**, asking about every unsaved file
+  only. (Changed 2026-12-22: panels are tabs, and can be put in any window;
+  see §10.6.) Closing the main window **quits**, asking about every unsaved file
   first.
 - Osmium draws its **own title bar**. In the main window it holds the menu,
   always visible; in a document window it holds the tabs. A setting brings
@@ -1178,6 +1179,114 @@ Each step works on its own and gets its own walkthrough:
 Not in this design: restoring windows and panes at the next start, tearing
 off panels other than files, and dragging tabs to or from other programs.
 
+### 10.6 Folders and panels
+
+Milestone 4's first slice. **Decided** by the owner (2026-12-22). Its first
+step, panels and the file tree, is built (2026-12-22).
+
+#### Panels
+
+- **Decided: a panel is a tab**, like a file's. The first is the file tree;
+  the terminal, the problem list and the debugger's come later. It can be
+  dragged wherever a file's tab can: to any side of a pane, among other
+  tabs, to another window, or out to a window of its own. So there's one
+  system for both, and document windows may hold panels.
+- **Decided:** the file tree starts in a pane of its own at the **left** of
+  the main window. Ctrl+B hides it, and brings it back where it was.
+- **Decided:** files never open in a pane that has only panels, and such a
+  pane keeps its width (or height) when the window is resized.
+- There's one of each panel at most. Its × hides it, as Ctrl+B does. If the
+  place it had is gone, it comes back at the left of the main window.
+- The main window always keeps one pane for files, even an empty one.
+- A panel can have the focus, and has its own shortcuts. Commands about a
+  file (Save, for example) then go to the file that had the focus last.
+  Ctrl+Shift+E goes to the file tree, and Escape back to the text.
+- In the model, a `Tab` holds either a file with its `TextState`, or the
+  kind of panel it is. The panels' widgets are made once and given to
+  whichever `PaneArea` shows them (`PanelWidgets`).
+
+How that's built:
+
+- **Panes with only panels are fixed** in the `PaneLayout`: they have a
+  length in logical pixels (240 wide or 200 high at first) instead of a
+  share. In a very narrow window they give way, so files keep some room. As
+  soon as a file is in such a pane, it takes a share like the others.
+- **A panel that had a pane to itself leaves it in the layout, hidden**, so
+  it comes back in exactly that place, whatever was split or closed
+  meanwhile. One that was among other tabs goes back among them.
+- After every move the `Workspace` tidies up: it closes empty panes, and
+  adds one for files if the main window has none left.
+- When a pane closes, the focus goes to the last one used **with files**,
+  so closing the last file with Ctrl+W doesn't go on to close panels.
+- Until a folder is opened the file tree is hidden. Opening one shows it
+  and gives it the focus.
+
+#### The folder
+
+- **Decided: one folder for each running Osmium.** Opening another replaces
+  it, once unsaved changes are dealt with. For two projects, Osmium is
+  started twice.
+- It's called the **project** in the code (**decided**), as `Workspace` is
+  the class with the windows, panes and tabs. `osmium_project` is a new
+  library without widgets or GPU, so it can be unit tested.
+- `project.open` (Ctrl+K Ctrl+O) shows the system's folder dialog. A folder
+  or files can also be given on the command line. Until session restore is
+  built, Osmium starts without a folder otherwise.
+- Replacing a folder closes all its files. The first folder leaves files
+  that are open already as they are.
+- **Decided: a folder is read when it's first expanded**, on the worker
+  pool. Quick open will make its own list of all files.
+- Folders come first, then files, both by name without regard to case.
+  Files starting with a dot are shown; `.git` isn't.
+- **Decided: a double click opens a file**; one click selects it. A folder
+  is expanded by one click on its arrow, or a double click. With the
+  keyboard: the arrows move, expand and collapse, and Enter opens.
+- Only the rows in view are drawn, so a folder with 100,000 files costs no
+  more to show than a small one.
+
+#### `.gitignore`
+
+- **Decided:** ignored files are **shown dimmed**. Search and quick open
+  will skip them.
+- Our own parser for the pattern syntax. It reads the `.gitignore` of each
+  folder from the repository's top down (which may be above the opened
+  folder), `.git/info/exclude`, and the user's own file at its usual place
+  (`~/.config/git/ignore`). Git's configuration isn't read, so another place
+  set there isn't noticed.
+
+#### Changes on disk
+
+- Only **expanded folders** are watched, and the folders of open files.
+  With inotify on Linux and `ReadDirectoryChangesW` on Windows, on one
+  thread that sleeps until something happens. If the system says it lost
+  track, the folders are read again.
+- **Decided:** an open file that another program changed is **reloaded
+  quietly if it has no unsaved changes**. The cursors and the scroll
+  position stay, and undo takes it back. With unsaved changes nothing is
+  touched: the status line says so, and saving asks before overwriting.
+- An open file that's deleted stays open, marked as unsaved.
+
+#### Order of work
+
+**Decided:** in steps, each with its own walkthrough. The first of the
+three agreed on is split here, as docking makes it larger.
+
+1. **Panels as tabs, and the file tree**: opening a folder, expanding,
+   opening files, docking. *(Built 2026-12-22.)*
+2. **`.gitignore`**, with the dimming.
+3. **Changes on disk**, in the tree and in open files.
+4. **Creating, renaming, and deleting** to the system's trash.
+
+The rest of milestone 4 follows in this order (**decided**): quick open,
+find in a file, find in files, session restore with recent folders and
+the project's own settings, then UTF-16 and zoom.
+
+Decided already for **find in a file**: the find box is a row between the
+pane's tabs and its text, with a second one for replacing. Searching always
+runs on the worker pool, on a snapshot of the text. First comes plain text
+with whole words and matching case, then **our own regex engine**, whose
+time grows in step with the text (so no backreferences).
+
 ## 11. Code style and conventions
 
 The owner reads and debugs all of the code, so code is written to be read.
@@ -1262,15 +1371,20 @@ The owner reads and debugs all of the code, so code is written to be read.
 Each milestone is small enough to walk through in full. The order puts a
 usable editor as early as possible.
 
+**Gaps filled (2026-12-22):** some of §5.1's features had no milestone. They
+are now in M4 (session restore, UTF-16, zoom, recent files and
+workspaces), M5 (the editing helpers, column selection) and M6
+(notifications). The minimap moved from M3 to M5, and M4 comes first.
+
 | # | Milestone | Done when |
 |---|---|---|
 | M0 | Skeleton | CMake project, Slag + SDL3 fetched; a window that clears to a color through Slag on Linux; redraws only on events. **Done 2026-12-19** (see below) |
 | M1 | Text on screen **(done 2026-12-21)** | Own font reader; text-rendering evaluation (§10.4) decided; glyph atlas; a read-only view of a file with scrolling. **File view decided (2026-12-19):** the text is held in the rope (§7, built now); files are opened from the **system's open dialog**; loading runs on the worker pool (§6.2); **smooth pixel scrolling** (wheel and touchpad; keys by lines and pages); the view lives in a new **`editor` module** with the atlas-to-texture glue that textlab shares |
 | M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests. **Decided (2026-12-21):** built **all at once**; an **`editor::Buffer`** in the GPU-free `osmium_document` library holds the text, cursors, undo log and saved state, and saves (the view draws it); the model holds **multiple cursors and selections from the start**; undo as in §7; **saving** writes a temporary file beside the original and renames it over, falling back to writing in place where a rename would break something (hard links, an owner or permissions that can't be kept, a folder that can't be written), a symlink's target is what's written (Vim's `backupcopy=auto` approach), and a **read-only file is refused** with an error (Save As still works); the **caret blinks** whenever the window has focus (a small, deliberate exception to idle CPU, §1); with **unsaved changes**, closing the file or quitting asks: save, discard or cancel (a system message box) (opening asked too, until tabs arrived in M3; saves write the text as it was when asked for, in order); a **kill signal** (SIGTERM, or Ctrl+C in the terminal) quits at once, without asking |
-| M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar, minimap. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21). Next: **panes, tearable tabs and windows** (§10.5) |
-| M4 | Workspace | File tree, file watcher, quick open, find in file and in files, `.gitignore` |
-| M5 | Highlighting | Lexer format, C++ and C# lexers, incremental re-lexing |
-| M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C# |
+| M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21). The fifth was **panes, tearable tabs and windows** (§10.5, built 2026-12-22). The **minimap** moved to M5 (2026-12-22) |
+| M4 | Workspace | File tree, file watcher, quick open, find and replace in file, find in files, `.gitignore`; recent files and workspaces; **session restore**, with unsaved changes; opening UTF-16 files; font and UI zoom |
+| M5 | Highlighting | Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
+| M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C#; **notifications** for problems (§5.1), as servers are the first to need them |
 | M7 | Terminal | PTY, VT parser, terminal panel |
 | M8 | Tasks | Task definitions, CMake and dotnet presets, problem matchers |
 | M9 | Debugger | DAP client, breakpoints, stepping, variables, debug console |
@@ -1371,6 +1485,10 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Tabs drag between windows live; libwayland-client and `xdg-toplevel-drag` for that on Wayland | §4, §10.5 | 2026-12-22 |
 | Our own title bar, holding the menu or a document window's tabs; a setting for the system's | §10.5 | 2026-12-21 |
 | Panes, windows and title bars: the design in §10.5, in M3; undo is per file; opening an open file shows its tab | §10.5 | 2026-12-21 |
+| Panels are tabs, dockable anywhere; the file tree starts at the left | §10.6 | 2026-12-22 |
+| One folder per Osmium, read as it's expanded; ignored files dimmed; a double click opens; changed files reload if unedited; the code calls it the project | §10.6 | 2026-12-22 |
+| M4 starts with the folder, then quick open, find in a file, find in files; own regex engine after plain search; searching on workers | §10.6 | 2026-12-22 |
+| Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 
 ### 15.2 Open
 
@@ -1384,7 +1502,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | 8 | Position encoding: byte offsets, UTF-8 to LSP | §7.3 | Proposal, not yet reviewed |
 | 9 | Plugin IPC transport and message format | §9.4 | Proposal, not yet reviewed |
 | 11 | Retained UI design: further widgets (basics, layout and event routing decided 2026-12-21) | §10.1 | Added as needed |
-| 13 | In-house components: JSON, regex, VT parser, file watching, PTYs | §4.2 | Proposal, not yet reviewed |
+| 13 | In-house components: VT parser, file watching, PTYs (JSON is built; regex decided 2026-12-22) | §4.2 | Proposal, not yet reviewed |
 | 14 | Windows installer format | §13 | Decide at M11 |
 | 15 | .NET version for the plugin host | §9.3 | Current LTS when M10 starts |
 | 16 | Switch the Slag pin from `metal` to `master` once merged | §12.2 | Check at each milestone |

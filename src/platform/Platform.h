@@ -164,6 +164,9 @@ void setPointerShape(PointerShape shape);
 // Whether the desktop is set to dark. True if it doesn't say.
 bool systemPrefersDark();
 
+// What the program was started with, after its own name.
+std::vector<std::filesystem::path> commandLine(int argc, char** argv);
+
 // The folder for the user's own Osmium files (settings, shortcuts), such as
 // ~/.config/osmium. It may not exist yet. Empty if the system doesn't say.
 std::filesystem::path configFolder();
@@ -183,6 +186,9 @@ void runPostedTasks();
 // runs later on the main thread (as a posted task) with the chosen path,
 // or nothing if the dialog was cancelled or failed.
 void showOpenFileDialog(const Window& parent, std::function<void(std::optional<std::filesystem::path>)> onDone);
+
+// The same for choosing a folder.
+void showOpenFolderDialog(const Window& parent, std::function<void(std::optional<std::filesystem::path>)> onDone);
 
 // The same for saving: `suggested` is where the dialog starts (and the
 // name it offers).

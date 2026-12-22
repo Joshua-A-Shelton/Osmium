@@ -7,6 +7,7 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <string_view>
 #include <utility>
 
 namespace osmium::editor {
@@ -19,7 +20,7 @@ constexpr float smallestPane = 80.0f;   // that a divider can be dragged to
 
 } // namespace
 
-// One pane: its tabs above its text.
+// One pane: its tabs, and below them its text or a panel.
 class PaneArea::PaneView : public ui::Box
 {
 public:
@@ -30,9 +31,59 @@ public:
         tabBar.setLength(ui::Length::natural());
     }
 
+    void showText(TextState* state, PanelWidgets& panels) // or its message, for null
+    {
+        letGoOfPanel(panels);
+        if (keptView)
+        {
+            add(std::move(keptView));
+        }
+        view.setTextState(state);
+    }
+    void showPanel(PanelKind kind, PanelWidgets& panels)
+    {
+        if (panel && *panel != kind)
+        {
+            letGoOfPanel(panels);
+        }
+        if (!keptView)
+        {
+            view.setTextState(nullptr);
+            keptView = remove(view);
+        }
+        panel = kind;
+        panels.moveInto(kind, *this);
+    }
+    void letGoOf(PanelWidgets& panels) // of everything that isn't its own
+    {
+        view.setTextState(nullptr);
+        letGoOfPanel(panels);
+    }
+    ui::Widget& content() const // the last child: the panel or the text
+    {
+        return *children().back();
+    }
+    TextView* text() const
+    {
+        return keptView ? nullptr : &view;
+    }
+
     const uint64_t number;
     TabBar& tabBar;
     TextView& view;
+
+private:
+    void letGoOfPanel(PanelWidgets& panels)
+    {
+        if (panel)
+        {
+            panels.takeBack(*panel, *this); // if another pane hasn't taken it
+            panel.reset();
+        }
+    }
+
+    std::optional<PanelKind> panel;       // that's shown
+    std::unique_ptr<ui::Widget> keptView; // the text's, meanwhile
 };
 
 // The line between two panes. It's wider to the pointer than to the eye.
@@ -129,17 +180,28 @@ private:
 };
 
 PaneArea::PaneArea(TextPainter& textPainter, const Theme& colors, Workspace& shownWorkspace,
-                   uint64_t shownWindow, std::string emptyMessage)
-    : painter(textPainter), theme(colors), workspace(shownWorkspace), window(shownWindow), message(std::move(emptyMessage))
+                   PanelWidgets& panelWidgets, uint64_t shownWindow, std::string emptyMessage)
+    : painter(textPainter), theme(colors), workspace(shownWorkspace), panels(panelWidgets), window(shownWindow),
+      message(std::move(emptyMessage))
 {
     sync();
 }
 
 PaneArea::~PaneArea() = default;
 
+PaneLayout::Units PaneArea::units() const
+{
+    return {dividerThickness(), displayScale()};
+}
+
+PaneLayout::Places PaneArea::places() const
+{
+    return workspace.layout(window).place(bounds(), units());
+}
+
 void PaneArea::sync()
 {
-    PaneLayout::Places places = workspace.layout(window).place(bounds(), dividerThickness());
+    PaneLayout::Places places = this->places();
 
     // The panes: the ones that are still there keep their widgets.
     std::vector<PaneView*> old = std::exchange(paneViews, {});
@@ -176,13 +238,17 @@ void PaneArea::sync()
     {
         if (gone)
         {
-            gone->view.setTextState(nullptr); // it may be about to go too
+            gone->letGoOf(panels); // its text may be about to go too
             removed.push_back(remove(*gone));
         }
     }
     if (rearranged)
     {
         rebuildDividers(places);
+    }
+    else if (!std::ranges::equal(paneViews, places.panes, {}, &PaneView::bounds, &PaneLayout::PanePlace::rect))
+    {
+        requestLayout(); // a pane got its first file, say, and isn't fixed any more
     }
 
     if (titleTabs && !tabsInTitle())
@@ -208,7 +274,9 @@ void PaneArea::sync()
         std::vector<TabBar::Tab> tabs;
         for (const std::unique_ptr<Tab>& tab : pane.tabs)
         {
-            tabs.push_back({tab->number, nameOf[tab->file.number], tab->file.buffer.modified()});
+            const FileView* view = tab->view();
+            tabs.push_back(view ? TabBar::Tab{tab->number, nameOf[view->file.number], view->file.buffer.modified()}
+                                : TabBar::Tab{tab->number, std::string(panelTitle(*tab->panel())), false});
         }
         if (tabsInTitle())
         {
@@ -217,7 +285,14 @@ void PaneArea::sync()
         paneView->tabBar.setTabs(std::move(tabs), pane.active);
         paneView->tabBar.setFocused(&pane == &workspace.focusedPane(window));
         Tab* active = pane.activeTab();
-        paneView->view.setTextState(active ? &active->state : nullptr);
+        if (active && active->panel())
+        {
+            paneView->showPanel(*active->panel(), panels);
+        }
+        else
+        {
+            paneView->showText(active ? &active->view()->state : nullptr, panels);
+        }
     }
 }
 
@@ -246,7 +321,7 @@ void PaneArea::detach()
 {
     for (PaneView* paneView : paneViews)
     {
-        paneView->view.setTextState(nullptr);
+        paneView->letGoOf(panels);
     }
 }
 
@@ -265,10 +340,19 @@ void PaneArea::rebuildDividers(const PaneLayout::Places& places)
     requestLayout();
 }
 
-TextView& PaneArea::focusedView() const
+PaneArea::PaneView& PaneArea::focusedPaneView() const
 {
-    uint64_t focused = workspace.focusedPane(window).number;
-    return (*std::ranges::find(paneViews, focused, &PaneView::number))->view;
+    return **std::ranges::find(paneViews, workspace.focusedPane(window).number, &PaneView::number);
+}
+
+ui::Widget& PaneArea::focusedContent() const
+{
+    return focusedPaneView().content();
+}
+
+TextView* PaneArea::focusedText() const
+{
+    return focusedPaneView().text();
 }
 
 float PaneArea::dividerThickness() const
@@ -278,7 +362,7 @@ float PaneArea::dividerThickness() const
 
 void PaneArea::layout()
 {
-    PaneLayout::Places places = workspace.layout(window).place(bounds(), dividerThickness());
+    PaneLayout::Places places = this->places();
     for (PaneView* paneView : paneViews)
     {
         auto found = std::ranges::find(places.panes, paneView->number, &PaneLayout::PanePlace::pane);
@@ -312,7 +396,7 @@ void PaneArea::layout()
 
 void PaneArea::dragDivider(PaneLayout::Divider divider, float position)
 {
-    PaneLayout::Places places = workspace.layout(window).place(bounds(), dividerThickness());
+    PaneLayout::Places places = this->places();
     auto found = std::ranges::find(places.dividers, divider, &PaneLayout::DividerPlace::divider);
     if (found == places.dividers.end())
     {
@@ -324,7 +408,7 @@ void PaneArea::dragDivider(PaneLayout::Divider divider, float position)
     float before = std::clamp(position - dividerThickness() / 2.0f - found->start, least, length - least);
     if (length > 0)
     {
-        workspace.moveDivider(window, divider, static_cast<double>(before) / static_cast<double>(length));
+        workspace.moveDivider(window, *found, before, units());
         requestLayout();
     }
 }
@@ -360,9 +444,18 @@ std::optional<PaneArea::Landing> PaneArea::landing(const ui::Drag& drag, float x
     {
         return onTabs(pane.number, paneView.tabBar);
     }
-    // Places where nothing would change aren't offered.
+    // Places where nothing would change aren't offered. In the empty pane, a
+    // file goes in the middle, and a panel beside it, as the main window
+    // keeps a pane for files.
     bool isHere = pane.find(tab) != nullptr;
-    if (std::optional<Side> side = edgeNear(paneView.view.bounds(), x, y))
+    bool isEmpty = pane.tabs.empty();
+    const Tab* dragged = workspace.findTab(tab);
+    bool isPanel = dragged && dragged->panel();
+    if (isEmpty && isPanel && !edgeNear(paneView.content().bounds(), x, y))
+    {
+        return std::nullopt;
+    }
+    if (std::optional<Side> side = edgeNear(paneView.content().bounds(), x, y); side && !(isEmpty && !isPanel))
     {
         return isHere && pane.tabs.size() == 1
                    ? std::nullopt

@@ -12,17 +12,17 @@ namespace osmium::editor {
 namespace {
 
 constexpr std::string_view fileMenu[] = {
-    "file.open", "", "file.save", "file.saveAs", "", "settings.edit", "theme.edit", "", "file.close", "window.close",
+    "file.open", "project.open", "", "file.save", "file.saveAs", "", "settings.edit", "theme.edit", "", "file.close", "window.close",
 };
 constexpr std::string_view editMenu[] = {
     "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all",
 };
 constexpr std::string_view viewMenu[] = {
-    "palette.show", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
+    "palette.show", "files.toggle", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
     "tab.moveUp", "tab.moveDown", "", "tab.toNewWindow", "tab.toNextWindow",
 };
 constexpr std::string_view goMenu[] = {
-    "file.nextRecent", "file.previousRecent", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
+    "file.nextRecent", "file.previousRecent", "files.focus", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
     "", "cursor.fileStart", "cursor.fileEnd",
 };
 constexpr std::string_view helpMenu[] = {

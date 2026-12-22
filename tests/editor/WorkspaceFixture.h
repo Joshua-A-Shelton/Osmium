@@ -79,15 +79,15 @@ struct Fixture
     }
     const Buffer& buffer() const
     {
-        return workspace.activeTab()->file.buffer;
+        return workspace.activeTab()->view()->file.buffer;
     }
     void type(const char* typed)
     {
-        workspace.activeTab()->state.type(typed);
+        workspace.activeTab()->view()->state.type(typed);
     }
     void save()
     {
-        session.save(workspace.activeTab()->file.number);
+        session.save(workspace.activeTab()->view()->file.number);
     }
     // The focused pane's tabs, by their files' names, in order.
     std::string tabs() const
@@ -99,7 +99,7 @@ struct Fixture
         std::string out;
         for (const auto& tab : pane.tabs)
         {
-            out += tab->file.buffer.path().filename().string();
+            out += tab->view() ? tab->view()->file.buffer.path().filename().string() : "#";
         }
         return out;
     }

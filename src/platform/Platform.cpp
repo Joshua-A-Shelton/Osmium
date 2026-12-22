@@ -914,6 +914,12 @@ void showOpenFileDialog(const Window& parent, std::function<void(std::optional<s
     SDL_ShowOpenFileDialog(dialogFinished, callback, WindowAccess::sdl(parent), nullptr, 0, nullptr, false);
 }
 
+void showOpenFolderDialog(const Window& parent, std::function<void(std::optional<std::filesystem::path>)> onDone)
+{
+    auto* callback = new DialogCallback(std::move(onDone));
+    SDL_ShowOpenFolderDialog(dialogFinished, callback, WindowAccess::sdl(parent), nullptr, false);
+}
+
 void showSaveFileDialog(const Window& parent, const std::filesystem::path& suggested,
                         std::function<void(std::optional<std::filesystem::path>)> onDone)
 {

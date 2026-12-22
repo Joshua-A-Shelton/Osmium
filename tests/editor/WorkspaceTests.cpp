@@ -17,7 +17,7 @@ using osmium::editor::testing::Fixture;
 namespace {
 
 // Every pane's tabs, from left to right and top to bottom, the focused one
-// in brackets, and a line between windows: "ab [c] | d".
+// in brackets, and a line between windows: "ab [c] | d". A panel is a "#".
 std::string show(const Workspace& workspace)
 {
     std::string out;
@@ -44,19 +44,19 @@ TEST_CASE("workspace: splitting shows the same file at the same place")
     CHECK(f.workspace.panes().size() == 1);
     f.load("ab");
     f.type("123");
-    f.workspace.activeTab()->state.scroll.line = 4;
+    f.workspace.activeTab()->view()->state.scroll.line = 4;
     Tab* old = f.workspace.activeTab();
     f.workspace.split(Side::Right);
     CHECK(show(f.workspace) == "ab [b]");
     Tab* fresh = f.workspace.activeTab();
     CHECK(fresh != old);
-    CHECK(&fresh->file == &old->file);
-    CHECK(fresh->state.primaryCursor().head == 3);
-    CHECK(fresh->state.scroll.line == 4);
+    CHECK(&fresh->view()->file == &old->view()->file);
+    CHECK(fresh->view()->state.primaryCursor().head == 3);
+    CHECK(fresh->view()->state.scroll.line == 4);
     // One text, each with its own caret.
     f.type("4");
-    CHECK(old->state.buffer().text().text() == "1234B");
-    CHECK(old->state.primaryCursor().head == 3);
+    CHECK(old->view()->state.buffer().text().text() == "1234B");
+    CHECK(old->view()->state.primaryCursor().head == 3);
     CHECK(f.asked == 0);
 }
 
@@ -127,7 +127,7 @@ TEST_CASE("workspace: a moved tab keeps its state, and an emptied pane closes")
     f.workspace.moveTab(Side::Right); // no pane there: a new one
     CHECK(show(f.workspace) == "ab [c]");
     CHECK(f.workspace.activeTab() == moved);
-    CHECK(moved->state.primaryCursor().head == 2);
+    CHECK(moved->view()->state.primaryCursor().head == 2);
     f.workspace.moveTab(Side::Right); // a new pane for its only tab: no change
     CHECK(show(f.workspace) == "ab [c]");
     f.workspace.moveTab(Side::Left);
@@ -187,7 +187,7 @@ TEST_CASE("workspace: a tab dropped on another pane, or on an edge")
     CHECK(show(w) == "[b] ac");
     w.activate(c->number);
     CHECK(w.activeTab() == c); // the same tab all along
-    CHECK(c->state.primaryCursor().head == 2);
+    CHECK(c->view()->state.primaryCursor().head == 2);
     CHECK(f.asked == 0);
 }
 
@@ -366,6 +366,113 @@ TEST_CASE("workspace: a window that can't be shown gives its tabs to the main on
     CHECK(show(f.workspace) == "[abcc]");
 }
 
+TEST_CASE("workspace: a panel starts at the left, and files open beside it")
+{
+    Fixture f;
+    Workspace& w = f.workspace;
+    w.focusPanel(PanelKind::Files);
+    CHECK(show(w) == "[#] ");
+    CHECK(w.fileTab() == nullptr);
+    f.load("a");
+    CHECK(show(w) == "# [a]");
+    w.focusPanel(PanelKind::Files);
+    CHECK(show(w) == "[#] a");
+    REQUIRE(w.fileTab() != nullptr);
+    CHECK(w.fileTab()->view()->file.buffer.path().filename() == "a");
+    w.split(Side::Down); // there's only one of each panel
+    CHECK(show(w) == "[#] a");
+    f.load("b");
+    CHECK(show(w) == "# [ab]");
+    // The last file goes: its pane stays, and the panel doesn't get the focus.
+    w.closeTab(f.tab(0));
+    w.closeTab(f.tab(0));
+    CHECK(show(w) == "# []");
+    CHECK(f.session.files().empty());
+}
+
+TEST_CASE("workspace: a hidden panel comes back where it was")
+{
+    Fixture f;
+    Workspace& w = f.workspace;
+    f.load("ab");
+    w.togglePanel(PanelKind::Files);
+    CHECK(show(w) == "# [ab]"); // the focus stays
+    SUBCASE("in a pane of its own")
+    {
+        w.focusPanel(PanelKind::Files);
+        w.togglePanel(PanelKind::Files);
+        CHECK(show(w) == "[ab]");
+        w.moveTab(Side::Down);
+        w.togglePanel(PanelKind::Files);
+        CHECK(show(w) == "# a [b]");
+        w.closeTab(w.findPanel(PanelKind::Files)->number); // its ×: the same
+        CHECK(show(w) == "a [b]");
+        w.focusPanel(PanelKind::Files);
+        CHECK(show(w) == "[#] a b");
+        w.focusFiles();
+        CHECK(show(w) == "# a [b]");
+    }
+    SUBCASE("among other tabs")
+    {
+        uint64_t files = w.focusedPane().number;
+        w.moveTabTo(w.findPanel(PanelKind::Files)->number, files, 1);
+        CHECK(show(w) == "[a#b]");
+        CHECK(w.fileTab()->view()->file.buffer.path().filename() == "b");
+        w.togglePanel(PanelKind::Files);
+        CHECK(show(w) == "[ab]");
+        CHECK(f.text() == "B");
+        w.togglePanel(PanelKind::Files);
+        CHECK(show(w) == "[a#b]");
+        w.focusFiles();
+        CHECK(f.text() == "B");
+        w.togglePanel(PanelKind::Files); // behind b: brought to the front, not hidden
+        CHECK(show(w) == "[a#b]");
+        CHECK(w.activeTab()->panel() != nullptr);
+        w.closeTab(f.tab(2)); // the last active one: it's a's turn
+        CHECK(w.fileTab()->view()->file.buffer.path().filename() == "a");
+        w.togglePanel(PanelKind::Files);
+        w.closeTab(f.tab(0));
+        w.togglePanel(PanelKind::Files); // not into the empty pane
+        CHECK(show(w) == "# []");
+    }
+    SUBCASE("in a window that's gone meanwhile")
+    {
+        w.moveTabToNewWindow(w.findPanel(PanelKind::Files)->number);
+        CHECK(show(w) == "ab | [#]");
+        w.closeWindow(w.focusedWindow());
+        CHECK(show(w) == "[ab]");
+        w.togglePanel(PanelKind::Files);
+        CHECK(show(w) == "# [ab]");
+    }
+    CHECK(f.asked == 0);
+}
+
+TEST_CASE("workspace: the main window keeps a pane for files wherever panels go")
+{
+    Fixture f;
+    Workspace& w = f.workspace;
+    f.load("a");
+    w.showPanel(PanelKind::Files);
+    uint64_t panel = w.findPanel(PanelKind::Files)->number;
+    w.moveTab(Side::Left); // the only file, into the panel's pane
+    CHECK(show(w) == "[#a]");
+    w.closeTab(w.activeTab()->number);
+    CHECK(w.panes().size() == 2);
+    CHECK(w.fileTab() == nullptr);
+    f.load("a");
+    CHECK(show(w) == "# [a]");
+    w.moveTabToNewWindow(w.activeTab()->number);
+    CHECK(show(w) == "#  | [a]");
+    w.moveTabBeside(panel, w.focusedPane().number, Side::Right);
+    CHECK(show(w) == " | a [#]");
+    f.load("b"); // from the panel: in the main window
+    CHECK(show(w) == "[b] | a #");
+    w.moveTabBeside(w.activeTab()->number, w.windows()[1]->layout.panes()[0], Side::Up);
+    CHECK(show(w) == " | [b] a #");
+    w.moveTabBeside(panel, w.layout(w.mainWindow()).panes()[0], Side::Right); // beside the empty one
+    CHECK(show(w) == " [#] | b a");
+}
+
 TEST_CASE("workspace: random opening, splitting, moving and closing")
 {
     Fixture f;
@@ -375,7 +482,7 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         const Side sides[] = {Side::Left, Side::Right, Side::Up, Side::Down};
         Side side = sides[random() % 4];
         Workspace& w = f.workspace;
-        switch (random() % 15)
+        switch (random() % 18)
         {
         case 0:
         case 1: f.load(std::string(1, "abc"[random() % 3])); break;
@@ -416,6 +523,9 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
                 w.closeWindow(w.windows()[random() % w.windows().size()]->number);
             }
             break;
+        case 13: w.togglePanel(PanelKind::Files); break;
+        case 14: w.focusPanel(PanelKind::Files); break;
+        case 15: w.focusFiles(); break;
         default:
         {
             const Pane& pane = *w.panes()[random() % w.panes().size()];
@@ -426,9 +536,9 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         }
         }
 
-        // The layouts and the panes agree; no pane is empty unless it's the
-        // only one in the main window; and exactly the files with tabs are
-        // open.
+        // The layouts and the panes agree; the main window has a pane for
+        // files, and only that one may be empty; there's one panel at most;
+        // and exactly the files with tabs are open.
         std::vector<uint64_t> placed;
         for (const auto& window : w.windows())
         {
@@ -439,19 +549,35 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         }
         REQUIRE(placed.size() == w.panes().size());
         std::vector<uint64_t> shown;
+        std::vector<uint64_t> inMain = w.layout(w.mainWindow()).panes();
+        int panels = 0;
+        int forFiles = 0;
         for (const auto& pane : w.panes())
         {
             REQUIRE(std::ranges::contains(placed, pane->number));
-            REQUIRE((!pane->tabs.empty() ||
-                     w.layout(w.mainWindow()).panes() == std::vector<uint64_t>{pane->number}));
+            bool isMain = std::ranges::contains(inMain, pane->number);
+            forFiles += isMain && !pane->hasOnlyPanels();
+            REQUIRE((!pane->tabs.empty() || isMain));
             REQUIRE((pane->activeTab() != nullptr) == !pane->tabs.empty());
             REQUIRE(pane->recent.size() == pane->tabs.size());
             for (const auto& tab : pane->tabs)
             {
                 REQUIRE(std::ranges::contains(pane->recent, tab->number));
-                shown.push_back(tab->file.number);
+                panels += tab->panel() != nullptr;
+                if (tab->view())
+                {
+                    shown.push_back(tab->view()->file.number);
+                }
             }
         }
+        REQUIRE(panels <= 1);
+        REQUIRE(forFiles >= 1);
+        for (uint64_t pane : inMain)
+        {
+            REQUIRE((!w.findPane(pane)->tabs.empty() || forFiles == 1));
+        }
+        const Tab* fileTab = w.fileTab();
+        REQUIRE((!fileTab || fileTab->view()));
         std::ranges::sort(shown);
         shown.erase(std::ranges::unique(shown).begin(), shown.end());
         REQUIRE(shown.size() == f.session.files().size());

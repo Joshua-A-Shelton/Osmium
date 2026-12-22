@@ -15,7 +15,7 @@ namespace {
 
 Rect rectOf(const PaneLayout& layout, uint64_t pane, Rect area = {0, 0, 1200, 600}, float divider = 0)
 {
-    for (const PaneLayout::PanePlace& place : layout.place(area, divider).panes)
+    for (const PaneLayout::PanePlace& place : layout.place(area, {divider}).panes)
     {
         if (place.pane == pane)
         {
@@ -29,7 +29,7 @@ Rect rectOf(const PaneLayout& layout, uint64_t pane, Rect area = {0, 0, 1200, 60
 // nothing is left over.
 void checkTiling(const PaneLayout& layout, Rect area, float divider)
 {
-    PaneLayout::Places places = layout.place(area, divider);
+    PaneLayout::Places places = layout.place(area, {divider});
     std::vector<Rect> all;
     std::ranges::transform(places.panes, std::back_inserter(all), &PaneLayout::PanePlace::rect);
     std::ranges::transform(places.dividers, std::back_inserter(all), &PaneLayout::DividerPlace::rect);
@@ -60,9 +60,9 @@ TEST_CASE("panes: splitting halves a pane, and the same way again adds to the ro
     CHECK(layout.panes() == Numbers{1, 3, 2});
     CHECK(rectOf(layout, 1).width == 600); // the others keep their size
     CHECK(rectOf(layout, 3) == Rect{600, 0, 300, 600});
-    CHECK(layout.place({0, 0, 1200, 600}, 0).dividers.size() == 2);
-    CHECK(layout.place({0, 0, 1200, 600}, 0).dividers[0].divider.split ==
-          layout.place({0, 0, 1200, 600}, 0).dividers[1].divider.split);
+    CHECK(layout.place({0, 0, 1200, 600}, {}).dividers.size() == 2);
+    CHECK(layout.place({0, 0, 1200, 600}, {}).dividers[0].divider.split ==
+          layout.place({0, 0, 1200, 600}, {}).dividers[1].divider.split);
 
     layout.split(3, Side::Down, 4);
     layout.split(4, Side::Up, 5);
@@ -83,7 +83,7 @@ TEST_CASE("panes: removing one gives its space to its row or column")
     CHECK(rectOf(layout, 1) == Rect{0, 0, 600, 600});
     CHECK(rectOf(layout, 3) == Rect{600, 0, 300, 600});
     CHECK(rectOf(layout, 4) == Rect{900, 0, 300, 600});
-    auto dividers = layout.place({0, 0, 1200, 600}, 0).dividers;
+    auto dividers = layout.place({0, 0, 1200, 600}, {}).dividers;
     REQUIRE(dividers.size() == 2);
     CHECK(dividers[0].divider.split == dividers[1].divider.split);
     layout.remove(1);
@@ -100,7 +100,7 @@ TEST_CASE("panes: neighbors are the ones that touch")
     layout.split(1, Side::Right, 3);
     layout.split(1, Side::Down, 2);
     layout.split(3, Side::Down, 4);
-    layout.moveDivider(layout.place({0, 0, 1200, 600}, 0).dividers.back().divider, 0.25);
+    layout.moveDivider(layout.place({0, 0, 1200, 600}, {}).dividers.back(), 150, {});
     // Whichever order the dividers come in, one of the columns has moved.
     REQUIRE(rectOf(layout, 1).height != rectOf(layout, 3).height);
     CHECK(layout.neighbors(1, Side::Left).empty());
@@ -116,12 +116,12 @@ TEST_CASE("panes: dividers move between two panes, and even out")
     PaneLayout layout(1);
     layout.split(1, Side::Right, 2);
     layout.split(2, Side::Right, 3); // 1/2, 1/4, 1/4
-    auto dividers = layout.place({0, 0, 1202, 600}, 1).dividers;
+    auto dividers = layout.place({0, 0, 1202, 600}, {1}).dividers;
     REQUIRE(dividers.size() == 2);
     CHECK(dividers[1].rect == Rect{901, 0, 1, 600});
     CHECK(dividers[1].start == 601);
     CHECK(dividers[1].end == 1202);
-    layout.moveDivider(dividers[1].divider, 0.75);
+    layout.moveDivider(dividers[1], 450, {1});
     CHECK(rectOf(layout, 1).width == 600);
     CHECK(rectOf(layout, 2).width == 450);
     CHECK(rectOf(layout, 3).width == 150);
@@ -145,23 +145,97 @@ TEST_CASE("panes: dividers stay inside, however little room there is")
     }
 }
 
+TEST_CASE("panes: a fixed pane keeps its width, and the others share the rest")
+{
+    PaneLayout layout(1);
+    layout.addAtEdge(Side::Left, 2, true);
+    CHECK(layout.panes() == Numbers{2, 1});
+    CHECK(rectOf(layout, 2).width == 240);
+    CHECK(rectOf(layout, 1).width == 960);
+    layout.split(1, Side::Right, 3);
+    CHECK(rectOf(layout, 2, {0, 0, 640, 600}).width == 240);
+    CHECK(rectOf(layout, 3, {0, 0, 640, 600}).width == 200);
+    // Its divider moves only what's beside it, and 2x displays double it.
+    PaneLayout::Units units{0, 2};
+    auto dividers = layout.place({0, 0, 1200, 600}, units).dividers;
+    layout.moveDivider(dividers[0], 400, units);
+    CHECK(rectOf(layout, 2).width == 200);
+    auto places = layout.place({0, 0, 1200, 600}, units).panes;
+    CHECK(places[0].rect.width == 400);
+    CHECK(places[1].rect.width == 440);
+    CHECK(places[2].rect.width == 360);
+    // Too narrow for it: the others keep a little.
+    CHECK(rectOf(layout, 2, {0, 0, 300, 600}).width == 150);
+    layout.evenOut(dividers[0].divider);
+    CHECK(rectOf(layout, 2).width == 240);
+    CHECK(rectOf(layout, 1).width == 480);
+
+    // A column of fixed panes keeps its width too, until a file is in it.
+    layout.split(2, Side::Down, 4, true);
+    CHECK(rectOf(layout, 4) == Rect{0, 300, 240, 300});
+    layout.setFixed(4, false);
+    CHECK(rectOf(layout, 2).height == 200);
+    CHECK(rectOf(layout, 2).width == 400);
+}
+
+TEST_CASE("panes: a hidden pane comes back where it was")
+{
+    PaneLayout layout(1);
+    layout.addAtEdge(Side::Left, 2, true);
+    layout.moveDivider(layout.place({0, 0, 1200, 600}, {}).dividers[0], 300, {});
+    layout.hide(2);
+    CHECK(layout.panes() == Numbers{1});
+    CHECK(layout.place({0, 0, 1200, 600}, {}).dividers.empty());
+    CHECK(rectOf(layout, 1).width == 1200);
+    layout.hide(1); // the only one left: no
+    CHECK(layout.panes() == Numbers{1});
+    layout.split(1, Side::Down, 3); // changes meanwhile
+    layout.split(3, Side::Right, 4);
+    layout.remove(1);
+    CHECK(layout.panes() == Numbers{3, 4});
+    CHECK(layout.show(2));
+    CHECK(!layout.show(2));
+    CHECK(!layout.show(99));
+    CHECK(layout.panes() == Numbers{2, 3, 4});
+    CHECK(rectOf(layout, 2) == Rect{0, 0, 300, 600});
+}
+
 TEST_CASE("panes: random splits, removals and drags always tile the window")
 {
     std::mt19937 random(3);
     PaneLayout layout(1);
     uint64_t last = 1;
+    Numbers hidden;
     const Side sides[] = {Side::Left, Side::Right, Side::Up, Side::Down};
     const Side opposite[] = {Side::Right, Side::Left, Side::Down, Side::Up};
     for (int step = 0; step < 3000; ++step)
     {
         Numbers panes = layout.panes();
         uint64_t pane = panes[random() % panes.size()];
-        auto dividers = layout.place({0, 0, 100, 100}, 1).dividers;
+        auto dividers = layout.place({0, 0, 100, 100}, {1}).dividers;
         size_t expected = panes.size();
-        size_t action = random() % 5;
+        size_t action = random() % 8;
         if (action < 2 && panes.size() < 9)
         {
-            layout.split(pane, sides[random() % 4], ++last);
+            bool fixed = random() % 3 == 0;
+            random() % 5 == 0 ? layout.addAtEdge(sides[random() % 4], ++last, fixed)
+                              : layout.split(pane, sides[random() % 4], ++last, fixed);
+            ++expected;
+        }
+        else if (action == 5)
+        {
+            layout.setFixed(pane, random() % 2);
+        }
+        else if (action == 6 && panes.size() > 1)
+        {
+            layout.hide(pane);
+            hidden.push_back(pane);
+            --expected;
+        }
+        else if (action == 7 && !hidden.empty())
+        {
+            REQUIRE(layout.show(hidden.back()));
+            hidden.pop_back();
             ++expected;
         }
         else if (action == 2)
@@ -171,13 +245,13 @@ TEST_CASE("panes: random splits, removals and drags always tile the window")
         }
         else if (!dividers.empty())
         {
-            auto divider = dividers[random() % dividers.size()].divider;
-            action == 3 ? layout.moveDivider(divider, 0.2 + static_cast<double>(random() % 7) / 10)
-                        : layout.evenOut(divider);
+            const auto& divider = dividers[random() % dividers.size()];
+            action == 3 ? layout.moveDivider(divider, static_cast<float>(random() % 60), {1})
+                        : layout.evenOut(divider.divider);
         }
         panes = layout.panes();
         REQUIRE(panes.size() == expected);
-        REQUIRE(layout.place({0, 0, 100, 100}, 1).dividers.size() < std::max<size_t>(1, expected));
+        REQUIRE(layout.place({0, 0, 100, 100}, {1}).dividers.size() < std::max<size_t>(1, expected));
         checkTiling(layout, {10, 20, 6007, 5003}, 1);
         // Touching goes both ways.
         for (uint64_t from : panes)

@@ -14,7 +14,7 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr std::string_view openHint = "Ctrl+O to open a file";
+constexpr std::string_view openHint = "Ctrl+O to open a file, Ctrl+K Ctrl+O to open a folder";
 
 // The caret's blink (spec §13, M2: it blinks whenever the window has focus).
 constexpr std::chrono::milliseconds blinkInterval = 530ms;
@@ -151,7 +151,8 @@ std::unique_ptr<ui::Widget> AppWindow::makeWidgets()
     titleBar = &column->add(std::make_unique<editor::TitleBar>(shared.painter, theme, shared.buttons));
     titleBar->setLength(ui::Length::natural());
     panes = &column->add(
-        std::make_unique<editor::PaneArea>(shared.painter, theme, shared.workspace, ownNumber, std::string(openHint)));
+        std::make_unique<editor::PaneArea>(shared.painter, theme, shared.workspace, shared.panels, ownNumber,
+                                           std::string(openHint)));
     status = &column->add(std::make_unique<editor::StatusLine>(shared.painter, theme));
     status->setLength(ui::Length::natural());
     windowFrame->add(std::move(column));
@@ -174,14 +175,15 @@ void AppWindow::refresh()
         return;
     }
     panes->sync();
-    tree.setFocusBelowOverlays(&panes->focusedView());
+    tree.setFocusBelowOverlays(&panes->focusedContent());
 
     std::vector<std::pair<uint64_t, uint64_t>> versions;
     for (uint64_t pane : workspace.layout(ownNumber).panes())
     {
-        if (const editor::Tab* shown = workspace.findPane(pane)->activeTab())
+        const editor::Tab* shown = workspace.findPane(pane)->activeTab();
+        if (const editor::FileView* view = shown ? shown->view() : nullptr)
         {
-            versions.emplace_back(shown->file.number, shown->file.buffer.version());
+            versions.emplace_back(view->file.number, view->file.buffer.version());
         }
     }
     if (versions != shownVersions)
@@ -193,7 +195,8 @@ void AppWindow::refresh()
     // The status line shows the active file's path, unless a message
     // (loading, an error, "saved") is up; that's for the focused window, and
     // lasts until the next command.
-    const editor::Tab* tab = workspace.focusedPane(ownNumber).activeTab();
+    const editor::Tab* tab = shownFile();
+    const editor::FileView* view = tab ? tab->view() : nullptr;
     const std::optional<editor::FileSession::Message>& message = workspace.files().message();
     if (message && workspace.focusedWindow() == ownNumber)
     {
@@ -201,31 +204,49 @@ void AppWindow::refresh()
     }
     else
     {
-        status->setText(tab ? pathText(tab->file.buffer.path()) : "");
+        status->setText(view ? pathText(view->file.buffer.path()) : "");
     }
     auto setTitle = [&](const std::string& title) {
         systemWindow.setTitle(title);
         titleBar->setTitle(title);
     };
-    if (!tab)
+    if (!view)
     {
-        setTitle("Osmium");
+        const editor::Tab* active = workspace.focusedPane(ownNumber).activeTab(); // a panel, or none
+        setTitle(active && !isMain() ? std::format("{} - Osmium", editor::panelTitle(*active->panel())) : "Osmium");
         status->setDetail("");
         return;
     }
-    const editor::Buffer& buffer = tab->file.buffer;
+    const editor::Buffer& buffer = view->file.buffer;
     // Title: a dot while there are unsaved changes.
     setTitle(std::format("{}{} - Osmium", buffer.modified() ? "● " : "", pathText(buffer.path().filename())));
     // Detail: cursors, the primary caret's line and column, line endings.
-    const editor::Cursor& caret = tab->state.primaryCursor();
+    const editor::Cursor& caret = view->state.primaryCursor();
     std::string detail;
-    if (tab->state.cursors().size() > 1)
+    if (view->state.cursors().size() > 1)
     {
-        detail += std::format("{} cursors   ", tab->state.cursors().size());
+        detail += std::format("{} cursors   ", view->state.cursors().size());
     }
     detail += std::format("Ln {}, Col {}   {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
                           buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF");
     status->setDetail(std::move(detail));
+}
+
+// The file its title and status line are about: the active one, or with a
+// panel active, the one that commands would go to, if it's in this window.
+const editor::Tab* AppWindow::shownFile() const
+{
+    const editor::Workspace& workspace = shared.workspace;
+    const editor::Tab* active = workspace.focusedPane(ownNumber).activeTab();
+    if (!active || active->view())
+    {
+        return active;
+    }
+    const editor::Tab* file = workspace.fileTab();
+    bool isHere = file && std::ranges::any_of(workspace.layout(ownNumber).panes(), [&](uint64_t pane) {
+        return workspace.findPane(pane)->find(file->number) != nullptr;
+    });
+    return isHere ? file : nullptr;
 }
 
 void AppWindow::applySettings()
@@ -267,7 +288,12 @@ void AppWindow::updateInputArea()
         return;
     }
     tree.updateLayout(); // the tab bar may have just appeared, moving the text
-    ui::Rect caret = palette ? palette->field().caretRect() : panes->focusedView().caretRect();
+    const editor::TextView* text = panes->focusedText();
+    if (!palette && !text)
+    {
+        return; // a panel, without a caret
+    }
+    ui::Rect caret = palette ? palette->field().caretRect() : text->caretRect();
     systemWindow.setTextInputArea(caret.x, caret.y, caret.width, caret.height);
 }
 
@@ -577,8 +603,12 @@ bool AppWindow::visible() const
 
 bool AppWindow::caretBlinks() const
 {
-    return visible() && focused && shared.userFiles.settings().caretBlink &&
-           (palette || shared.workspace.focusedPane(ownNumber).activeTab());
+    if (!visible() || !focused || !shared.userFiles.settings().caretBlink)
+    {
+        return false;
+    }
+    const editor::Tab* active = shared.workspace.focusedPane(ownNumber).activeTab();
+    return palette || (active && active->view());
 }
 
 std::optional<AppWindow::Step> AppWindow::nextStep()

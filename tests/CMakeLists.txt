@@ -23,6 +23,7 @@ add_executable(osmium_tests
     editor/MenuTests.cpp
     editor/PaletteListTests.cpp
     editor/SettingsTests.cpp
+    project/ProjectTests.cpp
     ui/LayoutTests.cpp
     ui/EventTests.cpp
     ui/OverlayTests.cpp
@@ -31,7 +32,7 @@ add_executable(osmium_tests
     # These are plain CPU code; the rest of render needs a GPU.
     ${PROJECT_SOURCE_DIR}/src/render/FramePacer.cpp
     ${PROJECT_SOURCE_DIR}/src/render/Quad.cpp)
-target_link_libraries(osmium_tests PRIVATE osmium_text osmium_buffer osmium_document osmium_ui doctest::doctest)
+target_link_libraries(osmium_tests PRIVATE osmium_text osmium_buffer osmium_document osmium_project osmium_ui doctest::doctest)
 # Tests read the bundled assets straight from the source tree.
 target_compile_definitions(osmium_tests PRIVATE "OSMIUM_ASSETS_DIR=\"${PROJECT_SOURCE_DIR}/assets\"")
 # doctest saves time by not including <ostream>, but MSVC's string_view can't

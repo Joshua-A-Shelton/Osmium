@@ -41,12 +41,16 @@ add_library(osmium_editor STATIC
     AtlasTextures.cpp
     CommandPalette.h
     CommandPalette.cpp
+    FileTreeView.h
+    FileTreeView.cpp
     LineCommands.h
     LineCommands.cpp
     MenuPopup.h
     MenuPopup.cpp
     PaneArea.h
     PaneArea.cpp
+    PanelWidgets.h
+    PanelWidgets.cpp
     StatusLine.h
     StatusLine.cpp
     TabBar.h
@@ -62,4 +66,4 @@ add_library(osmium_editor STATIC
     TextView.h
     TextView.cpp
     TextViewInput.cpp)
-target_link_libraries(osmium_editor PUBLIC osmium_document osmium_platform osmium_text osmium_render osmium_ui)
+target_link_libraries(osmium_editor PUBLIC osmium_document osmium_project osmium_platform osmium_text osmium_render osmium_ui)

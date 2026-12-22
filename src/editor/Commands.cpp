@@ -12,6 +12,7 @@ constexpr bool repeats = true;
 
 constexpr Command commandList[] = {
     {"file.open", "Open File"},
+    {"project.open", "Open Folder"},
     {"file.save", "Save"},
     {"file.saveAs", "Save As"},
     {"file.close", "Close Tab"},
@@ -29,12 +30,15 @@ constexpr Command commandList[] = {
     {"tab.moveDown", "Move Tab Down"},
     {"tab.toNewWindow", "Move Tab to New Window"},
     {"tab.toNextWindow", "Move Tab to Next Window"},
+    {"files.toggle", "Show or Hide Files"},
+    {"files.focus", "Go to Files"},
     {"keys.edit", "Edit Keyboard Shortcuts"},
     {"settings.edit", "Edit Settings"},
     {"theme.edit", "Edit Theme"},
     {"window.close", "Close Window"},
 
-    // The menu's and the palette's own; the palette doesn't list these.
+    // The menu's, the palette's and the file tree's own; the palette doesn't
+    // list these.
     {"menu.open", "Open Menu"},
     {"menu.run", "Run Selected"},
     {"menu.close", "Close"},
@@ -49,6 +53,16 @@ constexpr Command commandList[] = {
     {"palette.down", "Down", repeats},
     {"palette.pageUp", "Page Up", repeats},
     {"palette.pageDown", "Page Down", repeats},
+    {"tree.up", "Up", repeats},
+    {"tree.down", "Down", repeats},
+    {"tree.pageUp", "Page Up", repeats},
+    {"tree.pageDown", "Page Down", repeats},
+    {"tree.first", "To the Top"},
+    {"tree.last", "To the Bottom"},
+    {"tree.expand", "Expand Folder", repeats},
+    {"tree.collapse", "Collapse Folder", repeats},
+    {"tree.open", "Open Selected"},
+    {"tree.leave", "Back to Text"},
 
     {"edit.undo", "Undo", repeats},
     {"edit.redo", "Redo", repeats},
@@ -104,6 +118,7 @@ struct DefaultKey
 
 constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+O", "file.open"},
+    {"Ctrl+K Ctrl+O", "project.open"},
     {"Ctrl+S", "file.save"},
     {"Ctrl+Shift+S", "file.saveAs"},
     {"Ctrl+W", "file.close"},
@@ -121,6 +136,8 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+K Shift+Down", "tab.moveDown"},
     {"Ctrl+K N", "tab.toNewWindow"},
     {"Ctrl+K Shift+N", "tab.toNextWindow"},
+    {"Ctrl+B", "files.toggle"},
+    {"Ctrl+Shift+E", "files.focus"},
     {"Ctrl+K Ctrl+S", "keys.edit"},
     {"Ctrl+,", "settings.edit"},
     {"Ctrl+K Ctrl+T", "theme.edit"},
@@ -198,6 +215,19 @@ constexpr DefaultKey keysInMenu[] = {
     {"Right", "menu.right"},
 };
 
+constexpr DefaultKey keysInTree[] = {
+    {"Up", "tree.up"},
+    {"Down", "tree.down"},
+    {"PageUp", "tree.pageUp"},
+    {"PageDown", "tree.pageDown"},
+    {"Home", "tree.first"},
+    {"End", "tree.last"},
+    {"Right", "tree.expand"},
+    {"Left", "tree.collapse"},
+    {"Enter", "tree.open"},
+    {"Escape", "tree.leave"},
+};
+
 } // namespace
 
 std::span<const Command> commands()
@@ -213,7 +243,8 @@ const Command* findCommand(std::string_view name)
 
 bool isKeyContext(std::string_view name)
 {
-    return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext;
+    return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext ||
+           name == treeContext;
 }
 
 ui::Keymap defaultKeymap()
@@ -234,6 +265,7 @@ ui::Keymap defaultKeymap()
     addAll(keysInText, fieldContext);
     addAll(keysInPalette, paletteContext);
     addAll(keysInMenu, menuContext);
+    addAll(keysInTree, treeContext);
     return keymap;
 }
 
@@ -244,8 +276,8 @@ std::string newKeyFile()
 //
 // "keys" is a shortcut, or several to press one after another. "context"
 // may limit it to one place: "editor" (a file's text), "field" (one-line
-// text fields), "palette" (the command palette) or "menu" (an open menu).
-// null as the command removes a built-in shortcut.
+// text fields), "palette" (the command palette), "menu" (an open menu) or
+// "tree" (the file tree). null as the command removes a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
     // { "keys": "Ctrl+K Ctrl+W", "command": "file.close" },
@@ -267,6 +299,7 @@ std::string newKeyFile()
     add(keysInEditor, " (editor)");
     add(keysInPalette, " (palette)");
     add(keysInMenu, " (menu)");
+    add(keysInTree, " (tree)");
     return text;
 }
 

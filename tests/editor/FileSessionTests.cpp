@@ -288,7 +288,7 @@ TEST_CASE("session: Save As moves the file to its new path")
 {
     Fixture f;
     f.load("a");
-    uint64_t fileA = f.workspace.activeTab()->file.number;
+    uint64_t fileA = f.workspace.activeTab()->view()->file.number;
     f.type("1");
     f.session.saveAs(fileA, f.file("new"));
     f.type("2");
@@ -305,10 +305,10 @@ TEST_CASE("session: Save As for a file in the background, a closed one, or a tak
 {
     Fixture f;
     f.load("a");
-    uint64_t fileA = f.workspace.activeTab()->file.number;
+    uint64_t fileA = f.workspace.activeTab()->view()->file.number;
     f.type("1");
     uint64_t b = f.load("b");
-    uint64_t fileB = f.workspace.activeTab()->file.number;
+    uint64_t fileB = f.workspace.activeTab()->view()->file.number;
     f.session.saveAs(fileA, f.file("new")); // chosen before switching to b
     f.runAll();
     CHECK(f.onDisk("new") == "1A");

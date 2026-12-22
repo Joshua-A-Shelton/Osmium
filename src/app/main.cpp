@@ -14,10 +14,13 @@
 #include "core/File.h"
 #include "core/Log.h"
 #include "core/WorkerPool.h"
+#include "editor/FileTreeView.h"
+#include "editor/PanelWidgets.h"
 #include "editor/TextPainter.h"
 #include "editor/UserFiles.h"
 #include "editor/Workspace.h"
 #include "platform/Platform.h"
+#include "project/Project.h"
 #include "render/Renderer.h"
 #include "text/Font.h"
 
@@ -31,6 +34,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <span>
 #include <memory>
 #include <optional>
 #include <string>
@@ -68,7 +72,18 @@ editor::ButtonLayout desktopButtons()
     return editor::readButtonLayout(settings);
 }
 
-int run(render::BlendSpace blendSpace)
+// In one way of writing it: absolute, without "." and "..", or a slash at the
+// end of a folder.
+std::filesystem::path cleanPath(const std::filesystem::path& path)
+{
+    std::error_code error;
+    std::filesystem::path absolute = std::filesystem::absolute(path, error);
+    std::filesystem::path clean = (error ? path : absolute).lexically_normal();
+    return !clean.has_filename() && clean.has_relative_path() ? clean.parent_path() : clean;
+}
+
+// `toOpen`: files, and a folder, to start with.
+int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> toOpen)
 {
     // The bundled font, read from the source tree for now (installing
     // assets next to the executable comes with packaging).
@@ -116,12 +131,12 @@ int run(render::BlendSpace blendSpace)
     // The window that shows the workspace's focused one. (The main one, if
     // that's still to be made.)
     std::function<AppWindow&()> focusedWindow;
+    auto runInBackground = [&](std::function<std::function<void()>()> job) {
+        pool.submit([job = std::move(job)] { platform::postToMainThread(job()); });
+    };
     editor::Workspace workspace(
         {
-            .runInBackground =
-                [&](editor::FileSession::Job job) {
-                    pool.submit([job = std::move(job)] { platform::postToMainThread(job()); });
-                },
+            .runInBackground = runInBackground,
             .askUnsaved =
                 [&](const std::filesystem::path& path) {
                     std::array<std::string, 3> buttons = {"Save", "Don't Save", "Cancel"};
@@ -152,6 +167,53 @@ int run(render::BlendSpace blendSpace)
         focusedWindow().updateInputArea();
     };
 
+    // The folder that's open, and the panel that shows it.
+    using editor::PanelKind;
+    editor::PanelWidgets panels;
+    project::Project project({
+        .runInBackground = runInBackground,
+        .changed = [&] { panels.widget(PanelKind::Files).requestRedraw(); },
+        .failed = [&](const std::string& message) { session.showMessage(sentence(message), true); },
+    });
+    auto openFolder = [&](const std::filesystem::path& path) {
+        std::filesystem::path folder = cleanPath(path);
+        auto show = [&, folder] {
+            project.open(folder);
+            workspace.focusPanel(PanelKind::Files);
+        };
+        if (!project.tree())
+        {
+            show(); // files that are open already may stay
+        }
+        else if (project.tree()->folder() == folder)
+        {
+            workspace.focusPanel(PanelKind::Files);
+        }
+        else
+        {
+            session.whenAllHandled([&, show] {
+                workspace.closeAllFiles();
+                show();
+            });
+        }
+    };
+    {
+        auto files = std::make_unique<editor::FileTreeView>(painter, userFiles.theme(), project);
+        files->setOnOpenFile([&](const std::filesystem::path& path) { session.open(path); });
+        files->setOnFocused([&] {
+            if (const editor::Tab* tab = workspace.findPanel(PanelKind::Files))
+            {
+                workspace.activate(tab->number);
+            }
+        });
+        files->setOnLeave([&] { workspace.focusFiles(); });
+        files->setOnUsed([&] {
+            session.clearMessage();
+            refreshWindows();
+        });
+        panels.add(PanelKind::Files, std::move(files));
+    }
+
     // --- Dialogs ---
     // Ctrl+O while a dialog is up would open a second one.
     bool dialogShown = false;
@@ -169,16 +231,30 @@ int run(render::BlendSpace blendSpace)
             }
         });
     };
+    auto folderDialog = [&](AppWindow& from) {
+        if (dialogShown)
+        {
+            return;
+        }
+        dialogShown = true;
+        platform::showOpenFolderDialog(from.window(), [&](std::optional<std::filesystem::path> path) {
+            dialogShown = false;
+            if (path)
+            {
+                openFolder(*path);
+            }
+        });
+    };
     auto saveAsDialog = [&](AppWindow& from) {
-        const editor::Tab* tab = workspace.activeTab();
+        const editor::Tab* tab = workspace.fileTab();
         if (dialogShown || !tab)
         {
             return;
         }
         dialogShown = true;
         platform::showSaveFileDialog(
-            from.window(), tab->file.buffer.path(),
-            [&, number = tab->file.number](std::optional<std::filesystem::path> path) {
+            from.window(), tab->view()->file.buffer.path(),
+            [&, number = tab->view()->file.number](std::optional<std::filesystem::path> path) {
                 dialogShown = false;
                 if (path)
                 {
@@ -245,11 +321,14 @@ int run(render::BlendSpace blendSpace)
     using editor::Side;
     const AppCommand appCommands[] = {
         {"file.open", openDialog},
+        {"project.open", folderDialog},
+        {"files.toggle", [&](AppWindow&) { workspace.togglePanel(PanelKind::Files); }},
+        {"files.focus", [&](AppWindow&) { workspace.focusPanel(PanelKind::Files); }},
         {"file.save",
          [&](AppWindow&) {
-             if (const editor::Tab* tab = workspace.activeTab())
+             if (const editor::Tab* tab = workspace.fileTab())
              {
-                 session.save(tab->file.number);
+                 session.save(tab->view()->file.number);
              }
          }},
         {"file.saveAs", saveAsDialog},
@@ -285,6 +364,7 @@ int run(render::BlendSpace blendSpace)
         .painter = painter,
         .userFiles = userFiles,
         .workspace = workspace,
+        .panels = panels,
         .buttons = desktopButtons(),
         .tornOff = {},
         .recentCommands = {},
@@ -312,6 +392,18 @@ int run(render::BlendSpace blendSpace)
         return EXIT_FAILURE;
     }
     windows.push_back(std::move(*mainWindow));
+    for (const std::filesystem::path& path : toOpen)
+    {
+        std::error_code unknown; // then it's tried as a file, which says what's wrong
+        if (std::filesystem::is_directory(path, unknown))
+        {
+            openFolder(path);
+        }
+        else
+        {
+            session.open(cleanPath(path));
+        }
+    }
     report(startProblems);
 
     // Makes the windows that are new in the workspace.
@@ -460,11 +552,17 @@ int main(int argc, char** argv)
 {
     // --linear: blend in linear light instead of sRGB space (spec §10.3).
     osmium::render::BlendSpace blendSpace = osmium::render::BlendSpace::Srgb;
-    for (int i = 1; i < argc; ++i)
+    // Everything else is a file or a folder to open.
+    std::vector<std::filesystem::path> toOpen;
+    for (const std::filesystem::path& argument : osmium::platform::commandLine(argc, argv))
     {
-        if (std::string_view(argv[i]) == "--linear")
+        if (argument == "--linear")
         {
             blendSpace = osmium::render::BlendSpace::Linear;
+        }
+        else
+        {
+            toOpen.push_back(argument);
         }
     }
 
@@ -475,7 +573,7 @@ int main(int argc, char** argv)
     }
     // run() owns the windows, the renderer and the worker pool, so all are
     // gone before the platform layer shuts down.
-    int exitCode = run(blendSpace);
+    int exitCode = run(blendSpace, toOpen);
     osmium::platform::shutdown();
     return exitCode;
 }

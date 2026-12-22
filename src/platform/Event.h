@@ -48,6 +48,7 @@ enum class EventType
     Quit,       // the user closed the window or the app was asked to quit
     Resized,    // the drawable size in pixels changed
     Exposed,    // the window's contents were lost and must be drawn again
+    Hidden, // can't be seen (Wayland, X11); Exposed when it can again
     Minimized,  // hidden: don't draw until Restored
     Restored,   // shown again, or back from being maximized
     Maximized,

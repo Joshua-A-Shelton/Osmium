@@ -24,6 +24,7 @@
 #include "editor/UserFiles.h"
 #include "editor/Workspace.h"
 #include "platform/Platform.h"
+#include "render/FramePacer.h"
 #include "render/Renderer.h"
 #include "text/Font.h"
 #include "ui/Box.h"
@@ -59,11 +60,45 @@ using namespace osmium;
 
 constexpr std::string_view openHint = "Ctrl+O to open a file";
 
+// How long to go on drawing after input that changed something, even if
+// nothing else does. Windows shows the first frame after a pause a refresh
+// late, so without this each key typed would be (spec §10.5).
+#if defined(_WIN32)
+constexpr std::chrono::milliseconds drawOnAfterInput{500};
+#else
+constexpr std::chrono::milliseconds drawOnAfterInput{0};
+#endif
+
+bool isUserInput(platform::EventType type)
+{
+    using platform::EventType;
+    switch (type)
+    {
+    case EventType::KeyDown:
+    case EventType::TextInput:
+    case EventType::MouseDown:
+    case EventType::MouseUp:
+    case EventType::MouseMoved:
+    case EventType::Wheel:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // Everything the loop decides from events between two frames.
 struct LoopState
 {
     bool running = true;
     bool minimized = false;
+    bool hidden = false; // on another desktop, for example
+
+    // Whether there's any point in drawing. On Wayland it also matters for
+    // speed: waiting for a hidden window takes 0.3 seconds each time.
+    bool visible() const
+    {
+        return !minimized && !hidden;
+    }
 };
 
 // The caret's blink (spec §13, M2: it blinks whenever the window has focus).
@@ -547,6 +582,7 @@ int run(render::BlendSpace blendSpace)
         }
     };
 
+    std::chrono::steady_clock::time_point drawOnUntil;
     auto handleEvent = [&](const platform::Event& event) {
         using platform::EventType;
         switch (event.type)
@@ -559,13 +595,18 @@ int run(render::BlendSpace blendSpace)
             tree.requestRedraw();
             break;
         case EventType::Exposed:
+            state.hidden = false;
             tree.requestRedraw();
+            break;
+        case EventType::Hidden:
+            state.hidden = true;
             break;
         case EventType::Minimized:
             state.minimized = true;
             break;
         case EventType::Restored:
             state.minimized = false;
+            state.hidden = false;
             updateFrame();
             tree.requestRedraw();
             break;
@@ -631,16 +672,45 @@ int run(render::BlendSpace blendSpace)
             tree.dispatch(event);
             break;
         }
+        if (tree.needsRedraw() && isUserInput(event.type))
+        {
+            drawOnUntil = std::chrono::steady_clock::now() + drawOnAfterInput;
+        }
     };
 
+    render::FramePacer pacer;
+    std::chrono::steady_clock::time_point frameBegan;
     while (state.running)
     {
-        // Draw only if something changed since the last frame. A Retry means
-        // the swapchain had to be rebuilt first, so try once more right away.
-        // Only once: if the window is still changing (e.g. mid-resize), the
-        // next event brings us back here, instead of spinning in this loop.
+        // Draw only if something changed since the last frame. First wait
+        // until the window can take a frame, and on until there's just time
+        // to make it. Then handle what came in meanwhile, so the frame shows
+        // the newest input.
+        if (tree.needsRedraw() && state.visible())
+        {
+            auto waitBegan = std::chrono::steady_clock::now();
+            bool ready = (*renderer)->waitForFrame();
+            if (ready)
+            {
+                auto waitEnded = std::chrono::steady_clock::now();
+                platform::sleepUntil(pacer.frameStart(waitBegan, waitEnded, window->refreshInterval()));
+            }
+            frameBegan = std::chrono::steady_clock::now();
+            while (std::optional<platform::Event> event = platform::pollEvent())
+            {
+                handleEvent(*event);
+            }
+            if (!ready || !state.running)
+            {
+                continue;
+            }
+        }
+        // A Retry means the swapchain had to be rebuilt first, so try once
+        // more right away. Only once: if the window is still changing (e.g.
+        // mid-resize), the next event brings us back here, instead of
+        // spinning in this loop.
         constexpr int maxAttempts = 2;
-        for (int attempt = 0; attempt < maxAttempts && tree.needsRedraw() && !state.minimized; ++attempt)
+        for (int attempt = 0; attempt < maxAttempts && tree.needsRedraw() && state.visible(); ++attempt)
         {
             platform::PixelSize size = window->pixelSize();
             drawList.clear();
@@ -665,12 +735,23 @@ int run(render::BlendSpace blendSpace)
             {
                 tree.requestRedraw();
             }
+            else if (*frame == render::FrameOutcome::Presented)
+            {
+                pacer.frameDrawn(std::chrono::steady_clock::now() - frameBegan,
+                                 std::chrono::nanoseconds((*renderer)->lastGpuDrawTime()));
+            }
+        }
+
+        if (state.visible() && std::chrono::steady_clock::now() < drawOnUntil)
+        {
+            tree.requestRedraw();
+            continue;
         }
 
         // Sleep until something happens, then handle everything that's
         // waiting, so a burst of events (e.g. a resize drag) costs one frame.
         // While the caret blinks, sleep no later than its next blink.
-        if (focused && userFiles.settings().caretBlink && (workspace.activeTab() || palette) && !state.minimized)
+        if (focused && userFiles.settings().caretBlink && (workspace.activeTab() || palette) && state.visible())
         {
             auto now = std::chrono::steady_clock::now();
             auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(nextBlink - now);

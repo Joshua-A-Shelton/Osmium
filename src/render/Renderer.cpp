@@ -5,6 +5,10 @@
 
 #include <slag/Slag.h>
 
+#if defined(_WIN32)
+#include <slag/native/D3D12.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -53,6 +57,11 @@ slag::NativeWindow toSlag(const platform::NativeWindowHandle& handle)
 
 // How long to wait for the GPU before giving up on a frame (one second).
 constexpr uint64_t gpuTimeoutNs = 1'000'000'000;
+
+// waitForFrame: how long to wait at a time, as nothing else happens
+// meanwhile, and after how long to draw even so.
+constexpr std::chrono::milliseconds frameWait{50};
+constexpr std::chrono::seconds frameWaitLimit{1};
 
 // Fixed resource heap slots for each frame's buffers. Slot 0 is left unused,
 // so that 0 can mean "no texture" in a Quad.
@@ -242,6 +251,9 @@ Result<std::unique_ptr<Renderer>> Renderer::create(const platform::NativeWindowH
     if (renderer->limitsFrameLatency)
     {
         renderer->swapchain->setMaxFrameLatency(1);
+#if defined(_WIN32)
+        renderer->readySignal = slag::d3d12::native(renderer->swapchain)->GetFrameLatencyWaitableObject();
+#endif
     }
     return renderer;
 }
@@ -300,6 +312,12 @@ Renderer::~Renderer()
     {
         // Nothing may be destroyed while the GPU might still be using it.
         (void)queue->waitIdle();
+#if defined(_WIN32)
+        if (readySignal)
+        {
+            CloseHandle(readySignal);
+        }
+#endif
         if (swapchain)
         {
             device->destroy(swapchain);
@@ -639,22 +657,48 @@ Result<void> Renderer::recordTextureUploads(uint32_t index, slag::CommandBuffer*
     return {};
 }
 
+bool Renderer::waitForFrame()
+{
+    // One wait for each present. On Windows the signal is used up by the
+    // wait, so if no frame came of it (Retry), a second wait would find none.
+    if (!limitsFrameLatency || readyForFrame)
+    {
+        return true;
+    }
+#if defined(_WIN32)
+    // The system's own signal, rather than Slag's waitForNextFrame. That one
+    // goes on to wait until the last frame has been shown, which with several
+    // windows can take four refreshes (spec §10.5).
+    readyForFrame = WaitForSingleObject(readySignal, static_cast<DWORD>(frameWait.count())) == WAIT_OBJECT_0;
+#else
+    // Any error but a timeout isn't about waiting; drawFrame will report it.
+    readyForFrame =
+        swapchain->waitForNextFrame(std::chrono::nanoseconds(frameWait).count()).status() != slag::Status::Timeout;
+#endif
+    if (readyForFrame)
+    {
+        notReadySince.reset();
+        return true;
+    }
+    auto now = std::chrono::steady_clock::now();
+    if (!notReadySince)
+    {
+        notReadySince = now;
+    }
+    if (now - *notReadySince < frameWaitLimit)
+    {
+        return false;
+    }
+    notReadySince.reset();
+    return true;
+}
+
 Result<FrameOutcome> Renderer::drawFrame(platform::PixelSize size, Color clearColor, const DrawList& drawList)
 {
     if (size.width == 0 || size.height == 0)
     {
         return FrameOutcome::Skipped; // minimized: nothing to draw into
     }
-    // Where supported, sleep until the display can take a new frame, so the
-    // frame we draw next shows the newest input. Before any resize: the wait
-    // is for the last present, which went to the swapchain as it is now. A
-    // rebuilt swapchain has had no presents, so waiting on it after a resize
-    // would last until the timeout.
-    if (limitsFrameLatency)
-    {
-        (void)swapchain->waitForNextFrame(gpuTimeoutNs);
-    }
-
     if (swapchainOutOfDate || size.width != swapchainSize.width || size.height != swapchainSize.height)
     {
         if (Result<void> resized = resizeSwapchain(size); !resized)
@@ -864,6 +908,7 @@ Result<FrameOutcome> Renderer::drawFrame(platform::PixelSize size, Color clearCo
 
     // --- 6. Present ---
     slag::Result<void> presented = queue->present(swapchain, slag::PresentMode::Fifo);
+    readyForFrame = false;
     switch (presented.status())
     {
     case slag::Status::Ok:

@@ -394,6 +394,16 @@ float Window::displayScale() const
     return scale > 0.0f ? scale : 1.0f;
 }
 
+std::chrono::nanoseconds Window::refreshInterval() const
+{
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    if (!mode || mode->refresh_rate <= 0.0f)
+    {
+        return {};
+    }
+    return std::chrono::nanoseconds(static_cast<int64_t>(1e9 / static_cast<double>(mode->refresh_rate)));
+}
+
 PixelSize Window::pixelSize() const
 {
     int width = 0;
@@ -552,6 +562,8 @@ std::optional<Event> translate(const SDL_Event& event)
         return Event{EventType::Resized};
     case SDL_EVENT_WINDOW_EXPOSED:
         return Event{EventType::Exposed};
+    case SDL_EVENT_WINDOW_OCCLUDED:
+        return Event{EventType::Hidden};
     case SDL_EVENT_WINDOW_MINIMIZED:
         return Event{EventType::Minimized};
     case SDL_EVENT_WINDOW_RESTORED:
@@ -604,6 +616,15 @@ std::optional<Event> waitEventFor(std::chrono::milliseconds timeout)
         {
             return std::nullopt;
         }
+    }
+}
+
+void sleepUntil(std::chrono::steady_clock::time_point time)
+{
+    auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(time - std::chrono::steady_clock::now());
+    if (left.count() > 0)
+    {
+        SDL_DelayPrecise(static_cast<Uint64>(left.count()));
     }
 }
 

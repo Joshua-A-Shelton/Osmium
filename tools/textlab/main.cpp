@@ -347,6 +347,7 @@ int main(int argc, char** argv)
                                               clampTo(vy, size.height - std::min(shown, size.height)), settings.zoom};
             }
             renderer.setMagnifier(magnifier);
+            (void)renderer.waitForFrame(); // nothing here needs the newest input
             return renderer.drawFrame(size, background, list);
         };
 
@@ -459,6 +460,7 @@ int main(int argc, char** argv)
                 case platform::EventType::Restored:
                     needsRedraw = true;
                     break;
+                case platform::EventType::Hidden:
                 case platform::EventType::Minimized:
                 case platform::EventType::Maximized:
                 case platform::EventType::KeyUp:

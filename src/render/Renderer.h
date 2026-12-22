@@ -8,6 +8,7 @@
 #include "platform/Platform.h"
 #include "render/Quad.h"
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -133,6 +134,12 @@ public:
         return gpuDrawTime;
     }
 
+    // Waits until the window can take a new frame: true once it can, false
+    // if it's not ready yet after a short while (try again, after handling
+    // events). To be called before a frame's input is taken in, so that the
+    // frame shows the newest: waiting afterwards makes it a refresh older.
+    bool waitForFrame();
+
     // Clears to `clearColor`, draws `drawList` on top, and presents, at the
     // window's current pixel size (resizing the swapchain first if needed).
     Result<FrameOutcome> drawFrame(platform::PixelSize size, Color clearColor, const DrawList& drawList);
@@ -216,7 +223,11 @@ private:
 
     platform::PixelSize swapchainSize;
     bool swapchainOutOfDate = false; // the OS says the swapchain no longer fits
-    bool limitsFrameLatency = false; // the device supports waitForNextFrame
+    bool limitsFrameLatency = false; // the device can say when to start a frame
+    bool readyForFrame = false;      // waited for already, and nothing presented since
+    // When waitForFrame first found the window not ready, while it still isn't.
+    std::optional<std::chrono::steady_clock::time_point> notReadySince;
+    void* readySignal = nullptr; // Windows: what waitForFrame waits for
     BlendSpace blendSpace = BlendSpace::Srgb;
     float distanceFieldRange = 4.0f;
 

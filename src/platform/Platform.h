@@ -79,6 +79,9 @@ public:
     // standard display, 2 on a typical high-DPI one; may be fractional).
     // Sizes chosen by people, such as the font size, are multiplied by it.
     float displayScale() const;
+    // The time between two refreshes of the window's display; zero if the
+    // system doesn't say.
+    std::chrono::nanoseconds refreshInterval() const;
     void setTitle(const std::string& title);
 
     // --- The title bar ---
@@ -126,6 +129,10 @@ std::optional<Event> waitEventFor(std::chrono::milliseconds timeout);
 // Returns the next pending event without sleeping, or nothing if none is
 // waiting. Used to drain a burst of events before drawing once.
 std::optional<Event> pollEvent();
+
+// Sleeps until `time`, to well within a millisecond (an ordinary sleep can
+// be a few late).
+void sleepUntil(std::chrono::steady_clock::time_point time);
 
 // Changes the mouse pointer's look while it's over the window.
 void setPointerShape(PointerShape shape);

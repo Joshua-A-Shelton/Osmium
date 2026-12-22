@@ -1,6 +1,8 @@
 # render: drawing through Slag (spec §6.3, §10.3).
 add_library(osmium_render STATIC
     EmbeddedShader.h
+    FramePacer.h
+    FramePacer.cpp
     Quad.h
     Quad.cpp
     Renderer.h

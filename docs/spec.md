@@ -1003,13 +1003,83 @@ desktop's border and glow, there's the system's title bar.
   shared, so a glyph is made once however many windows show it. Each window
   is redrawn only when it changed. At 1280x800, a window's two swapchain
   images take about 8 MB of GPU memory.
-- **A hidden window mustn't stop the others.** Slag waits without a time
-  limit for a swapchain image (`vkAcquireNextImageKHR` with `UINT64_MAX`),
-  and a compositor may not release one while a window can't be seen. With
-  every window drawn from the main thread, that would freeze them all. To
-  be tried first; the likely fix is a time limit in Slag. The wait before
-  that (`waitForNextFrame`) already has one, but would still cost its full
-  length each frame.
+- **A hidden window mustn't stop the others.** Every window is drawn from
+  the main thread, so a wait for one holds up all. **Tested (2026-12-22)**
+  with two windows, one of them minimized, moved to another desktop or
+  covered. Nothing froze for good, so Slag's untimed
+  `vkAcquireNextImageKHR` needs no change: `waitForNextFrame` always waited
+  first. But the visible window can slow down badly:
+
+  | Where | What happens | What helps |
+  |---|---|---|
+  | Wayland (KWin 6.8.4) | Each wait for a hidden window takes 0.3 s: the other falls from 57 to 4 frames a second. Merely covered: no effect | Not drawing a window while SDL says it's occluded, and a short time limit (50 ms tried): 53 to 60 |
+  | X11 (XWayland) | No effect | |
+  | Windows | `waitForNextFrame` also waits for the last frame to be shown, up to 4 refreshes. With two windows it often used all of them, hidden or not: 11 to 20 frames a second | Not calling it there: steady at 60 (but see below). Not drawing minimized windows |
+
+  On Windows a short time limit makes it worse: if it runs out after the
+  system's "ready" signal was taken, that signal is lost and the window
+  stops updating.
+
+  **Input to screen, measured (2026-12-22)**, in ms from taking in the input
+  to the frame being shown (median), on the Windows PC at 60 Hz:
+
+  | Waiting for | One key | Scrolling | Two windows moving |
+  |---|---|---|---|
+  | Slag's `waitForNextFrame` | 24 to 33 | 16 | 33, at 12 frames a second |
+  | Nothing | 26 to 27 | 49 | 49 |
+  | Only the system's "ready" signal (through `slag::d3d12::native`) | 25 to 27 | 16 | 16 |
+
+  The last keeps 60 frames a second in all cases. On Linux (KWin without a
+  screen) Slag's wait gives 17 at 60 Hz and 7 at 144 Hz while scrolling.
+  These count from *after* the wait. Osmium builds its frame *before* it,
+  which adds one refresh: 32 rather than 16 on Windows, 14 rather than 7 at
+  144 Hz.
+
+  **Decided and built (2026-12-22):** wait first (`Renderer::waitForFrame`),
+  then take in the newest input, then draw. On Windows, wait for the
+  "ready" signal only. A wait lasts 50 ms at most, then events are handled
+  and it's tried again; after a second a frame is drawn regardless. A window
+  known to be hidden isn't drawn. Osmium itself, one window, before and
+  after, with input arriving all the time:
+
+  | | Before | After |
+  |---|---|---|
+  | Linux, 144 Hz (KWin without a screen) | 14 ms | 7.5 ms |
+  | Linux, 60 Hz (the same) | 34 ms | 17 ms |
+  | Windows, 60 Hz | 83 to 116 ms, 12 to 22 frames a second | 18 ms, 60 frames a second |
+
+  That counts from the newest input in a frame. From every input, scrolling
+  through a 220,000-line file (2560x1440 on Linux, 4K on Windows, median ms;
+  "late" starts a frame just before the refresh, by the margin given):
+
+  | | Now | Triple buffering, uncapped | Late |
+  |---|---|---|---|
+  | Linux, 60 Hz | 26 | 13 | 12 (3 ms) |
+  | Linux, 144 Hz (1600x1000) | 11 | 8 | 7 (3 ms) |
+  | Windows, 60 Hz | 25 | 38 | 14 (5 ms) |
+  | Windows, typing | 30 | 30 | 13 to 15 (5 to 6 ms, and drawing on for 0.5 s after each key) |
+
+  A frame takes about 0.5 ms on Linux and 3 ms plus 1 ms of GPU time on that
+  PC, so nearly all of "now" is a finished frame waiting for its refresh.
+  Too small a margin is worse than none: 3 ms on Windows gave 40 ms at 34
+  frames a second. Drawing on after a key gains nothing on Linux.
+
+  **Decided and built (2026-12-22):** frames start late
+  (`render::FramePacer`, one for each window). The margin is what recent
+  frames cost, CPU and GPU, plus some room: 1.5 ms at first, 1 ms more after
+  each missed refresh, and 0.25 ms less after 1,800 frames in time (never
+  under 1 ms). There's no delay for the first frame after a pause, or when
+  the margin is longer than a refresh. On Windows, drawing goes on for 0.5 s
+  after input that changed something; the cost is about 20% of one core
+  while typing on that PC, up from 10%. Osmium itself, median ms from every
+  input:
+
+  | | Before | Built | Margin it settled on |
+  |---|---|---|---|
+  | Linux, 60 Hz, scrolling | 26 | 12 to 13 | 2 to 3 ms |
+  | Linux, 144 Hz, scrolling | 11 | 7 | 3 ms |
+  | Windows, 60 Hz, scrolling | 25 | 13 | 5 to 6 ms |
+  | Windows, 60 Hz, typing | 30 | 14 | 6 ms |
 - **Events** get the number of the window they're for. "The user closed this
   window" and "the app is to quit" become two events.
 - **Widgets.** One `ui::Tree` per window, as already planned. The toolkit
@@ -1066,7 +1136,7 @@ Each step works on its own and gets its own walkthrough:
    outside the window does nothing yet; that's step 5.
 5. **Document windows**: the renderer split, `tab.toNewWindow` and
    `tab.toNextWindow`, tabs in the title bar, drop to tear off. Starts with
-   the hidden-window test.
+   the hidden-window test (done, see above).
 6. **Live tearing** between windows. Starts with the Wayland test.
 7. **The desktop's buttons and colors** (optional).
 
@@ -1285,5 +1355,4 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | 17 | Which GPU on multi-GPU machines: Slag's default `HighPerformance` (used in M0) or `LowPower` (integrated GPU, less power; but the monitor may hang off the discrete GPU) | §10.3 | Keep default; revisit if power matters |
 | 19 | D3D12 Agility SDK (Microsoft license, pulled in by Slag on Windows): accept for Osmium's Windows builds | §4 | Decide before M11 |
 | 21 | Live tab tearing on Wayland: our own Wayland calls beside SDL (needs the client library's headers and generated protocol code) | §10.5 | Decide after a small test, step 6 |
-| 22 | A hidden window holding up the others: a time limit for acquiring in Slag | §10.5 | Test at step 5 |
 | 23 | Title bar buttons and colors taken from the desktop's theme | §10.5 | Possible on KDE; an optional last step |

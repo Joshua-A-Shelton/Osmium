@@ -4,6 +4,7 @@
 #include "text/CoverageRasterizer.h"
 #include "text/Msdf.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace osmium::text {
@@ -62,6 +63,27 @@ AtlasGlyph CoverageGlyphCache::glyph(GlyphId id, float pixelSize, uint32_t subpi
     // Remembered even when empty, so a broken glyph is tried (and logged) once.
     glyphs.emplace(key, placed);
     return placed;
+}
+
+AtlasGlyph CoverageGlyphCache::characterGlyph(char32_t character, float pixelSize, uint32_t subpixel)
+{
+    if (character >= asciiCount)
+    {
+        return glyph(font.glyphFor(character), pixelSize, subpixel);
+    }
+    // A handful of sizes at most: the editor's and the interface's.
+    auto table = std::ranges::find(asciiTables, pixelSize, &AsciiTable::pixelSize);
+    if (table == asciiTables.end())
+    {
+        asciiTables.push_back({pixelSize, {}});
+        table = asciiTables.end() - 1;
+    }
+    std::optional<AtlasGlyph>& known = table->glyphs[character * subpixelSteps + subpixel % subpixelSteps];
+    if (!known)
+    {
+        known = glyph(font.glyphFor(character), pixelSize, subpixel);
+    }
+    return *known;
 }
 
 void CoverageGlyphCache::preloadAscii(float pixelSize)

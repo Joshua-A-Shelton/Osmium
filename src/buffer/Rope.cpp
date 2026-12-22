@@ -486,13 +486,12 @@ size_t Rope::lineStart(size_t line) const
         node = branch.children[i].get();
     }
     std::string_view text = asLeaf(*node).text();
-    size_t position = 0;
-    for (;; ++position)
+    // find() looks at many bytes at a time; this runs several times for
+    // each line on screen, every frame.
+    size_t position = text.find('\n');
+    while (--remaining > 0)
     {
-        if (text[position] == '\n' && --remaining == 0)
-        {
-            break;
-        }
+        position = text.find('\n', position + 1);
     }
     return offset + position + 1;
 }

@@ -1,26 +1,36 @@
 #include "render/Quad.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace osmium::render {
 
+namespace {
+
+// The nearest whole number. Done by hand because std::round and std::lround
+// are calls into the C library, and each glyph needs 14 of these: with the
+// calls, they were half the time it took to build a frame. `value` must fit
+// an int, so clamp it first.
+int nearest(float value)
+{
+    return static_cast<int>(value + (value < 0.0f ? -0.5f : 0.5f));
+}
+
+} // namespace
+
 int16_t toQuarterPixels(float pixels)
 {
-    float quarters = std::round(pixels * 4.0f);
-    return static_cast<int16_t>(std::clamp(quarters, -32768.0f, 32767.0f));
+    return static_cast<int16_t>(nearest(std::clamp(pixels * 4.0f, -32768.0f, 32767.0f)));
 }
 
 uint16_t toQuarterPixelsUnsigned(float pixels)
 {
-    float quarters = std::round(pixels * 4.0f);
-    return static_cast<uint16_t>(std::clamp(quarters, 0.0f, 65535.0f));
+    return static_cast<uint16_t>(nearest(std::clamp(pixels * 4.0f, 0.0f, 65535.0f)));
 }
 
 uint32_t packColor(Color color)
 {
     auto channel = [](float value) {
-        return static_cast<uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+        return static_cast<uint32_t>(nearest(std::clamp(value, 0.0f, 1.0f) * 255.0f));
     };
     return channel(color.r) | (channel(color.g) << 8) | (channel(color.b) << 16) | (channel(color.a) << 24);
 }
@@ -66,7 +76,7 @@ void DrawList::addTextured(float x, float y, float width, float height, uint16_t
                            float u1, float v1, QuadKind kind, Color color, uint16_t clip)
 {
     auto toUnit16 = [](float value) {
-        return static_cast<uint16_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 65535.0f));
+        return static_cast<uint16_t>(nearest(std::clamp(value, 0.0f, 1.0f) * 65535.0f));
     };
     Quad quad;
     // Each edge is rounded on its own (rather than the left edge and the

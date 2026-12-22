@@ -59,13 +59,13 @@ Result<void> TextPainter::drawLine(render::DrawList& list, std::string_view text
         // Coverage glyphs (spec §10.4): made for the pen's position in
         // quarter pixels, then drawn at a whole pixel.
         float whole = std::floor(pen);
-        uint32_t step = static_cast<uint32_t>(std::lround((pen - whole) * text::subpixelSteps));
+        uint32_t step = static_cast<uint32_t>((pen - whole) * text::subpixelSteps + 0.5f);
         if (step == text::subpixelSteps)
         {
             whole += 1.0f;
             step = 0;
         }
-        text::AtlasGlyph glyph = glyphs.glyph(font.glyphFor(c), m.pixelSize, step);
+        text::AtlasGlyph glyph = glyphs.characterGlyph(c, m.pixelSize, step);
         if (glyph.width == 0)
         {
             continue; // nothing to draw (a space)

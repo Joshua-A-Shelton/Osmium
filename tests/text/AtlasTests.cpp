@@ -143,6 +143,28 @@ TEST_CASE("coverage cache: generates once, and the atlas holds the rasterizer's 
     CHECK(space.width == 0);
 }
 
+TEST_CASE("coverage cache: a character's glyph is the same as by its id")
+{
+    Result<Font> font = Font::loadFile(regularPath);
+    REQUIRE(font.has_value());
+    CoverageGlyphCache cache(*font);
+    for (float size : {13.0f, 20.0f, 13.0f}) // back to a size used before
+    {
+        for (char32_t c : {U'a', U'~', U'\u00e9'}) // the last isn't ASCII
+        {
+            for (uint32_t step = 0; step < subpixelSteps; ++step)
+            {
+                AtlasGlyph byCharacter = cache.characterGlyph(c, size, step);
+                AtlasGlyph byId = cache.glyph(font->glyphFor(c), size, step);
+                CHECK(byCharacter.width > 0);
+                CHECK(byCharacter.page == byId.page);
+                CHECK(byCharacter.x == byId.x);
+                CHECK(byCharacter.y == byId.y);
+            }
+        }
+    }
+}
+
 TEST_CASE("caches: preloading ASCII fits in one page")
 {
     Result<Font> font = Font::loadFile(regularPath);

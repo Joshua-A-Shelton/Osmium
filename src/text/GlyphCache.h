@@ -11,8 +11,11 @@
 #include "text/Font.h"
 #include "text/GlyphAtlas.h"
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace osmium::text {
 
@@ -31,6 +34,11 @@ public:
     // (a broken outline) comes back empty, after logging a warning once.
     AtlasGlyph glyph(GlyphId id, float pixelSize, uint32_t subpixel);
 
+    // The same for a character, by its code point. Quicker for ASCII, nearly
+    // all of what a frame draws: found in a table, without the font's
+    // character map or the hash map.
+    AtlasGlyph characterGlyph(char32_t character, float pixelSize, uint32_t subpixel);
+
     // Every printable ASCII character at `pixelSize`, at every subpixel step.
     void preloadAscii(float pixelSize);
 
@@ -43,6 +51,16 @@ private:
     const Font& font;
     GlyphAtlas glyphAtlas;
     std::unordered_map<uint64_t, AtlasGlyph> glyphs;
+
+    // One table for each size in use; each entry is filled in when first
+    // asked for.
+    static constexpr size_t asciiCount = 128;
+    struct AsciiTable
+    {
+        float pixelSize;
+        std::array<std::optional<AtlasGlyph>, asciiCount * subpixelSteps> glyphs;
+    };
+    std::vector<AsciiTable> asciiTables;
 };
 
 // MTSDF glyphs: one image per glyph, at a fixed resolution, serving every

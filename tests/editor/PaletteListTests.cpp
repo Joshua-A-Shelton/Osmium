@@ -68,7 +68,7 @@ TEST_CASE("palette: lists every command, the recent ones first")
     REQUIRE(entries.size() > 10);
     CHECK(entries[0].title == "Undo");
     CHECK(entries[0].keys == "Ctrl+Z");
-    CHECK(entries[1].title == "Close File");
+    CHECK(entries[1].title == "Close Tab");
     size_t listed = 0;
     for (const Command& command : commands())
     {

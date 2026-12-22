@@ -5,7 +5,7 @@
 // one-line fields (TextField) share them.
 
 #include "core/Error.h"
-#include "editor/Buffer.h"
+#include "editor/TextState.h"
 
 #include <functional>
 #include <string>
@@ -20,9 +20,9 @@ enum class LineCommandResult
     Changed,
 };
 
-// Carries out a command on a buffer. `pasted` prepares text from the
+// Carries out a command on a text. `pasted` prepares text from the
 // clipboard (null: as it is); `onError` is told if the clipboard fails.
-LineCommandResult runLineCommand(std::string_view name, Buffer& buffer,
+LineCommandResult runLineCommand(std::string_view name, TextState& state,
                                  const std::function<std::string(std::string)>& pasted,
                                  const std::function<void(const Error&)>& onError);
 

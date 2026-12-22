@@ -1,8 +1,8 @@
 #pragma once
 
 // The open files, and everything that reads, writes or closes them:
-// opening, saving, switching between them, and asking about unsaved changes
-// before one goes away.
+// opening, saving, and asking about unsaved changes before one goes away.
+// Which tabs show them is the Workspace's.
 //
 // Files are read and written in the background while editing goes on, so
 // opening, saving, closing and quitting overlap. Nothing here relies on a
@@ -47,10 +47,13 @@ public:
     {
         std::function<void(Job)> runInBackground;
         // Asks whether to save the changes to this file; blocks for the
-        // answer. The file is the active one, so the user can see it.
+        // answer. `show` was called for it, so the user can see it.
         std::function<UnsavedChoice(const std::filesystem::path&)> askUnsaved;
-        // Another file is active, or none. The old one may be gone already.
-        std::function<void()> activeChanged;
+        // A file has been loaded, and needs a tab.
+        std::function<void(uint64_t number)> opened;
+        // This file is the one to look at now: it was opened (again), or
+        // there's a question about it.
+        std::function<void(uint64_t number)> show;
         // A file was written, by save() or saveAs().
         std::function<void(const std::filesystem::path&)> saved;
         // The files, their names or saved states, or message() changed.
@@ -62,6 +65,11 @@ public:
     {
         uint64_t number;
         Buffer buffer;
+
+        File(uint64_t fileNumber, const Document& document, size_t columns)
+            : number(fileNumber), buffer(document, columns)
+        {
+        }
     };
 
     // Something to tell the user, until the next command.
@@ -78,23 +86,12 @@ public:
     FileSession& operator=(const FileSession&) = delete;
 
     // --- The open files ---
-    // In the order of their tabs.
+    // In the order they were opened.
     std::span<const std::unique_ptr<File>> files() const
     {
         return fileList;
     }
-    // The file being edited, or null and 0 if none is open.
-    Buffer* activeBuffer() const;
-    uint64_t activeNumber() const
-    {
-        return active;
-    }
-    void activate(uint64_t number);
-    // Goes through the files by how recently they were active (Ctrl+Tab):
-    // forward to older ones, or back. The order stays as it was until
-    // finishSwitch() (Ctrl released), so repeating goes further back.
-    void switchRecent(bool forward);
-    void finishSwitch();
+    File* find(uint64_t number) const; // null if it isn't open
 
     const std::optional<Message>& message() const
     {
@@ -104,23 +101,26 @@ public:
     void clearMessage(); // doesn't call Host::changed
 
     // --- Opening, saving, closing ---
-    // Opens a file in a new tab, active once it's loaded. If it's open
-    // already, just makes it active. If several are loading, the last one
-    // asked for ends up active.
+    // Opens a file, and shows it once it's loaded, or at once if it's open
+    // already. If several are loading, the last one asked for is shown.
     void open(const std::filesystem::path& path);
 
-    // Saves the active file's text as it is now (written shortly after).
-    void save();
+    // Saves a file's text as it is now (written shortly after).
+    void save(uint64_t number);
     // Saves a file to a new path, which becomes its path. Refused if that
     // file is gone, or the path belongs to another open file.
     void saveAs(uint64_t number, const std::filesystem::path& path);
 
-    // Closes a file, once running saves are done and its changes are saved
-    // or discarded. Not at all if the question is cancelled or a save fails.
-    void close(uint64_t number);
-    // The same for every file, asking about each in turn, then `proceed`
-    // (quit). The files stay open: cancelling leaves everything as it was.
+    // Calls `proceed` once running saves of a file are done and its changes
+    // are saved or discarded: it can be closed then. Not at all if the
+    // question is cancelled or a save fails. Asked again while the first
+    // waits, the later `proceed` replaces the earlier.
+    void whenHandled(uint64_t number, std::function<void()> proceed);
+    // The same for every file, asking about each in turn (to quit). The
+    // files stay open: cancelling leaves everything as it was.
     void whenAllHandled(std::function<void()> proceed);
+    // Closes a file, without asking. Nothing may refer to it any more.
+    void close(uint64_t number);
 
 private:
     struct SaveRequest
@@ -144,11 +144,8 @@ private:
         Cancelled,
     };
 
-    File* find(uint64_t number) const;
     File* findByPath(const std::filesystem::path& path) const; // open, or being saved there
     const SaveRequest* lastSaveOf(uint64_t number) const;
-    void setActive(uint64_t number); // without touching the recent order
-    void remove(uint64_t number);
     void loadFinished(const std::filesystem::path& path, uint64_t load, const Result<Document>& loaded,
                       size_t columns);
     void queueSave(File& file, const std::filesystem::path& path);
@@ -162,8 +159,6 @@ private:
     size_t tabWidth;
 
     std::vector<std::unique_ptr<File>> fileList;
-    uint64_t active = 0;
-    std::vector<uint64_t> recent; // every file, most recently active first
     uint64_t lastNumber = 0;
     uint64_t latestLoad = 0;
     std::optional<Message> currentMessage;

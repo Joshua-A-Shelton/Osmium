@@ -90,7 +90,9 @@ struct Event
 enum class PointerShape
 {
     Arrow,
-    Text, // an I-beam, over editable text
+    Text,           // an I-beam, over editable text
+    ResizeSideways, // arrows, over an upright divider
+    ResizeUpDown,
 };
 
 } // namespace osmium::platform

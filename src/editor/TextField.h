@@ -4,7 +4,7 @@
 // renaming). It's a Buffer limited to one line, so undo, word movement,
 // selections and the clipboard work as they do in a file.
 
-#include "editor/Buffer.h"
+#include "editor/TextState.h"
 #include "editor/Commands.h"
 #include "editor/TextPainter.h"
 #include "editor/Theme.h"
@@ -81,6 +81,7 @@ private:
     TextFieldStyle style;
     std::string hint;
     Buffer buffer;
+    TextState state;
     std::function<void()> onChanged;
     std::function<void(const Error&)> onError;
     double leftColumn = 0; // scrolled sideways, if the text doesn't fit

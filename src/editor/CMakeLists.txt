@@ -4,8 +4,9 @@
 # Two libraries, so the parts that need no GPU can be unit tested
 # (spec §12.3) without linking the renderer:
 #   osmium_document: documents, editing them (Buffer), opening and saving
-#                    them (FileSession), settings, themes, the commands and what the palette
-#                    lists, and how text is laid out in columns.
+#                    them (FileSession), the panes and tabs they're in
+#                    (Workspace), settings, themes, the commands and what
+#                    the palette lists, and how text is laid out in columns.
 #   osmium_editor:   the views that draw them.
 add_library(osmium_document STATIC
     Buffer.h
@@ -18,12 +19,18 @@ add_library(osmium_document STATIC
     FileSession.cpp
     PaletteList.h
     PaletteList.cpp
+    PaneLayout.h
+    PaneLayout.cpp
     Settings.h
     Settings.cpp
+    TextState.h
+    TextState.cpp
     Theme.h
     Theme.cpp
     UserFiles.h
-    UserFiles.cpp)
+    UserFiles.cpp
+    Workspace.h
+    Workspace.cpp)
 target_link_libraries(osmium_document PUBLIC osmium_core osmium_buffer osmium_ui)
 
 add_library(osmium_editor STATIC
@@ -33,6 +40,8 @@ add_library(osmium_editor STATIC
     CommandPalette.cpp
     LineCommands.h
     LineCommands.cpp
+    PaneArea.h
+    PaneArea.cpp
     StatusLine.h
     StatusLine.cpp
     TabBar.h

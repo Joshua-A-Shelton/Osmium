@@ -16,6 +16,9 @@ add_executable(osmium_tests
     buffer/RopeTests.cpp
     editor/DocumentTests.cpp
     editor/BufferTests.cpp
+    editor/TextStateTests.cpp
+    editor/PaneLayoutTests.cpp
+    editor/WorkspaceTests.cpp
     editor/FileSessionTests.cpp
     editor/PaletteListTests.cpp
     editor/SettingsTests.cpp

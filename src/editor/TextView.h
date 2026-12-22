@@ -1,20 +1,16 @@
 #pragma once
 
-// A view of a Buffer (spec §13): line numbers in a gutter, the text beside
-// them with its selections and carets, scrolled smoothly in pixels. It
-// draws, keeps the caret in sight, and turns commands, typed text and the
-// mouse into calls on the Buffer (TextViewInput.cpp), which does the
-// editing. Only the visible lines are read from the rope and laid out, each
+// A view of a file being edited (spec §13): line numbers in a gutter, the
+// text beside them with its selections and carets, scrolled smoothly in
+// pixels. It shows a TextState, keeps its caret in sight, and turns
+// commands, typed text and the mouse into calls on it (TextViewInput.cpp).
+// Only the visible lines are read from the rope and laid out, each
 // frame, so the cost of a frame doesn't depend on the file's size.
-//
-// The scroll position is kept in lines and columns rather than pixels, so
-// changing the display scale (or, later, the font size) keeps the same
-// text at the top of the view.
 
 #include "core/Error.h"
-#include "editor/Buffer.h"
 #include "editor/Commands.h"
 #include "editor/TextPainter.h"
+#include "editor/TextState.h"
 #include "editor/Theme.h"
 #include "render/Quad.h"
 #include "ui/Widget.h"
@@ -39,22 +35,23 @@ public:
     explicit TextView(TextPainter& painter, const Theme& theme, TextViewStyle style = {});
 
     void setStyle(const TextViewStyle& style);
-    // The buffer to show (not owned; null for none). Scrolls to the top.
-    void setBuffer(Buffer* buffer);
+    // What to show (not owned; null for none), scrolled to where it was left.
+    void setTextState(TextState* state);
     // Called after a command, typed text or the mouse moved a cursor or edited
     // the text (not for scrolling).
     void setOnChanged(std::function<void()> callback)
     {
         onChanged = std::move(callback);
     }
+    // Called when it's given the keyboard focus.
+    void setOnFocused(std::function<void()> callback)
+    {
+        onFocused = std::move(callback);
+    }
     // Called when a command fails (the clipboard can't be written).
     void setOnError(std::function<void(const Error&)> callback)
     {
         onError = std::move(callback);
-    }
-    bool hasBuffer() const
-    {
-        return buffer != nullptr;
     }
     // Carets are hidden for half of each blink.
     void setCaretVisible(bool visible)
@@ -79,19 +76,6 @@ public:
     void scrollByColumns(float columns);
     void scrollToStart();
     void scrollToEnd();
-
-    // Where the view is scrolled to: the line at the top and the column at
-    // the left edge. To come back to a file where it was left.
-    struct ScrollPosition
-    {
-        double line = 0;
-        double column = 0;
-    };
-    ScrollPosition scrollPosition() const
-    {
-        return {topLine, leftColumn};
-    }
-    void setScrollPosition(ScrollPosition position);
 
     // Scrolls just enough to bring the primary caret into view, with a
     // little room around it. After moves and edits.
@@ -119,6 +103,7 @@ public:
     {
         return true;
     }
+    void focusGained() override;
     platform::PointerShape pointerShape(float x, float y) const override;
 
 protected:
@@ -145,6 +130,7 @@ private:
     static const Action actions[];
     bool handleText(const std::string& text);
     bool handleMouseDown(const platform::Event& event);
+    TextRange unitAt(size_t offset) const; // the word or line there, as dragUnit says
     void dragTo(size_t offset);
     // After a command that moved a cursor or edited.
     void changed();
@@ -158,6 +144,7 @@ private:
     float textOffset(const Metrics& m) const;
     // The vertical scroll in whole pixels (glyphs sit on whole pixels).
     double scrollPixelsY(const Metrics& m) const;
+    void scrollBy(double lines, double columns);
     void clampScroll();
     Result<void> drawText(render::DrawList& list, std::string_view text, double x, float baseline, float left,
                           float right, render::Color color, uint16_t clip);
@@ -165,19 +152,14 @@ private:
     TextPainter& painter;
     const Theme& theme;
     TextViewStyle style;
-    Buffer* buffer = nullptr;
+    TextState* state = nullptr;
     std::function<void()> onChanged;
+    std::function<void()> onFocused;
     std::function<void(const Error&)> onError;
     DragUnit dragUnit = DragUnit::None;
     TextRange dragOrigin; // the word or line the drag started on
     bool caretVisible = true;
     std::string message;
-    // The scroll position: the line at the top and the column at the left
-    // edge, both fractional. double, as is all arithmetic on positions in
-    // the document: a float's 7 digits run out about a million lines down.
-    // Only positions relative to the view, which are small, become float.
-    double topLine = 0;
-    double leftColumn = 0;
     std::string lineText; // reused for each visible line
 };
 

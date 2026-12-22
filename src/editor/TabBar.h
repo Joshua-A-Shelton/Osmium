@@ -1,7 +1,7 @@
 #pragma once
 
-// The row of tabs above the text, one for each open file. It only shows
-// what it's told and reports clicks: the files are FileSession's.
+// The row of tabs above a pane's text. It only shows what it's told and
+// reports clicks: the tabs are the Workspace's.
 //
 // Each tab has the file's name and a × that closes it; a ● stands in the
 // ×'s place while there are unsaved changes, until the pointer is over it.
@@ -43,6 +43,8 @@ public:
     explicit TabBar(TextPainter& painter, const Theme& theme, TabBarStyle style = {});
 
     void setTabs(std::vector<Tab> tabs, uint64_t activeId);
+    // Whether its pane has the focus: the active tab is marked more clearly.
+    void setFocused(bool focused);
     void setOnActivate(std::function<void(uint64_t id)> callback)
     {
         onActivate = std::move(callback);
@@ -88,6 +90,7 @@ private:
     std::function<void(uint64_t)> onClose;
     std::vector<Tab> tabs;
     uint64_t activeId = 0;
+    bool paneFocused = true;
     float scroll = 0; // how far the tabs are moved left, in pixels
     Hit hover;
     // A tab closes when the button is released where it was pressed, so

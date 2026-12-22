@@ -1,10 +1,14 @@
 #pragma once
 
-// An open file being edited (spec §7, §13 M2): its text, its cursors and
-// selections, its undo history, and whether it matches what was last saved.
+// An open file being edited (spec §7, §10.5): its text, its undo history,
+// and whether it matches what was last saved.
 //
-// GPU-free and window-free, so all of it is unit tested: the view draws a
-// Buffer, and key and mouse handling call its commands.
+// It has no cursors of its own: each tab showing the file has a TextState
+// (TextState.h) with those, and edits are made through it. The buffer tells
+// the file's other TextStates about every change, so their cursors stay on
+// the same text.
+//
+// GPU-free and window-free, so all of it is unit tested.
 //
 // Offsets are byte offsets into the UTF-8 text, and always lie on a
 // character boundary: never inside a UTF-8 sequence, and never between the
@@ -57,6 +61,15 @@ struct TextRange
     size_t end = 0;
 };
 
+// A TextState's cursors, as undo keeps them.
+struct CursorState
+{
+    std::vector<Cursor> cursors = {Cursor{}};
+    size_t primary = 0; // the one most recently placed
+};
+
+class TextState;
+
 class Buffer
 {
 public:
@@ -64,6 +77,8 @@ public:
 
     // `clock` is for tests (undo groups depend on pauses in typing).
     explicit Buffer(Document document, size_t tabWidth = 4, Clock clock = std::chrono::steady_clock::now);
+    Buffer(const Buffer&) = delete; // its TextStates refer to it
+    Buffer& operator=(const Buffer&) = delete;
 
     // --- Contents ---
     const buffer::Rope& text() const
@@ -107,66 +122,14 @@ public:
     // whole line, with its line break. For double and triple clicks.
     TextRange wordRangeAt(size_t offset) const;
     TextRange lineRangeAt(size_t offset) const;
-
-    // --- Cursors ---
-    // Sorted by position, never overlapping, and at least one.
-    std::span<const Cursor> cursors() const
-    {
-        return cursorList;
-    }
-    // The cursor the view keeps in sight: the one most recently placed.
-    const Cursor& primaryCursor() const
-    {
-        return cursorList[primary];
-    }
-
-    // Moves every cursor. With `extend` (Shift), each selection's anchor
-    // stays and the selection grows or shrinks; without, selections end.
-    void moveLeft(bool extend);  // a selection without extend: to its start
-    void moveRight(bool extend); // ... to its end
-    void moveWordLeft(bool extend);
-    void moveWordRight(bool extend);
-    void moveLines(long lines, bool extend); // up (negative) or down, keeping the goal column
-    void moveLineStart(bool extend); // to the first non-blank, or the line's start if already there
-    void moveLineEnd(bool extend);
-    void moveToStart(bool extend);
-    void moveToEnd(bool extend);
-    void selectAll();
-
-    // One cursor at `offset` (a click); with `extend`, the primary
-    // cursor's selection reaches to it instead (a Shift+click or a drag).
-    void setCursor(size_t offset, bool extend);
-    // One cursor selecting [anchor, head) (word or line drags).
-    void setSelection(size_t anchor, size_t head);
-    // Another cursor, which becomes the primary one (Alt+click).
-    void addCursor(size_t offset);
-    // A cursor on the line above the first / below the last, at the same
-    // column as the primary one (kept across shorter lines, as in moveLines).
-    void addCursorAbove();
-    void addCursorBelow();
-    // Back to just the primary cursor (Escape).
-    void keepPrimaryCursor();
-
-    // --- Editing ---
-    // Each edit replaces every cursor's selection. Line breaks in `text`
-    // become the file's own.
-    void type(std::string_view text); // typing: grouped for undo
-    // A group of its own. If there are several cursors and `text` has
-    // exactly one line per cursor, each cursor gets its own line (pasting
-    // what several cursors copied).
-    void paste(std::string_view text);
-    void newline();     // a line break, then the current line's indentation
-    void insertTab();   // spaces to the next tab stop
-    void deleteBackward(); // the selection, else the character before
-    void deleteForward();  // the selection, else the character after
-    void deleteWordBackward();
-    void deleteWordForward();
-    void deleteSelections(); // for cut
-    // The selected text, one selection per line, for copying ("" if
-    // nothing is selected).
-    std::string selectedText() const;
+    // Where Ctrl+Left and Ctrl+Right go.
+    size_t wordLeft(size_t offset) const;
+    size_t wordRight(size_t offset) const;
+    size_t lineIndentEnd(size_t line) const; // where the line's leading blanks end
 
     // --- Undo ---
+    // The history is the file's, whichever tab the edits were made in.
+    // TextState has undo() and redo().
     bool canUndo() const
     {
         return historyPosition > 0;
@@ -175,8 +138,6 @@ public:
     {
         return historyPosition < history.size();
     }
-    bool undo();
-    bool redo();
 
     // --- Saving ---
     bool modified() const
@@ -211,13 +172,15 @@ public:
     }
 
 private:
+    friend class TextState; // edits, and is told about others' edits
+
     enum class EditKind
     {
         Typing,
         Deleting,
         Other,
     };
-    // One replacement, as the edit loop applies it.
+    // One replacement of an edit; `primary`: made by the primary cursor.
     struct Edit
     {
         size_t start;
@@ -234,11 +197,6 @@ private:
         std::string removed;
         std::string inserted;
     };
-    struct CursorState
-    {
-        std::vector<Cursor> cursors;
-        size_t primary = 0;
-    };
     struct Group
     {
         std::vector<Change> changes;
@@ -252,26 +210,26 @@ private:
 
     char32_t characterAt(size_t offset) const;     // the character starting at offset
     char32_t characterBefore(size_t offset) const; // the character ending at offset
-    size_t wordLeft(size_t offset) const;
-    size_t wordRight(size_t offset) const;
-    size_t lineIndentEnd(size_t line) const; // where the line's leading blanks end
 
-    // Moves each cursor's head to `to(cursor)`; with `extend` the anchor
-    // stays, else it follows.
-    void moveEach(bool extend, const std::function<size_t(const Cursor&)>& to, bool keepGoal = false);
-    // Adds a cursor on `line`, at the primary cursor's (goal) column.
-    void addCursorOnLine(size_t line);
-    // Sorts the cursors and merges any that overlap.
-    void normalize();
-    // Applies replacements (ascending, from the cursors), leaves a caret
-    // after each inserted text, and records the group for undo.
-    void apply(std::vector<Edit> edits, EditKind kind);
-    // `spread`: one line of `text` to each cursor, if the counts match.
-    void insert(std::string_view text, EditKind kind, bool spread);
-    void deleteRanges(const std::function<TextRange(const Cursor&)>& range);
-    void endGroup()
+    // Applies replacements (ascending) made in `by`, whose cursors become a
+    // caret after each inserted text, and records them for undo.
+    void apply(TextState& by, std::vector<Edit> edits, EditKind kind);
+    // Takes back, or makes again, one group. `by` gets the cursors that go
+    // with it, even if it was made in another tab.
+    bool undo(TextState& by);
+    bool redo(TextState& by);
+    // Replaces `length` bytes at `offset`, and shifts the cursors of every
+    // TextState but `by`.
+    void replace(const TextState& by, size_t offset, size_t length, std::string_view text);
+    // After the last replace() of an edit: puts every cursor in order.
+    void settleCursors();
+    // The nearest offset at or before this one that isn't inside a
+    // character. Joining two pieces of text can put one there.
+    size_t snapToBoundary(size_t offset) const;
+    // Typing in `by` won't join the last group any more.
+    void endGroup(const TextState& by)
     {
-        groupOpen = false;
+        groupOwner = groupOwner == &by ? nullptr : groupOwner;
     }
     void growWidest(size_t start, size_t end); // re-measure the lines over [start, end)
     std::string normalizeLineBreaks(std::string_view text) const;
@@ -283,12 +241,12 @@ private:
     size_t widest;
     Clock clock;
 
-    std::vector<Cursor> cursorList = {Cursor{}};
-    size_t primary = 0;
+    std::vector<TextState*> textStates; // every one on this buffer
 
     std::vector<Group> history;
     size_t historyPosition = 0; // groups [0, historyPosition) are applied
-    bool groupOpen = false;     // typing may still join the last group
+    // Whose typing may still join the last group; null for no one's.
+    const TextState* groupOwner = nullptr;
     uint64_t state = 0;         // names the current text; every edit makes a new one
     uint64_t nextState = 1;
     uint64_t savedState = 0;

@@ -157,6 +157,28 @@ void Tree::setFocus(Widget* widget)
     {
         focused = widget;
         requestRedraw(); // it may look different with the focus
+        if (focused)
+        {
+            focused->focusGained();
+        }
+    }
+}
+
+void Tree::setFocusBelowOverlays(Widget* widget)
+{
+    auto inOverlay = [&](const Widget* w) {
+        return std::ranges::any_of(overlays, [&](const Overlay& o) { return isInside(w, *o.widget); });
+    };
+    for (Overlay& overlay : overlays)
+    {
+        if (!inOverlay(overlay.focusBefore))
+        {
+            overlay.focusBefore = widget;
+        }
+    }
+    if (!inOverlay(focused))
+    {
+        setFocus(widget);
     }
 }
 

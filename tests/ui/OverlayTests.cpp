@@ -198,3 +198,17 @@ TEST_CASE("overlay: the focus isn't taken back if it has moved on, nor given to 
     f.tree->closeOverlay(second);
     CHECK(f.tree->focus() == nullptr);
 }
+
+TEST_CASE("overlay: the focus below can change while it's shown")
+{
+    Fixture f;
+    Popup& child = f.below->add(std::make_unique<Popup>());
+    Popup& popup = f.show();
+    f.tree->setFocus(&popup);
+    f.tree->setFocusBelowOverlays(&child);
+    CHECK(f.tree->focus() == &popup);
+    f.tree->closeOverlay(popup);
+    CHECK(f.tree->focus() == &child);
+    f.tree->setFocusBelowOverlays(f.below); // nothing in the way
+    CHECK(f.tree->focus() == f.below);
+}

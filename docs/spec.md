@@ -218,7 +218,7 @@ and say clearly how to install one when it's missing.
 Settings UI, git integration (status in the tree, diff view, blame),
 macOS, plugin panels (§9.5), accessibility through screen
 readers (§14, R4), remote development, snippet support, a more complete
-Vim mode, multiple windows.
+Vim mode.
 
 ## 6. Architecture
 
@@ -828,6 +828,236 @@ Shaping is decided separately: for a monospace code editor in
 Latin-script languages, our own simple shaper may be enough, with
 HarfBuzz reserved for when ligatures or complex scripts are wanted.
 
+### 10.5 Windows, panes and tabs
+
+**Decided (2026-12-21).** The whole design below is approved, and built in
+the order at its end. Two things in it still need the owner: the Wayland
+dependency for live tearing, and whether to do the optional last step. In
+short:
+
+- Tabs can be **torn off** into windows of their own and dropped back, as
+  in a web browser.
+- A file can be open in **several tabs, each with its own carets** and
+  scroll position.
+- There is one **main window**, with the menu, the project browser and the
+  other panels. Torn-off windows are **document windows**: tabs and panes
+  only. Closing the main window **quits**, asking about every unsaved file
+  first.
+- Osmium draws its **own title bar**. In the main window it holds the menu,
+  always visible; in a document window it holds the tabs. A setting brings
+  back the system's title bar.
+
+#### What it should do
+
+- A window's area can be split into **panes**. Each pane has a row of tabs
+  and shows the active one.
+- A tab can be dragged:
+
+  | Dropped on | Result |
+  |---|---|
+  | Its own tab bar | Moves to that place in the row |
+  | Another pane's tab bar, in any window | Moves there, at that place |
+  | The middle of a pane | Moves to that pane, last in the row |
+  | An edge of a pane | Splits the pane on that side, with the tab in the new half |
+  | Outside every Osmium window | Becomes a new window |
+
+  The place it would land is shown during the drag. Escape cancels it.
+- Everything a drag does also has a command, so it works from the
+  keyboard and the palette.
+- A moved tab keeps its carets, selections, scroll position, undo history
+  and unsaved changes. Nothing is loaded again.
+
+#### The model
+
+One process holds every window, so moving a tab only changes who owns it.
+The model is GPU-free and has no widgets, so all of it can be unit tested;
+the widgets are built from it.
+
+```
+Workspace
+ ├─ files: OpenFile (Buffer: text, undo history, saved state)
+ └─ windows: the main one, and any document windows
+     └─ layout: a Split or a Pane
+         ├─ Split: a direction, and children with their shares
+         └─ Pane: its tabs in order, the active one, the recent order
+             └─ Tab: which file, and a TextState
+                                    (carets, selections, scroll position)
+```
+
+- **`Buffer` gives up its cursors.** They move to a new `TextState`, one
+  for each tab. An edit is made through a `TextState`. The buffer then
+  tells every other `TextState` on that file what was replaced, and their
+  carets shift to stay on the same text; a caret inside deleted text goes
+  to where it was. This is needed for one file in two panes, with or
+  without tearing off.
+- **Undo belongs to the file**, not to the tab: undoing in one
+  pane undoes the latest change even if it was typed in another. The carets
+  of the tab that asked for it go to the change; the others only shift.
+  Typing in another tab ends the current undo group.
+- **`FileSession` keeps files, loading and saving.** Which file is active,
+  the recent order and switching move to the workspace, as they now belong
+  to a pane.
+- **A pane isn't tied to its window.** It never refers to one, so a tab, or
+  later a whole pane, can move between windows.
+
+#### Behaviour
+
+- **Opening a file** opens it in the focused pane. If it's already open,
+  its tab is shown instead: the one in the focused pane if there is one,
+  else the most recent one, wherever it is. (As decided for tabs;
+  splitting is how to get a second tab on a file.)
+- **Splitting** shows the same file in the new pane, at the same place.
+  A file chosen in the project browser opens in the main window's most
+  recently used pane, unless it's open already.
+- **Closing a tab** asks about unsaved changes only if it's the file's last
+  tab in any window. **Closing a document window** asks only about files
+  that are open nowhere else.
+- **A pane whose last tab goes** closes, and its neighbours take its space.
+  **A document window whose last tab goes** closes. The main window stays,
+  on the start screen.
+- **Ctrl+Tab** goes through the focused pane's tabs.
+- **Arrangement:** any nesting of rows and columns. Dividers can be dragged,
+  and a double click evens them out.
+- **Document windows** can be split like the main one, and have a status
+  line. Shortcuts and the command palette work in every window, so nothing
+  in the menu is out of reach there.
+- Settings, theme, shortcuts and recent commands are shared by all windows.
+
+| Command | Shortcut |
+|---|---|
+| `pane.splitRight`, `pane.splitDown` | Ctrl+\\, Ctrl+K Ctrl+\\ |
+| `pane.focusLeft`, `Right`, `Up`, `Down` | Ctrl+K, then an arrow |
+| `tab.moveLeft`, `Right`, `Up`, `Down` (to the next pane, or a new one) | Ctrl+K, then Shift+arrow |
+| `tab.toNewWindow` | Ctrl+K N |
+| `tab.toNextWindow` (into its focused pane) | Ctrl+K Shift+N |
+| `window.close` (in the main window: quit) | Ctrl+Shift+W |
+| `menu.open` | F10 |
+
+#### Title bars and the menu
+
+```
+Main window
+┌──────────────────────────────────────────────────────────────┐
+│ File  Edit  View  Go  Help        main.cpp - Osmium    ─ □ × │
+├──────────────┬───────────────────────────────────────────────┤
+│ Project      │ main.cpp ●  Buffer.h                          │
+│ (M4)         │                                               │
+
+Document window                        ... when it's split
+┌────────────────────────────────────┐ ┌───────────────────────────────┐
+│ Theme.h  Theme.cpp ●         ─ □ × │ │ Theme.h - Osmium        ─ □ × │
+├────────────────────────────────────┤ ├───────────────┬───────────────┤
+│                                    │ │ Theme.h       │ Theme.cpp ●   │
+```
+
+- **The menu** is made of the commands that exist already: each entry is a
+  command's name, and shows its title and current shortcut. If the window
+  is too narrow, it folds into one button. Its popups are overlays
+  (§10.1), so they stay inside the window and scroll if they don't fit.
+- **The empty part of a title bar** moves the window; a double click
+  maximizes it, and a right click opens the system's window menu.
+- **The setting** (`"window.titleBar": "osmium"` or
+  `"system"`) applies at once. With the system's, the menu, or a document
+  window's tabs, get a row of their own below it.
+
+What SDL gives us on Wayland (read in its source, not tried yet): moving,
+resizing, the window menu, and switching the system's title bar on and off.
+Two things need care:
+
+- **Clicks on the part that moves the window never reach us**, so neither
+  does a double click. The likely way round: treat the title bar as an
+  ordinary area for a moment after a click.
+- **Resizing** has to be grabbed inside the window, a few pixels along its
+  edges, as there's nothing of ours outside it.
+
+**What can come from the desktop's theme.** With our own title bar, the
+desktop draws nothing around the window. What we could take from it on KDE:
+
+| Part | Possible? | How |
+|---|---|---|
+| Title bar colors | Yes, easily | The `[WM]` colors in `kdeglobals` |
+| Which buttons, and their order | Yes, easily | KDE writes them into GTK's settings |
+| The buttons themselves | Yes, with some work | KDE exports the current theme's buttons as SVG files for GTK programs, one for each state (pointer over it, pressed, window inactive). They use a small part of SVG: paths, strokes, gradients. We'd write a reader for that part; no new dependency |
+| The border | Only imitated | The app would have to read the theme's own files, which works for one kind of theme only (Aurorae), and draw the border inside its window |
+| The glow or shadow outside | Not for now | Slag's windows are opaque and SDL counts the whole surface as the window. KWin has a protocol for shadows, but we'd have to call it ourselves |
+
+Our own simple buttons first, in the desktop's order, with the
+colors of Osmium's theme and a thin border. Then, as a step of its own, a
+setting that uses the desktop's buttons and title bar colors. For the
+desktop's border and glow, there's the system's title bar.
+
+#### What changes underneath
+
+- **Rendering.** `Renderer` owns both the GPU device and the one swapchain
+  today. It splits in two: one shared part (device, pipelines, textures) and
+  one part for each window (swapchain, frame buffers). The glyph cache stays
+  shared, so a glyph is made once however many windows show it. Each window
+  is redrawn only when it changed. At 1280x800, a window's two swapchain
+  images take about 8 MB of GPU memory.
+- **A hidden window mustn't stop the others.** Slag waits without a time
+  limit for a swapchain image (`vkAcquireNextImageKHR` with `UINT64_MAX`),
+  and a compositor may not release one while a window can't be seen. With
+  every window drawn from the main thread, that would freeze them all. To
+  be tried first; the likely fix is a time limit in Slag. The wait before
+  that (`waitForNextFrame`) already has one, but would still cost its full
+  length each frame.
+- **Events** get the number of the window they're for. "The user closed this
+  window" and "the app is to quit" become two events.
+- **Widgets.** One `ui::Tree` per window, as already planned. The toolkit
+  gains a divider, a title bar, menus, and drag-and-drop: a drag has a
+  payload, and widgets say where it could land.
+
+#### Dragging between windows
+
+Inside one window a drag is ordinary mouse events. Between windows it
+depends on the system:
+
+- **Windows and X11:** the app can ask where the pointer is on the desktop
+  and move its own windows, so Osmium can do all of it. (From SDL's
+  documentation; not tried.)
+- **Wayland:** an app doesn't know where its windows are, can't place them,
+  and isn't told what's under the pointer outside them. The way to do it is
+  a system drag-and-drop with the `xdg_toplevel_drag_v1` protocol, which
+  carries a window along with the pointer. KWin 6.8.4 offers it. **SDL
+  3.4.18 has neither**: it can't start a drag and doesn't include the
+  protocol. Osmium would make those Wayland calls itself, beside SDL, on
+  the connection SDL provides. That needs the Wayland client library's
+  headers and code generated from the protocol file: **a dependency for the
+  owner to decide**.
+
+In two steps:
+
+1. **Drop to tear off.** A small picture of the tab follows the pointer
+   inside the window. Letting go outside makes a new window. On Wayland the
+   compositor chooses where it appears, and a tab can't be dropped on
+   another window; `tab.toNextWindow` is the way back.
+2. **Live tearing.** The new window appears under the pointer during the
+   drag, and can be dropped on any other window's tabs. On Wayland, a small
+   test program comes first, to find out whether our calls and SDL's get
+   along. A compositor without the protocol keeps step 1.
+
+#### Order of work
+
+Each step works on its own and gets its own walkthrough:
+
+1. **`TextState`**: carets move out of `Buffer`. Nothing looks different.
+   **Built (2026-12-21).**
+2. **Panes**: the workspace model, splitting, tabs for each pane, dividers.
+   **Built (2026-12-21):** `PaneLayout` (how the space is divided),
+   `Workspace` (panes and tabs, one window so far) and `PaneArea` (the
+   widgets).
+3. **Title bar and menu** in the main window, and the setting. Starts with
+   a test of moving, resizing and double clicks.
+4. **Dragging in a window**: reordering, between panes, onto edges.
+5. **Document windows**: the renderer split, `tab.toNewWindow` and
+   `tab.toNextWindow`, tabs in the title bar, drop to tear off. Starts with
+   the hidden-window test.
+6. **Live tearing** between windows. Starts with the Wayland test.
+7. **The desktop's buttons and colors** (optional).
+
+Not in this design: restoring windows and panes at the next start, tearing
+off panels other than files, and dragging tabs to or from other programs.
+
 ## 11. Code style and conventions
 
 The owner reads and debugs all of the code, so code is written to be read.
@@ -917,7 +1147,7 @@ usable editor as early as possible.
 | M0 | Skeleton | CMake project, Slag + SDL3 fetched; a window that clears to a color through Slag on Linux; redraws only on events. **Done 2026-12-19** (see below) |
 | M1 | Text on screen **(done 2026-12-21)** | Own font reader; text-rendering evaluation (§10.4) decided; glyph atlas; a read-only view of a file with scrolling. **File view decided (2026-12-19):** the text is held in the rope (§7, built now); files are opened from the **system's open dialog**; loading runs on the worker pool (§6.2); **smooth pixel scrolling** (wheel and touchpad; keys by lines and pages); the view lives in a new **`editor` module** with the atlas-to-texture glue that textlab shares |
 | M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests. **Decided (2026-12-21):** built **all at once**; an **`editor::Buffer`** in the GPU-free `osmium_document` library holds the text, cursors, undo log and saved state, and saves (the view draws it); the model holds **multiple cursors and selections from the start**; undo as in §7; **saving** writes a temporary file beside the original and renames it over, falling back to writing in place where a rename would break something (hard links, an owner or permissions that can't be kept, a folder that can't be written), a symlink's target is what's written (Vim's `backupcopy=auto` approach), and a **read-only file is refused** with an error (Save As still works); the **caret blinks** whenever the window has focus (a small, deliberate exception to idle CPU, §1); with **unsaved changes**, closing the file or quitting asks: save, discard or cancel (a system message box) (opening asked too, until tabs arrived in M3; saves write the text as it was when asked for, in order); a **kill signal** (SIGTERM, or Ctrl+C in the terminal) quits at once, without asking |
-| M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar, minimap. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21) |
+| M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar, minimap. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21). Next: **panes, tearable tabs and windows** (§10.5) |
 | M4 | Workspace | File tree, file watcher, quick open, find in file and in files, `.gitignore` |
 | M5 | Highlighting | Lexer format, C++ and C# lexers, incremental re-lexing |
 | M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C# |
@@ -999,6 +1229,10 @@ at M11, so platform assumptions don't creep in unnoticed.
 | Commands: by name, routed like events; bindings with named contexts and key sequences; the user's key file in the same slice | §10.2 | 2026-12-21 |
 | Command palette: Ctrl+Shift+P, recent first; an overlay layer in the widget tree; fuzzy matching; text fields built on `Buffer` | §10.2 | 2026-12-21 |
 | Themes: colors by role, on a built-in base; follow the system's light or dark by default; user settings now, the workspace layer in M4 | §10.2 | 2026-12-21 |
+| Tabs can be torn off into windows of their own and dropped back; a file can be open in several tabs, each with its own carets | §10.5 | 2026-12-21 |
+| One main window (menu, project browser, panels) and document windows (tabs and panes); closing the main one quits | §10.5 | 2026-12-21 |
+| Our own title bar, holding the menu or a document window's tabs; a setting for the system's | §10.5 | 2026-12-21 |
+| Panes, windows and title bars: the design in §10.5, in M3; undo is per file; opening an open file shows its tab | §10.5 | 2026-12-21 |
 
 ### 15.2 Open
 
@@ -1018,3 +1252,6 @@ at M11, so platform assumptions don't creep in unnoticed.
 | 16 | Switch the Slag pin from `metal` to `master` once merged | §12.2 | Check at each milestone |
 | 17 | Which GPU on multi-GPU machines: Slag's default `HighPerformance` (used in M0) or `LowPower` (integrated GPU, less power; but the monitor may hang off the discrete GPU) | §10.3 | Keep default; revisit if power matters |
 | 19 | D3D12 Agility SDK (Microsoft license, pulled in by Slag on Windows): accept for Osmium's Windows builds | §4 | Decide before M11 |
+| 21 | Live tab tearing on Wayland: our own Wayland calls beside SDL (needs the client library's headers and generated protocol code) | §10.5 | Decide after a small test, step 6 |
+| 22 | A hidden window holding up the others: a time limit for acquiring in Slag | §10.5 | Test at step 5 |
+| 23 | Title bar buttons and colors taken from the desktop's theme | §10.5 | Possible on KDE; an optional last step |

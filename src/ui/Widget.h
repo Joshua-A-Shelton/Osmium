@@ -161,6 +161,10 @@ public:
     {
         return false;
     }
+    // It has just been given the focus (by a click or Tree::setFocus).
+    virtual void focusGained()
+    {
+    }
     virtual platform::PointerShape pointerShape([[maybe_unused]] float x, [[maybe_unused]] float y) const
     {
         return platform::PointerShape::Arrow;

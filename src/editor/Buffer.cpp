@@ -1,6 +1,7 @@
 #include "editor/Buffer.h"
 
 #include "core/Utf8.h"
+#include "editor/TextState.h"
 
 #include <algorithm>
 #include <cmath>
@@ -62,9 +63,12 @@ void Buffer::setTabWidth(size_t columns)
     {
         widest = std::max(widest, columnsOf(rope.text(rope.lineStart(line), lineContentEnd(line)), tabs));
     }
-    for (Cursor& cursor : cursorList)
+    for (TextState* textState : textStates)
     {
-        cursor.goalColumn.reset();
+        for (Cursor& cursor : textState->cursorState.cursors)
+        {
+            cursor.goalColumn.reset();
+        }
     }
 }
 
@@ -278,221 +282,6 @@ size_t Buffer::lineIndentEnd(size_t line) const
     return offset;
 }
 
-// --- Cursors ------------------------------------------------------------------
-
-void Buffer::normalize()
-{
-    // Sort, carrying which one is primary along.
-    std::vector<std::pair<Cursor, bool>> sorted;
-    for (size_t i = 0; i < cursorList.size(); ++i)
-    {
-        sorted.emplace_back(cursorList[i], i == primary);
-    }
-    std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
-        return a.first.start() < b.first.start() || (a.first.start() == b.first.start() && a.first.end() < b.first.end());
-    });
-    std::vector<std::pair<Cursor, bool>> merged;
-    for (const auto& [cursor, isPrimary] : sorted)
-    {
-        if (!merged.empty())
-        {
-            Cursor& last = merged.back().first;
-            // Overlapping selections, or two carets in one place, become one
-            // cursor covering both.
-            if (cursor.start() < last.end() || cursor.start() == last.start())
-            {
-                size_t start = last.start();
-                size_t end = std::max(last.end(), cursor.end());
-                bool backwards = last.head < last.anchor && cursor.head < cursor.anchor;
-                last.anchor = backwards ? end : start;
-                last.head = backwards ? start : end;
-                if (isPrimary)
-                {
-                    last.goalColumn = cursor.goalColumn;
-                }
-                merged.back().second = merged.back().second || isPrimary;
-                continue;
-            }
-        }
-        merged.emplace_back(cursor, isPrimary);
-    }
-    cursorList.clear();
-    primary = 0;
-    for (size_t i = 0; i < merged.size(); ++i)
-    {
-        cursorList.push_back(merged[i].first);
-        if (merged[i].second)
-        {
-            primary = i;
-        }
-    }
-}
-
-void Buffer::moveEach(bool extend, const std::function<size_t(const Cursor&)>& to, bool keepGoal)
-{
-    endGroup();
-    for (Cursor& cursor : cursorList)
-    {
-        cursor.head = to(cursor);
-        if (!extend)
-        {
-            cursor.anchor = cursor.head;
-        }
-        if (!keepGoal)
-        {
-            cursor.goalColumn.reset();
-        }
-    }
-    normalize();
-}
-
-void Buffer::moveLeft(bool extend)
-{
-    moveEach(extend, [&](const Cursor& c) {
-        return c.hasSelection() && !extend ? c.start() : previousBoundary(c.head);
-    });
-}
-
-void Buffer::moveRight(bool extend)
-{
-    moveEach(extend, [&](const Cursor& c) {
-        return c.hasSelection() && !extend ? c.end() : nextBoundary(c.head);
-    });
-}
-
-void Buffer::moveWordLeft(bool extend)
-{
-    moveEach(extend, [&](const Cursor& c) { return wordLeft(c.head); });
-}
-
-void Buffer::moveWordRight(bool extend)
-{
-    moveEach(extend, [&](const Cursor& c) { return wordRight(c.head); });
-}
-
-void Buffer::moveLines(long lines, bool extend)
-{
-    long lastLine = static_cast<long>(rope.lineCount()) - 1;
-    endGroup();
-    for (Cursor& cursor : cursorList)
-    {
-        size_t goal = cursor.goalColumn.value_or(columnOf(cursor.head));
-        long target = static_cast<long>(rope.lineOf(cursor.head)) + lines;
-        if (target < 0)
-        {
-            cursor.head = 0; // past the first line: to the very start
-        }
-        else if (target > lastLine)
-        {
-            cursor.head = rope.size(); // past the last: to the very end
-        }
-        else
-        {
-            cursor.head = offsetAtColumn(static_cast<size_t>(target), static_cast<double>(goal));
-        }
-        if (!extend)
-        {
-            cursor.anchor = cursor.head;
-        }
-        cursor.goalColumn = goal;
-    }
-    normalize();
-}
-
-void Buffer::moveLineStart(bool extend)
-{
-    moveEach(extend, [&](const Cursor& c) {
-        size_t line = rope.lineOf(c.head);
-        size_t indentEnd = lineIndentEnd(line);
-        return c.head == indentEnd ? rope.lineStart(line) : indentEnd;
-    });
-}
-
-void Buffer::moveLineEnd(bool extend)
-{
-    moveEach(extend, [&](const Cursor& c) { return lineContentEnd(rope.lineOf(c.head)); });
-}
-
-void Buffer::moveToStart(bool extend)
-{
-    moveEach(extend, [](const Cursor&) { return size_t{0}; });
-}
-
-void Buffer::moveToEnd(bool extend)
-{
-    moveEach(extend, [&](const Cursor&) { return rope.size(); });
-}
-
-void Buffer::selectAll()
-{
-    setSelection(0, rope.size());
-}
-
-void Buffer::setCursor(size_t offset, bool extend)
-{
-    endGroup();
-    offset = std::min(offset, rope.size());
-    Cursor cursor = primaryCursor();
-    cursor.head = offset;
-    if (!extend)
-    {
-        cursor.anchor = offset;
-    }
-    cursor.goalColumn.reset();
-    cursorList = {cursor};
-    primary = 0;
-}
-
-void Buffer::setSelection(size_t anchor, size_t head)
-{
-    endGroup();
-    cursorList = {Cursor{std::min(head, rope.size()), std::min(anchor, rope.size()), std::nullopt}};
-    primary = 0;
-}
-
-void Buffer::addCursor(size_t offset)
-{
-    endGroup();
-    offset = std::min(offset, rope.size());
-    cursorList.push_back(Cursor{offset, offset, std::nullopt});
-    primary = cursorList.size() - 1;
-    normalize();
-}
-
-void Buffer::addCursorOnLine(size_t line)
-{
-    size_t goal = primaryCursor().goalColumn.value_or(columnOf(primaryCursor().head));
-    addCursor(offsetAtColumn(line, static_cast<double>(goal)));
-    // The new cursor is now the primary one. It takes the goal over, so the
-    // next one added isn't held to a shorter line's end.
-    cursorList[primary].goalColumn = goal;
-}
-
-void Buffer::addCursorAbove()
-{
-    size_t line = rope.lineOf(cursorList.front().head);
-    if (line > 0)
-    {
-        addCursorOnLine(line - 1);
-    }
-}
-
-void Buffer::addCursorBelow()
-{
-    size_t line = rope.lineOf(cursorList.back().head);
-    if (line + 1 < rope.lineCount())
-    {
-        addCursorOnLine(line + 1);
-    }
-}
-
-void Buffer::keepPrimaryCursor()
-{
-    endGroup();
-    cursorList = {primaryCursor()};
-    primary = 0;
-}
-
 // --- Editing ------------------------------------------------------------------
 
 std::string Buffer::normalizeLineBreaks(std::string_view text) const
@@ -528,7 +317,58 @@ void Buffer::growWidest(size_t start, size_t end)
     }
 }
 
-void Buffer::apply(std::vector<Edit> edits, EditKind kind)
+void Buffer::replace(const TextState& by, size_t offset, size_t length, std::string_view text)
+{
+    std::string removed = rope.text(offset, offset + length);
+    rope = rope.replaced(offset, offset + length, text);
+    growWidest(offset, offset + text.size());
+    for (TextState* textState : textStates)
+    {
+        if (textState != &by)
+        {
+            textState->shift(offset, removed, text);
+        }
+    }
+}
+
+void Buffer::settleCursors()
+{
+    for (TextState* textState : textStates)
+    {
+        for (Cursor& cursor : textState->cursorState.cursors)
+        {
+            cursor.head = snapToBoundary(cursor.head);
+            cursor.anchor = snapToBoundary(cursor.anchor);
+        }
+        textState->normalize();
+    }
+}
+
+size_t Buffer::snapToBoundary(size_t offset) const
+{
+    offset = std::min(offset, rope.size());
+    size_t from = offset >= 3 ? offset - 3 : 0;
+    std::string window = rope.text(from, std::min(rope.size(), offset + 3));
+    size_t at = offset - from; // where `offset` is in the window
+    if (at > 0 && window[at - 1] == '\r' && window.substr(at).starts_with('\n'))
+    {
+        return offset - 1;
+    }
+    // Back to the byte that starts a sequence: does the sequence go on past
+    // the offset?
+    for (size_t back = 1; back <= at; ++back)
+    {
+        if ((static_cast<uint8_t>(window[at - back]) & 0xC0) != 0x80)
+        {
+            size_t end = at - back;
+            decodeUtf8(window, end);
+            return end > at ? offset - back : offset;
+        }
+    }
+    return offset;
+}
+
+void Buffer::apply(TextState& by, std::vector<Edit> edits, EditKind kind)
 {
     // Overlapping ranges (two cursors deleting the same word) become one.
     std::vector<Edit> merged;
@@ -549,10 +389,9 @@ void Buffer::apply(std::vector<Edit> edits, EditKind kind)
         return; // Backspace at the start of the file, say
     }
 
-    CursorState before{cursorList, primary};
+    CursorState before = by.cursorState;
     std::vector<Change> applied;
-    std::vector<Cursor> after;
-    size_t newPrimary = 0;
+    CursorState after{{}, 0};
     // Edits go in ascending order; `shift` is how far the earlier ones moved
     // the text after them.
     int64_t shift = 0;
@@ -561,25 +400,23 @@ void Buffer::apply(std::vector<Edit> edits, EditKind kind)
         size_t start = static_cast<size_t>(static_cast<int64_t>(edit.start) + shift);
         size_t length = edit.end - edit.start;
         std::string removed = rope.text(start, start + length);
-        rope = rope.replaced(start, start + length, edit.text);
-        growWidest(start, start + edit.text.size());
+        replace(by, start, length, edit.text);
         size_t caret = start + edit.text.size();
         if (edit.primary)
         {
-            newPrimary = after.size();
+            after.primary = after.cursors.size();
         }
-        after.push_back(Cursor{caret, caret, std::nullopt});
+        after.cursors.push_back(Cursor{caret, caret, std::nullopt});
         applied.push_back(Change{start, std::move(removed), edit.text});
         shift += static_cast<int64_t>(edit.text.size()) - static_cast<int64_t>(length);
     }
-    cursorList = std::move(after);
-    primary = newPrimary;
-    normalize();
+    by.cursorState = std::move(after);
+    settleCursors();
 
     // Undo: join the open typing group, or start a new one.
     auto now = clock();
     history.resize(historyPosition); // a new edit ends any redo
-    bool join = groupOpen && kind != EditKind::Other && !history.empty() && history.back().kind == kind &&
+    bool join = groupOwner == &by && kind != EditKind::Other && !history.empty() && history.back().kind == kind &&
                 now - history.back().lastEdit < typingPause;
     uint64_t newState = nextState++;
     if (join)
@@ -587,196 +424,54 @@ void Buffer::apply(std::vector<Edit> edits, EditKind kind)
         Group& group = history.back();
         group.changes.insert(group.changes.end(), std::make_move_iterator(applied.begin()),
                              std::make_move_iterator(applied.end()));
-        group.after = {cursorList, primary};
+        group.after = by.cursorState;
         group.stateAfter = newState;
         group.lastEdit = now;
     }
     else
     {
-        history.push_back(Group{std::move(applied), std::move(before), {cursorList, primary}, state, newState, kind, now});
+        history.push_back(Group{std::move(applied), std::move(before), by.cursorState, state, newState, kind, now});
     }
     historyPosition = history.size();
     state = newState;
-    groupOpen = kind != EditKind::Other;
-}
-
-void Buffer::insert(std::string_view text, EditKind kind, bool spread)
-{
-    std::string normalized = normalizeLineBreaks(text);
-    // One line per cursor: split it out among them.
-    std::vector<std::string> pieces;
-    if (spread && cursorList.size() > 1)
-    {
-        std::string_view lineBreak = lineEndingText(ending);
-        std::string_view rest = normalized;
-        if (rest.ends_with(lineBreak))
-        {
-            rest.remove_suffix(lineBreak.size());
-        }
-        size_t at = 0;
-        while (true)
-        {
-            size_t next = rest.find(lineBreak, at);
-            pieces.emplace_back(rest.substr(at, next == std::string_view::npos ? std::string_view::npos : next - at));
-            if (next == std::string_view::npos)
-            {
-                break;
-            }
-            at = next + lineBreak.size();
-        }
-        if (pieces.size() != cursorList.size())
-        {
-            pieces.clear();
-        }
-    }
-    std::vector<Edit> edits;
-    for (size_t i = 0; i < cursorList.size(); ++i)
-    {
-        const Cursor& c = cursorList[i];
-        edits.push_back(Edit{c.start(), c.end(), pieces.empty() ? normalized : pieces[i], i == primary});
-    }
-    apply(std::move(edits), kind);
-}
-
-void Buffer::type(std::string_view text)
-{
-    insert(text, EditKind::Typing, false);
-}
-
-void Buffer::paste(std::string_view text)
-{
-    endGroup();
-    insert(text, EditKind::Other, true);
-}
-
-void Buffer::newline()
-{
-    endGroup();
-    std::vector<Edit> edits;
-    for (size_t i = 0; i < cursorList.size(); ++i)
-    {
-        const Cursor& c = cursorList[i];
-        size_t line = rope.lineOf(c.start());
-        // The new line starts with this line's indentation (only as much of
-        // it as lies before the cursor).
-        size_t indentEnd = std::min(lineIndentEnd(line), c.start());
-        std::string text(lineEndingText(ending));
-        text += rope.text(rope.lineStart(line), indentEnd);
-        edits.push_back(Edit{c.start(), c.end(), std::move(text), i == primary});
-    }
-    apply(std::move(edits), EditKind::Other);
-    endGroup();
-}
-
-void Buffer::insertTab()
-{
-    std::vector<Edit> edits;
-    for (size_t i = 0; i < cursorList.size(); ++i)
-    {
-        const Cursor& c = cursorList[i];
-        size_t column = columnOf(c.start());
-        edits.push_back(Edit{c.start(), c.end(), std::string(tabs - column % tabs, ' '), i == primary});
-    }
-    apply(std::move(edits), EditKind::Typing);
-}
-
-void Buffer::deleteRanges(const std::function<TextRange(const Cursor&)>& range)
-{
-    std::vector<Edit> edits;
-    for (size_t i = 0; i < cursorList.size(); ++i)
-    {
-        const Cursor& c = cursorList[i];
-        TextRange r = c.hasSelection() ? TextRange{c.start(), c.end()} : range(c);
-        edits.push_back(Edit{r.start, r.end, {}, i == primary});
-    }
-    std::sort(edits.begin(), edits.end(), [](const Edit& a, const Edit& b) { return a.start < b.start; });
-    apply(std::move(edits), EditKind::Deleting);
-}
-
-void Buffer::deleteBackward()
-{
-    deleteRanges([&](const Cursor& c) { return TextRange{previousBoundary(c.head), c.head}; });
-}
-
-void Buffer::deleteForward()
-{
-    deleteRanges([&](const Cursor& c) { return TextRange{c.head, nextBoundary(c.head)}; });
-}
-
-void Buffer::deleteWordBackward()
-{
-    deleteRanges([&](const Cursor& c) { return TextRange{wordLeft(c.head), c.head}; });
-}
-
-void Buffer::deleteWordForward()
-{
-    deleteRanges([&](const Cursor& c) { return TextRange{c.head, wordRight(c.head)}; });
-}
-
-void Buffer::deleteSelections()
-{
-    endGroup();
-    deleteRanges([](const Cursor& c) { return TextRange{c.head, c.head}; });
-    endGroup();
-}
-
-std::string Buffer::selectedText() const
-{
-    std::string out;
-    bool first = true;
-    for (const Cursor& c : cursorList)
-    {
-        if (!c.hasSelection())
-        {
-            continue;
-        }
-        if (!first)
-        {
-            out += lineEndingText(ending);
-        }
-        rope.appendText(c.start(), c.end(), out);
-        first = false;
-    }
-    return out;
+    groupOwner = kind != EditKind::Other ? &by : nullptr;
 }
 
 // --- Undo ---------------------------------------------------------------------
 
-bool Buffer::undo()
+bool Buffer::undo(TextState& by)
 {
     if (historyPosition == 0)
     {
         return false;
     }
-    endGroup();
+    groupOwner = nullptr;
     const Group& group = history[--historyPosition];
     // Reversed, last change first: each one's offset is then valid again.
     for (auto change = group.changes.rbegin(); change != group.changes.rend(); ++change)
     {
-        rope = rope.replaced(change->offset, change->offset + change->inserted.size(), change->removed);
-        growWidest(change->offset, change->offset + change->removed.size());
+        replace(by, change->offset, change->inserted.size(), change->removed);
     }
-    cursorList = group.before.cursors;
-    primary = group.before.primary;
+    by.cursorState = group.before;
+    settleCursors();
     state = group.stateBefore;
     return true;
 }
 
-bool Buffer::redo()
+bool Buffer::redo(TextState& by)
 {
     if (historyPosition == history.size())
     {
         return false;
     }
-    endGroup();
+    groupOwner = nullptr;
     const Group& group = history[historyPosition++];
     for (const Change& change : group.changes)
     {
-        rope = rope.replaced(change.offset, change.offset + change.removed.size(), change.inserted);
-        growWidest(change.offset, change.offset + change.inserted.size());
+        replace(by, change.offset, change.removed.size(), change.inserted);
     }
-    cursorList = group.after.cursors;
-    primary = group.after.primary;
+    by.cursorState = group.after;
+    settleCursors();
     state = group.stateAfter;
     return true;
 }
@@ -785,7 +480,7 @@ bool Buffer::redo()
 
 Buffer::SaveSnapshot Buffer::snapshotForSave(const std::filesystem::path& path)
 {
-    endGroup();
+    groupOwner = nullptr;
     return SaveSnapshot{rope, path, state};
 }
 

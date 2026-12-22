@@ -1,0 +1,142 @@
+#pragma once
+
+// What's open and where (spec §10.5): the files, and the panes with their
+// tabs. A file may be open in several tabs, each with its own TextState;
+// it's closed when its last tab goes.
+//
+// One pane has the focus, and commands go to its active tab. With no files
+// open there's one pane, without tabs.
+//
+// Loading, saving and asking about unsaved changes are the FileSession's.
+// There are no widgets here: PaneArea shows the panes.
+
+#include "editor/FileSession.h"
+#include "editor/PaneLayout.h"
+#include "editor/TextState.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace osmium::editor {
+
+struct Tab
+{
+    uint64_t number; // never used again for another tab or pane
+    FileSession::File& file;
+    TextState state;
+};
+
+struct Pane
+{
+    uint64_t number = 0;
+    std::vector<std::unique_ptr<Tab>> tabs; // in the order they're shown
+    uint64_t active = 0;                    // the tab that's shown, or 0 if there are none
+    std::vector<uint64_t> recent;           // every tab, most recently active first
+
+    Tab* find(uint64_t tab) const;
+    Tab* activeTab() const
+    {
+        return find(active);
+    }
+};
+
+class Workspace
+{
+public:
+    struct Host
+    {
+        // As in FileSession::Host. The file asked about is in the active
+        // tab, so the user can see it.
+        std::function<void(FileSession::Job)> runInBackground;
+        std::function<UnsavedChoice(const std::filesystem::path&)> askUnsaved;
+        std::function<void(const std::filesystem::path&)> saved;
+        // Another tab is the active one of the focused pane, or none is.
+        // Called after `changed`.
+        std::function<void()> activeChanged;
+        // The panes, tabs, files or the message changed. Whatever shows a
+        // tab that isn't there any more must let go of it now.
+        std::function<void()> changed;
+    };
+
+    Workspace(Host host, size_t tabWidth);
+    Workspace(const Workspace&) = delete; // the FileSession refers back to it
+    Workspace& operator=(const Workspace&) = delete;
+
+    // Opening (which ends in a tab here), saving, messages and quitting.
+    FileSession& files()
+    {
+        return session;
+    }
+    const FileSession& files() const
+    {
+        return session;
+    }
+
+    // --- Panes ---
+    std::span<const std::unique_ptr<Pane>> panes() const // in no particular order
+    {
+        return paneList;
+    }
+    const PaneLayout& layout() const
+    {
+        return paneLayout;
+    }
+    Pane* findPane(uint64_t number) const;
+    Pane& focusedPane() const;
+    // The focused pane's active tab: null if nothing is open.
+    Tab* activeTab() const
+    {
+        return focusedPane().activeTab();
+    }
+    void focusPane(uint64_t number);
+    // To the pane on that side; if several touch this one, the one that had
+    // the focus last.
+    void focusSide(Side side);
+    // A new pane on that side of the focused one, with the same file at the
+    // same place. It gets the focus.
+    void split(Side side);
+    void moveDivider(PaneLayout::Divider divider, double fraction);
+    void evenOut(PaneLayout::Divider divider);
+
+    // --- Tabs ---
+    // Makes a tab active, and focuses its pane.
+    void activate(uint64_t tab);
+    // Goes through the focused pane's tabs by how recently they were active
+    // (Ctrl+Tab): forward to older ones, or back. The order stays as it was
+    // until finishSwitch() (Ctrl released), so repeating goes further back.
+    void switchRecent(bool forward);
+    void finishSwitch();
+    // Moves the active tab to the pane on that side (as focusSide chooses
+    // it), or to a new one there if there's none.
+    void moveTab(Side side);
+    // Closes a tab. If it's the last one on its file, the file is closed
+    // too: only once its changes are saved or discarded.
+    void closeTab(uint64_t tab);
+
+private:
+    void fileOpened(uint64_t file); // gets its first tab
+    void showFile(uint64_t file);   // in the tab most recently used for it
+    Pane* paneOf(uint64_t tab) const;
+    Pane* neighbor(Side side) const; // of the focused pane, or null
+    Pane& addPane(Side side);        // beside the focused one, which stays focused
+    std::unique_ptr<Tab> takeOut(Pane& pane, uint64_t tab); // and closes the pane if that was the last
+    static void append(Pane& pane, std::unique_ptr<Tab> tab); // not active, unless it's the only one
+    void setFocused(uint64_t pane);
+    void removeTab(uint64_t tab);
+    // Tells the host, once everything is in its new state.
+    void notify();
+
+    Host host;
+    FileSession session; // before the panes: their tabs refer to its files
+    uint64_t lastNumber = 0;
+    std::vector<std::unique_ptr<Pane>> paneList;
+    std::vector<uint64_t> recentPanes; // every pane, the focused one first
+    PaneLayout paneLayout;
+    uint64_t toldActive = 0; // the active tab, as the host knows it
+};
+
+} // namespace osmium::editor

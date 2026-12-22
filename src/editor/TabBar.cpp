@@ -42,6 +42,15 @@ void TabBar::setTabs(std::vector<Tab> newTabs, uint64_t newActive)
     shownOrHidden ? requestLayout() : requestRedraw();
 }
 
+void TabBar::setFocused(bool focused)
+{
+    if (focused != paneFocused)
+    {
+        paneFocused = focused;
+        requestRedraw();
+    }
+}
+
 void TabBar::displayScaleChanged()
 {
     painter.preloadAscii(metrics().pixelSize);
@@ -232,8 +241,8 @@ Result<void> TabBar::draw(render::DrawList& list)
         }
         if (isActive)
         {
-            list.addRect(area.x, area.y, area.width, std::max(1.0f, std::round(2.0f * displayScale())), theme.accent,
-                         0, clip);
+            list.addRect(area.x, area.y, area.width, std::max(1.0f, std::round(2.0f * displayScale())),
+                         paneFocused ? theme.accent : theme.faintText, 0, clip);
         }
         render::Color color = isActive ? theme.text : theme.mutedText;
         float baseline = area.y + m.baseline;

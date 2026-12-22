@@ -26,7 +26,7 @@ std::string onOneLine(std::string text)
 } // namespace
 
 TextField::TextField(TextPainter& textPainter, const Theme& colors, std::string hintText, TextFieldStyle fieldStyle)
-    : painter(textPainter), theme(colors), style(fieldStyle), hint(std::move(hintText)), buffer(Document{})
+    : painter(textPainter), theme(colors), style(fieldStyle), hint(std::move(hintText)), buffer(Document{}), state(buffer)
 {
 }
 
@@ -86,13 +86,13 @@ ui::Rect TextField::caretRect() const
     // As tall as a line of text, in the middle of the field.
     LineMetrics m = metrics();
     float height = std::min(bounds().height, std::round(m.pixelSize * 1.4f));
-    return {std::round(columnX(buffer.primaryCursor().head)), std::round(bounds().y + (bounds().height - height) / 2.0f),
+    return {std::round(columnX(state.primaryCursor().head)), std::round(bounds().y + (bounds().height - height) / 2.0f),
             std::max(1.0f, std::round(style.caretWidth * displayScale())), height};
 }
 
 void TextField::revealCaret()
 {
-    double caret = static_cast<double>(buffer.columnOf(buffer.primaryCursor().head));
+    double caret = static_cast<double>(buffer.columnOf(state.primaryCursor().head));
     double end = static_cast<double>(buffer.columnOf(buffer.text().size()));
     double visible = visibleColumns();
     leftColumn = std::clamp(leftColumn, std::max(0.0, caret - visible), caret);
@@ -111,7 +111,7 @@ void TextField::changed()
 
 bool TextField::runCommand(std::string_view name)
 {
-    LineCommandResult result = runLineCommand(name, buffer, onOneLine, onError);
+    LineCommandResult result = runLineCommand(name, state, onOneLine, onError);
     if (result == LineCommandResult::Changed)
     {
         changed();
@@ -129,7 +129,7 @@ bool TextField::handleEvent(const platform::Event& event)
         {
             return false;
         }
-        buffer.type(event.text);
+        state.type(event.text);
         changed();
         return true;
     case EventType::MouseDown:
@@ -142,16 +142,16 @@ bool TextField::handleEvent(const platform::Event& event)
         dragging = event.clicks < 2;
         if (event.clicks >= 3)
         {
-            buffer.selectAll();
+            state.selectAll();
         }
         else if (event.clicks == 2)
         {
             TextRange word = buffer.wordRangeAt(offset);
-            buffer.setSelection(word.start, word.end);
+            state.setSelection(word.start, word.end);
         }
         else
         {
-            buffer.setCursor(offset, event.modifiers.shift);
+            state.setCursor(offset, event.modifiers.shift);
         }
         changed();
         return true;
@@ -159,7 +159,7 @@ bool TextField::handleEvent(const platform::Event& event)
     case EventType::MouseMoved:
         if (dragging)
         {
-            buffer.setCursor(offsetAt(event.x), true);
+            state.setCursor(offsetAt(event.x), true);
             changed();
         }
         return true;
@@ -181,7 +181,7 @@ Result<void> TextField::draw(render::DrawList& list)
     uint16_t clip = list.addClip(area.x, area.y, area.width, area.height);
     ui::Rect caret = caretRect();
 
-    const Cursor& cursor = buffer.primaryCursor();
+    const Cursor& cursor = state.primaryCursor();
     if (cursor.hasSelection())
     {
         float from = columnX(cursor.start());

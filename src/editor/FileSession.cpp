@@ -67,70 +67,6 @@ FileSession::File* FileSession::findByPath(const std::filesystem::path& path) co
     return nullptr;
 }
 
-Buffer* FileSession::activeBuffer() const
-{
-    File* file = find(active);
-    return file ? &file->buffer : nullptr;
-}
-
-void FileSession::setActive(uint64_t number)
-{
-    if (number != active)
-    {
-        active = number;
-        host.activeChanged();
-        host.changed();
-    }
-}
-
-void FileSession::activate(uint64_t number)
-{
-    if (find(number))
-    {
-        setActive(number);
-        finishSwitch();
-    }
-}
-
-void FileSession::switchRecent(bool forward)
-{
-    if (recent.size() < 2)
-    {
-        return;
-    }
-    size_t at = static_cast<size_t>(std::find(recent.begin(), recent.end(), active) - recent.begin());
-    size_t step = forward ? 1 : recent.size() - 1;
-    setActive(recent[(at + step) % recent.size()]);
-}
-
-void FileSession::finishSwitch()
-{
-    auto found = std::find(recent.begin(), recent.end(), active);
-    if (found != recent.end())
-    {
-        std::rotate(recent.begin(), found, found + 1); // to the front
-    }
-}
-
-void FileSession::remove(uint64_t number)
-{
-    auto found = std::find_if(fileList.begin(), fileList.end(), [&](const auto& f) { return f->number == number; });
-    if (found == fileList.end())
-    {
-        return;
-    }
-    fileList.erase(found);
-    std::erase(recent, number);
-    if (active == number)
-    {
-        setActive(recent.empty() ? 0 : recent.front());
-    }
-    else
-    {
-        host.changed();
-    }
-}
-
 // --- Opening ------------------------------------------------------------------
 
 void FileSession::open(const std::filesystem::path& path)
@@ -138,7 +74,7 @@ void FileSession::open(const std::filesystem::path& path)
     uint64_t load = ++latestLoad; // even if it's open: it's the one wanted last
     if (File* file = findByPath(path))
     {
-        activate(file->number);
+        host.show(file->number);
         return;
     }
     showMessage(std::format("Loading {}…", path.filename().string()));
@@ -175,27 +111,27 @@ void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load,
     File* file = findByPath(path);
     if (!file) // else it was opened twice before it had loaded
     {
-        fileList.push_back(std::make_unique<File>(++lastNumber, Buffer(*loaded, columns)));
+        fileList.push_back(std::make_unique<File>(++lastNumber, *loaded, columns));
         fileList.back()->buffer.setTabWidth(tabWidth); // it may have changed meanwhile
         file = fileList.back().get();
-        recent.push_back(file->number);
+        host.opened(file->number);
     }
     if (load == latestLoad)
     {
-        activate(file->number);
+        host.show(file->number);
     }
     host.changed();
 }
 
 // --- Saving -------------------------------------------------------------------
 
-void FileSession::save()
+void FileSession::save(uint64_t number)
 {
-    if (File* file = find(active))
+    if (File* file = find(number))
     {
         // If a Save As hasn't finished, the file is already on its way to
         // the new path: the old one must be left alone.
-        const SaveRequest* pending = lastSaveOf(active);
+        const SaveRequest* pending = lastSaveOf(number);
         queueSave(*file, pending ? pending->snapshot.path : file->buffer.path());
     }
 }
@@ -282,10 +218,13 @@ void FileSession::saveFinished(const Result<void>& written)
 
 void FileSession::close(uint64_t number)
 {
-    if (find(number))
-    {
-        depart({number, [this, number] { remove(number); }, {}});
-    }
+    std::erase_if(fileList, [&](const std::unique_ptr<File>& file) { return file->number == number; });
+    host.changed();
+}
+
+void FileSession::whenHandled(uint64_t number, std::function<void()> proceed)
+{
+    depart({number, std::move(proceed), {}});
 }
 
 void FileSession::whenAllHandled(std::function<void()> proceed)
@@ -295,14 +234,15 @@ void FileSession::whenAllHandled(std::function<void()> proceed)
 
 void FileSession::depart(Departure departure)
 {
-    // Asked for twice while the first waits for a save: once is enough.
-    bool waiting = std::any_of(departures.begin(), departures.end(),
-                               [&](const Departure& d) { return d.number == departure.number; });
-    if (!waiting)
+    // Asked for twice while the first waits for a save: one is enough.
+    auto waiting = std::ranges::find(departures, departure.number, &Departure::number);
+    if (waiting != departures.end())
     {
-        departures.push_back(std::move(departure));
-        continueDepartures();
+        waiting->proceed = std::move(departure.proceed);
+        return;
     }
+    departures.push_back(std::move(departure));
+    continueDepartures();
 }
 
 void FileSession::continueDepartures()
@@ -342,7 +282,7 @@ FileSession::Handled FileSession::handleChanges(Departure& departure)
         {
             continue;
         }
-        activate(file->number); // so it's clear which file the question is about
+        host.show(file->number); // so it's clear which file the question is about
         switch (host.askUnsaved(file->buffer.path()))
         {
         case UnsavedChoice::Save:

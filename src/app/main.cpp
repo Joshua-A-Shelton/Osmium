@@ -3,23 +3,22 @@
 // frame only when something on screen changed, so an idle editor uses no CPU
 // and no GPU (spec §1).
 //
-// What's in the window is a tree of widgets (src/ui): the tabs, the text and
-// the status line. Shortcuts run commands by name (editor/Commands.h): the
-// focused widget is asked to carry one out, then its parents, and what's
-// left (opening, saving, closing and switching files) is done here. The
-// files themselves are editor::FileSession's.
+// What's in the window is a tree of widgets (src/ui): the panes, with their
+// tabs and text, and the status line. Shortcuts run commands by name
+// (editor/Commands.h): the focused widget is asked to carry one out, then
+// its parents, and what's left (files, tabs and panes) is passed on here to
+// the editor::Workspace, which owns all of those.
 
 #include "core/Log.h"
 #include "core/WorkerPool.h"
-#include "editor/Buffer.h"
 #include "editor/CommandPalette.h"
 #include "editor/Commands.h"
-#include "editor/FileSession.h"
+#include "editor/PaneArea.h"
 #include "editor/StatusLine.h"
-#include "editor/TabBar.h"
 #include "editor/TextPainter.h"
 #include "editor/TextView.h"
 #include "editor/UserFiles.h"
+#include "editor/Workspace.h"
 #include "platform/Platform.h"
 #include "render/Renderer.h"
 #include "text/Font.h"
@@ -37,7 +36,6 @@
 #include <format>
 #include <functional>
 #include <iterator>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -111,35 +109,18 @@ int run(render::BlendSpace blendSpace)
         std::ranges::move((userFiles.*load)(), std::back_inserter(startProblems));
     }
 
-    // The window: the tabs, the text, and the status line along the bottom.
-    auto column = std::make_unique<ui::Box>(ui::Direction::Column);
-    editor::TabBar& tabBar = column->add(std::make_unique<editor::TabBar>(painter, theme));
-    editor::TextView& view = column->add(std::make_unique<editor::TextView>(painter, theme));
-    editor::StatusLine& status = column->add(std::make_unique<editor::StatusLine>(painter, theme));
-    tabBar.setLength(ui::Length::natural());
-    status.setLength(ui::Length::natural());
-    ui::Tree tree(std::move(column), window->displayScale());
-    tree.setFocus(&view);
-    view.setMessage(std::string(openHint));
-
     window->startTextInput();
     render::DrawList drawList;
     LoopState state;
 
-    // The open files (FileSession says how loading and saving overlap). Jobs run on
-    // the pool, and what they return comes back to the main thread. (Not
+    // The open files, and the panes and tabs they're in. Jobs run on the pool, and what they return comes back to the main thread. (Not
     // after the loop has stopped: results posted then never run.)
     WorkerPool pool;
-    editor::Buffer* buffer = nullptr; // the active file, if any
-    // The one view shows whichever file is active: the number of the one
-    // it's showing, and where it was left in the others.
-    uint64_t shownFile = 0;
-    std::map<uint64_t, editor::TextView::ScrollPosition> scrollPositions;
     ui::KeySequence keySequence;
     std::function<void(const std::filesystem::path&)> reloadUserFile; // these are set below
     std::function<void()> refreshChrome;
     std::function<void()> changed;
-    editor::FileSession session(
+    editor::Workspace workspace(
         {
             .runInBackground =
                 [&](editor::FileSession::Job job) {
@@ -155,41 +136,30 @@ int run(render::BlendSpace blendSpace)
                            : choice == 1 ? editor::UnsavedChoice::Discard
                                          : editor::UnsavedChoice::Cancel;
                 },
-            .activeChanged =
-                [&] {
-                    scrollPositions[shownFile] = view.scrollPosition();
-                    shownFile = session.activeNumber();
-                    buffer = session.activeBuffer();
-                    view.setBuffer(buffer);
-                    if (auto left = scrollPositions.find(shownFile); left != scrollPositions.end())
-                    {
-                        view.setScrollPosition(left->second);
-                    }
-                    changed();
-                },
             .saved = [&](const std::filesystem::path& path) { reloadUserFile(path); },
+            .activeChanged = [&] { changed(); },
             .changed = [&] { refreshChrome(); },
         },
         userFiles.settings().tabWidth);
+    editor::FileSession& session = workspace.files();
 
-    // Everything around the text: tabs, title and status line. The status
-    // line shows the file's path, unless a message (loading, an error,
-    // "saved") is up; a message lasts until the next command.
+    // The window: the panes, and the status line along the bottom.
+    auto column = std::make_unique<ui::Box>(ui::Direction::Column);
+    editor::PaneArea& panes =
+        column->add(std::make_unique<editor::PaneArea>(painter, theme, workspace, std::string(openHint)));
+    editor::StatusLine& status = column->add(std::make_unique<editor::StatusLine>(painter, theme));
+    status.setLength(ui::Length::natural());
+    ui::Tree tree(std::move(column), window->displayScale());
+    tree.setFocus(&panes.focusedView());
+
+    // Brings the window up to date: panes and tabs, title and status line.
+    // The status line shows the active file's path, unless a message
+    // (loading, an error, "saved") is up; a message lasts until the next
+    // command.
     refreshChrome = [&] {
-        std::vector<std::filesystem::path> paths;
-        for (const auto& file : session.files())
-        {
-            paths.push_back(file->buffer.path());
-        }
-        std::vector<std::string> names = editor::shortNames(paths);
-        std::vector<editor::TabBar::Tab> tabs;
-        for (size_t i = 0; i < names.size(); ++i)
-        {
-            const auto& file = session.files()[i];
-            tabs.push_back({file->number, names[i], file->buffer.modified()});
-        }
-        tabBar.setTabs(std::move(tabs), session.activeNumber());
-
+        panes.sync();
+        tree.setFocusBelowOverlays(&panes.focusedView());
+        const editor::Tab* tab = workspace.activeTab();
         if (session.message())
         {
             status.setText(session.message()->text,
@@ -197,27 +167,28 @@ int run(render::BlendSpace blendSpace)
         }
         else
         {
-            status.setText(buffer ? buffer->path().string() : "");
+            status.setText(tab ? tab->file.buffer.path().string() : "");
         }
-        if (!buffer)
+        if (!tab)
         {
             window->setTitle("Osmium");
             status.setDetail("");
             return;
         }
+        const editor::Buffer& buffer = tab->file.buffer;
         // Title: a dot while there are unsaved changes.
-        window->setTitle(std::format("{}{} - Osmium", buffer->modified() ? "● " : "",
-                                     buffer->path().filename().string()));
+        window->setTitle(std::format("{}{} - Osmium", buffer.modified() ? "● " : "",
+                                     buffer.path().filename().string()));
         // Detail: cursors, the primary caret's line and column, line endings.
-        const editor::Cursor& caret = buffer->primaryCursor();
+        const editor::Cursor& caret = tab->state.primaryCursor();
         std::string detail;
-        if (buffer->cursors().size() > 1)
+        if (tab->state.cursors().size() > 1)
         {
-            detail += std::format("{} cursors   ", buffer->cursors().size());
+            detail += std::format("{} cursors   ", tab->state.cursors().size());
         }
-        detail += std::format("Ln {}, Col {}   {}", buffer->text().lineOf(caret.head) + 1,
-                              buffer->columnOf(caret.head) + 1,
-                              buffer->lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF");
+        detail += std::format("Ln {}, Col {}   {}", buffer.text().lineOf(caret.head) + 1,
+                              buffer.columnOf(caret.head) + 1,
+                              buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF");
         status.setDetail(std::move(detail));
     };
 
@@ -229,7 +200,7 @@ int run(render::BlendSpace blendSpace)
     editor::CommandPalette* palette = nullptr; // while it's open
     auto showCaret = [&](bool on) {
         caretOn = on;
-        view.setCaretVisible(on);
+        panes.setCaretVisible(on);
         if (palette)
         {
             palette->field().setCaretVisible(on);
@@ -243,7 +214,7 @@ int run(render::BlendSpace blendSpace)
     // Tells the input method where the caret is, for its popup.
     auto updateInputArea = [&] {
         tree.updateLayout(); // the tab bar may have just appeared, moving the text
-        ui::Rect caret = palette ? palette->field().caretRect() : view.caretRect();
+        ui::Rect caret = palette ? palette->field().caretRect() : panes.focusedView().caretRect();
         window->setTextInputArea(caret.x, caret.y, caret.width, caret.height);
     };
 
@@ -255,11 +226,8 @@ int run(render::BlendSpace blendSpace)
         refreshChrome();
         updateInputArea();
     };
-    view.setOnChanged(changed);
-    view.setOnError([&](const Error& error) { session.showMessage(sentence(error.message), true); });
-
-    tabBar.setOnActivate([&](uint64_t number) { session.activate(number); });
-    tabBar.setOnClose([&](uint64_t number) { session.close(number); });
+    panes.setOnChanged(changed);
+    panes.setOnError([&](const Error& error) { session.showMessage(sentence(error.message), true); });
 
     // Ctrl+O while a dialog is up would open a second one.
     bool dialogShown = false;
@@ -278,13 +246,15 @@ int run(render::BlendSpace blendSpace)
         });
     };
     auto saveAsDialog = [&] {
-        if (dialogShown || !buffer)
+        const editor::Tab* tab = workspace.activeTab();
+        if (dialogShown || !tab)
         {
             return;
         }
         dialogShown = true;
         platform::showSaveFileDialog(
-            *window, buffer->path(), [&, number = session.activeNumber()](std::optional<std::filesystem::path> path) {
+            *window, tab->file.buffer.path(),
+            [&, number = tab->file.number](std::optional<std::filesystem::path> path) {
                 dialogShown = false;
                 if (path)
                 {
@@ -301,7 +271,7 @@ int run(render::BlendSpace blendSpace)
         style.lineSpacing = static_cast<float>(settings.lineHeight);
         style.tabWidth = settings.tabWidth;
         session.setTabWidth(settings.tabWidth);
-        view.setStyle(style);
+        panes.setStyle(style);
         restartBlink();
         refreshChrome();
         updateInputArea();
@@ -339,14 +309,14 @@ int run(render::BlendSpace blendSpace)
     applySettings();
     report(startProblems);
 
-    auto edit = [&](const Result<std::filesystem::path>& file) {
-        if (file)
+    auto edit = [&](const Result<std::filesystem::path>& path) {
+        if (path)
         {
-            session.open(*file);
+            session.open(*path);
         }
         else
         {
-            session.showMessage(sentence(file.error().message), true);
+            session.showMessage(sentence(path.error().message), true);
         }
     };
 
@@ -380,7 +350,7 @@ int run(render::BlendSpace blendSpace)
             std::erase(recentCommands, command);
             recentCommands.insert(recentCommands.begin(), command);
             runCommand(command);
-            session.finishSwitch(); // there's no Ctrl to release
+            workspace.finishSwitch(); // there's no Ctrl to release
         });
     };
 
@@ -390,13 +360,30 @@ int run(render::BlendSpace blendSpace)
         std::string_view name;
         std::function<void()> run;
     };
+    using editor::Side;
     const AppCommand appCommands[] = {
         {"file.open", openDialog},
-        {"file.save", [&] { session.save(); }},
+        {"file.save",
+         [&] {
+             if (const editor::Tab* tab = workspace.activeTab())
+             {
+                 session.save(tab->file.number);
+             }
+         }},
         {"file.saveAs", saveAsDialog},
-        {"file.close", [&] { session.close(session.activeNumber()); }},
-        {"file.nextRecent", [&] { session.switchRecent(true); }},
-        {"file.previousRecent", [&] { session.switchRecent(false); }},
+        {"file.close", [&] { workspace.closeTab(workspace.focusedPane().active); }},
+        {"file.nextRecent", [&] { workspace.switchRecent(true); }},
+        {"file.previousRecent", [&] { workspace.switchRecent(false); }},
+        {"pane.splitRight", [&] { workspace.split(Side::Right); }},
+        {"pane.splitDown", [&] { workspace.split(Side::Down); }},
+        {"pane.focusLeft", [&] { workspace.focusSide(Side::Left); }},
+        {"pane.focusRight", [&] { workspace.focusSide(Side::Right); }},
+        {"pane.focusUp", [&] { workspace.focusSide(Side::Up); }},
+        {"pane.focusDown", [&] { workspace.focusSide(Side::Down); }},
+        {"tab.moveLeft", [&] { workspace.moveTab(Side::Left); }},
+        {"tab.moveRight", [&] { workspace.moveTab(Side::Right); }},
+        {"tab.moveUp", [&] { workspace.moveTab(Side::Up); }},
+        {"tab.moveDown", [&] { workspace.moveTab(Side::Down); }},
         {"keys.edit", [&] { edit(userFiles.keysFile()); }},
         {"settings.edit", [&] { edit(userFiles.settingsFile()); }},
         {"theme.edit", [&] { edit(userFiles.themeFile()); }},
@@ -495,7 +482,7 @@ int run(render::BlendSpace blendSpace)
             focused = false;
             cancelSequence();
             ignoreText = false;
-            session.finishSwitch(); // Ctrl's release will go to another window
+            workspace.finishSwitch(); // Ctrl's release will go to another window
             restartBlink(); // a steady caret while away: no blinking, no wake-ups
             break;
         case EventType::KeyDown:
@@ -517,7 +504,7 @@ int run(render::BlendSpace blendSpace)
             tree.dispatch(event);
             if (!event.modifiers.ctrl)
             {
-                session.finishSwitch(); // Ctrl+Tab is over once Ctrl is released
+                workspace.finishSwitch(); // Ctrl+Tab is over once Ctrl is released
             }
             break;
         case EventType::TextInput:
@@ -570,7 +557,7 @@ int run(render::BlendSpace blendSpace)
         // Sleep until something happens, then handle everything that's
         // waiting, so a burst of events (e.g. a resize drag) costs one frame.
         // While the caret blinks, sleep no later than its next blink.
-        if (focused && userFiles.settings().caretBlink && (buffer || palette) && !state.minimized)
+        if (focused && userFiles.settings().caretBlink && (workspace.activeTab() || palette) && !state.minimized)
         {
             auto now = std::chrono::steady_clock::now();
             auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(nextBlink - now);

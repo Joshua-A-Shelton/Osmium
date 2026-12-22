@@ -1,0 +1,133 @@
+#pragma once
+
+// One tab's place in a file (spec §10.5): its cursors and selections, and
+// how far it's scrolled. Several can share a Buffer, one for each tab that
+// shows the file, and each edits the same text with cursors of its own.
+//
+// An edit made through one shifts the others' cursors, so that they stay on
+// the same text; one inside text that's removed goes to where it was.
+
+#include "editor/Buffer.h"
+
+#include <cstddef>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace osmium::editor {
+
+// Where a view is scrolled to: the line at the top and the column at the
+// left edge, both fractional. In lines and columns rather than pixels, so
+// another font size or display scale keeps the same text at the top. double,
+// as is all arithmetic on positions in the document: a float's 7 digits run
+// out about a million lines down.
+struct ScrollPosition
+{
+    double line = 0;
+    double column = 0;
+};
+
+class TextState
+{
+public:
+    // One caret at the start. The buffer must outlive it.
+    explicit TextState(Buffer& buffer);
+    ~TextState();
+    TextState(const TextState& other); // another on the same buffer, at the same place
+    TextState& operator=(const TextState&) = delete;
+
+    const Buffer& buffer() const
+    {
+        return target;
+    }
+
+    // Kept here, set by the view.
+    ScrollPosition scroll;
+
+    // --- Cursors ---
+    // Sorted by position, never overlapping, and at least one.
+    std::span<const Cursor> cursors() const
+    {
+        return cursorState.cursors;
+    }
+    // The cursor the view keeps in sight: the one most recently placed.
+    const Cursor& primaryCursor() const
+    {
+        return cursorState.cursors[cursorState.primary];
+    }
+
+    // Moves every cursor. With `extend` (Shift), each selection's anchor
+    // stays and the selection grows or shrinks; without, selections end.
+    void moveLeft(bool extend);  // a selection without extend: to its start
+    void moveRight(bool extend); // ... to its end
+    void moveWordLeft(bool extend);
+    void moveWordRight(bool extend);
+    void moveLines(long lines, bool extend); // up (negative) or down, keeping the goal column
+    void moveLineStart(bool extend); // to the first non-blank, or the line's start if already there
+    void moveLineEnd(bool extend);
+    void moveToStart(bool extend);
+    void moveToEnd(bool extend);
+    void selectAll();
+
+    // One cursor at `offset` (a click); with `extend`, the primary
+    // cursor's selection reaches to it instead (a Shift+click or a drag).
+    void setCursor(size_t offset, bool extend);
+    // One cursor selecting [anchor, head) (word or line drags).
+    void setSelection(size_t anchor, size_t head);
+    // Another cursor, which becomes the primary one (Alt+click).
+    void addCursor(size_t offset);
+    // A cursor on the line above the first / below the last, at the same
+    // column as the primary one (kept across shorter lines, as in moveLines).
+    void addCursorAbove();
+    void addCursorBelow();
+    // Back to just the primary cursor (Escape).
+    void keepPrimaryCursor();
+
+    // --- Editing ---
+    // Changes the buffer, for every tab that shows it.
+    // Each edit replaces every cursor's selection. Line breaks in `text`
+    // become the file's own.
+    void type(std::string_view text); // typing: grouped for undo
+    // A group of its own. If there are several cursors and `text` has
+    // exactly one line per cursor, each cursor gets its own line (pasting
+    // what several cursors copied).
+    void paste(std::string_view text);
+    void newline();     // a line break, then the current line's indentation
+    void insertTab();   // spaces to the next tab stop
+    void deleteBackward(); // the selection, else the character before
+    void deleteForward();  // the selection, else the character after
+    void deleteWordBackward();
+    void deleteWordForward();
+    void deleteSelections(); // for cut
+    // The selected text, one selection per line, for copying ("" if
+    // nothing is selected).
+    std::string selectedText() const;
+
+    // --- Undo ---
+    // The file's latest change, even if it was made in another tab. The
+    // cursors go to it.
+    bool undo();
+    bool redo();
+
+private:
+    friend class Buffer;
+
+    // Moves each cursor's head to `to(cursor)`; with `extend` the anchor
+    // stays, else it follows.
+    void moveEach(bool extend, const std::function<size_t(const Cursor&)>& to, bool keepGoal = false);
+    // Adds a cursor on `line`, at the primary cursor's (goal) column.
+    void addCursorOnLine(size_t line);
+    // Sorts the cursors and merges any that overlap.
+    void normalize();
+    // `spread`: one line of `text` to each cursor, if the counts match.
+    void insert(std::string_view text, Buffer::EditKind kind, bool spread);
+    void deleteRanges(const std::function<TextRange(const Cursor&)>& range);
+    // Another TextState replaced `removed`, at `offset`, by `inserted`.
+    void shift(size_t offset, std::string_view removed, std::string_view inserted);
+
+    Buffer& target;
+    CursorState cursorState;
+};
+
+} // namespace osmium::editor

@@ -81,6 +81,9 @@ public:
     bool dispatch(const platform::Event& event);
     // The keyboard focus; null for none, and then keys go to the root.
     void setFocus(Widget* widget);
+    // The same below any overlays: if one has the focus now, it keeps it,
+    // and the widget gets it when they close.
+    void setFocusBelowOverlays(Widget* widget);
     Widget* focus() const
     {
         return focused;

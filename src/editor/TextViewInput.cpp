@@ -1,5 +1,5 @@
 // TextView's input: commands (from shortcuts), typed text and the mouse,
-// turned into calls on the Buffer.
+// turned into calls on the TextState.
 
 #include "editor/TextView.h"
 
@@ -14,7 +14,7 @@ namespace osmium::editor {
 bool TextView::handleEvent(const platform::Event& event)
 {
     using platform::EventType;
-    if (!buffer)
+    if (!state)
     {
         return false;
     }
@@ -61,6 +61,14 @@ platform::PointerShape TextView::pointerShape(float x, float y) const
                                                           : platform::PointerShape::Arrow;
 }
 
+void TextView::focusGained()
+{
+    if (onFocused)
+    {
+        onFocused();
+    }
+}
+
 void TextView::changed()
 {
     revealCaret();
@@ -73,19 +81,19 @@ void TextView::changed()
 // The commands that need more than one line, or the view itself. The rest
 // are in LineCommands.
 const TextView::Action TextView::actions[] = {
-    {"edit.newline", [](TextView& v) { v.buffer->newline(); }},
-    {"edit.tab", [](TextView& v) { v.buffer->insertTab(); }},
-    {"cursor.up", [](TextView& v) { v.buffer->moveLines(-1, false); }},
-    {"cursor.down", [](TextView& v) { v.buffer->moveLines(1, false); }},
-    {"cursor.pageUp", [](TextView& v) { v.buffer->moveLines(-static_cast<long>(v.pageLines()), false); }},
-    {"cursor.pageDown", [](TextView& v) { v.buffer->moveLines(static_cast<long>(v.pageLines()), false); }},
-    {"cursor.addAbove", [](TextView& v) { v.buffer->addCursorAbove(); }},
-    {"cursor.addBelow", [](TextView& v) { v.buffer->addCursorBelow(); }},
-    {"cursor.single", [](TextView& v) { v.buffer->keepPrimaryCursor(); }},
-    {"select.up", [](TextView& v) { v.buffer->moveLines(-1, true); }},
-    {"select.down", [](TextView& v) { v.buffer->moveLines(1, true); }},
-    {"select.pageUp", [](TextView& v) { v.buffer->moveLines(-static_cast<long>(v.pageLines()), true); }},
-    {"select.pageDown", [](TextView& v) { v.buffer->moveLines(static_cast<long>(v.pageLines()), true); }},
+    {"edit.newline", [](TextView& v) { v.state->newline(); }},
+    {"edit.tab", [](TextView& v) { v.state->insertTab(); }},
+    {"cursor.up", [](TextView& v) { v.state->moveLines(-1, false); }},
+    {"cursor.down", [](TextView& v) { v.state->moveLines(1, false); }},
+    {"cursor.pageUp", [](TextView& v) { v.state->moveLines(-static_cast<long>(v.pageLines()), false); }},
+    {"cursor.pageDown", [](TextView& v) { v.state->moveLines(static_cast<long>(v.pageLines()), false); }},
+    {"cursor.addAbove", [](TextView& v) { v.state->addCursorAbove(); }},
+    {"cursor.addBelow", [](TextView& v) { v.state->addCursorBelow(); }},
+    {"cursor.single", [](TextView& v) { v.state->keepPrimaryCursor(); }},
+    {"select.up", [](TextView& v) { v.state->moveLines(-1, true); }},
+    {"select.down", [](TextView& v) { v.state->moveLines(1, true); }},
+    {"select.pageUp", [](TextView& v) { v.state->moveLines(-static_cast<long>(v.pageLines()), true); }},
+    {"select.pageDown", [](TextView& v) { v.state->moveLines(static_cast<long>(v.pageLines()), true); }},
 
     // The view alone; the caret stays where it is.
     {"scroll.up", [](TextView& v) { v.scrollByLines(-1); }, false},
@@ -95,13 +103,13 @@ const TextView::Action TextView::actions[] = {
 bool TextView::runCommand(std::string_view name)
 {
     auto action = std::ranges::find(actions, name, &Action::name);
-    if (!buffer)
+    if (!state)
     {
         return false;
     }
     if (action == std::end(actions))
     {
-        LineCommandResult result = runLineCommand(name, *buffer, nullptr, onError);
+        LineCommandResult result = runLineCommand(name, *state, nullptr, onError);
         if (result == LineCommandResult::Changed)
         {
             changed();
@@ -122,7 +130,7 @@ bool TextView::handleText(const std::string& text)
     {
         return false;
     }
-    buffer->type(text);
+    state->type(text);
     changed();
     return true;
 }
@@ -139,39 +147,45 @@ bool TextView::handleMouseDown(const platform::Event& event)
     size_t offset = offsetAt(event.x, event.y);
     if (event.modifiers.alt)
     {
-        buffer->addCursor(offset);
+        state->addCursor(offset);
         dragUnit = DragUnit::None;
     }
     else if (event.clicks >= 2)
     {
         dragUnit = event.clicks == 2 ? DragUnit::Word : DragUnit::Line;
-        dragOrigin = dragUnit == DragUnit::Word ? buffer->wordRangeAt(offset) : buffer->lineRangeAt(offset);
-        buffer->setSelection(dragOrigin.start, dragOrigin.end);
+        dragOrigin = unitAt(offset);
+        state->setSelection(dragOrigin.start, dragOrigin.end);
     }
     else
     {
-        buffer->setCursor(offset, event.modifiers.shift);
+        state->setCursor(offset, event.modifiers.shift);
         dragUnit = DragUnit::Character;
     }
     changed();
     return true;
 }
 
+TextRange TextView::unitAt(size_t offset) const
+{
+    const Buffer& buffer = state->buffer();
+    return dragUnit == DragUnit::Word ? buffer.wordRangeAt(offset) : buffer.lineRangeAt(offset);
+}
+
 void TextView::dragTo(size_t offset)
 {
     if (dragUnit == DragUnit::Character)
     {
-        buffer->setCursor(offset, true);
+        state->setCursor(offset, true);
         return;
     }
-    TextRange here = dragUnit == DragUnit::Word ? buffer->wordRangeAt(offset) : buffer->lineRangeAt(offset);
+    TextRange here = unitAt(offset);
     if (here.start < dragOrigin.start)
     {
-        buffer->setSelection(dragOrigin.end, here.start);
+        state->setSelection(dragOrigin.end, here.start);
     }
     else
     {
-        buffer->setSelection(dragOrigin.start, std::max(here.end, dragOrigin.end));
+        state->setSelection(dragOrigin.start, std::max(here.end, dragOrigin.end));
     }
 }
 

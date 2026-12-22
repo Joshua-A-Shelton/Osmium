@@ -537,7 +537,16 @@ void setPointerShape(PointerShape shape)
     // System cursors are made once and kept for the life of the program.
     static SDL_Cursor* arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
     static SDL_Cursor* text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
-    SDL_Cursor* cursor = shape == PointerShape::Text ? text : arrow;
+    static SDL_Cursor* sideways = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+    static SDL_Cursor* upDown = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
+    SDL_Cursor* cursor = arrow;
+    switch (shape)
+    {
+    case PointerShape::Arrow: break;
+    case PointerShape::Text: cursor = text; break;
+    case PointerShape::ResizeSideways: cursor = sideways; break;
+    case PointerShape::ResizeUpDown: cursor = upDown; break;
+    }
     if (cursor)
     {
         SDL_SetCursor(cursor);

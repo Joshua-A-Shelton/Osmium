@@ -192,3 +192,20 @@ TEST_CASE("panes: random splits, removals and drags always tile the window")
         }
     }
 }
+
+TEST_CASE("pane layout: the edge a point is near")
+{
+    osmium::ui::Rect area{100, 50, 400, 200};
+    CHECK(edgeNear(area, 300, 150) == std::nullopt);
+    CHECK(edgeNear(area, 110, 150) == Side::Left);
+    CHECK(edgeNear(area, 490, 150) == Side::Right);
+    CHECK(edgeNear(area, 300, 60) == Side::Up);
+    CHECK(edgeNear(area, 300, 240) == Side::Down);
+    CHECK(edgeNear(area, 110, 80) == Side::Left); // the nearer one, for the area's shape
+    CHECK(edgeNear({}, 0, 0) == std::nullopt);
+    // The halves meet, also with an odd size.
+    using osmium::ui::Rect;
+    CHECK(halfOf({10, 20, 101, 51}, Side::Left) == Rect{10, 20, 51, 51});
+    CHECK(halfOf({10, 20, 101, 51}, Side::Right) == Rect{60, 20, 51, 51});
+    CHECK(halfOf({10, 20, 101, 50}, Side::Down) == Rect{10, 45, 101, 25});
+}

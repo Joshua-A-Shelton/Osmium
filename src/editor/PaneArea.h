@@ -4,6 +4,10 @@
 // between them dividers, which can be dragged. It draws what the Workspace
 // says and turns clicks into calls on it.
 //
+// A dragged tab can be dropped on any pane: on its tabs, to go to that
+// place among them; near an edge of its text, to split it there; or in the
+// middle, to go last in it.
+//
 // The widgets follow the model: after any change to it, sync() adds panes
 // that are new, takes out ones that are gone, and updates the rest.
 
@@ -13,11 +17,13 @@
 #include "editor/TextView.h"
 #include "editor/Theme.h"
 #include "editor/Workspace.h"
+#include "ui/Drag.h"
 #include "ui/Widget.h"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,6 +47,8 @@ public:
     void setOnError(std::function<void(const Error&)> callback);
 
     Result<void> draw(render::DrawList& list) override;
+    std::optional<ui::DropPlace> dropPlace(const ui::Drag& drag, float x, float y) const override;
+    void drop(const ui::Drag& drag, float x, float y) override;
 
 protected:
     void layout() override;
@@ -48,6 +56,16 @@ protected:
 private:
     class PaneView;
     class Divider;
+
+    // Where a dragged tab would go.
+    struct Landing
+    {
+        uint64_t pane = 0;
+        std::optional<Side> side; // a new pane there; if none, among its tabs:
+        size_t index = 0;
+        ui::DropPlace place;
+    };
+    std::optional<Landing> landing(const ui::Drag& drag, float x, float y) const;
 
     float dividerThickness() const;
     void rebuildDividers(const PaneLayout::Places& places);

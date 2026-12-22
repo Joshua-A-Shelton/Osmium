@@ -1,5 +1,6 @@
 #include "editor/PaneArea.h"
 
+#include "editor/TabDrag.h"
 #include "ui/Box.h"
 
 #include <algorithm>
@@ -287,6 +288,56 @@ void PaneArea::dragDivider(PaneLayout::Divider divider, float position)
     {
         workspace.moveDivider(divider, static_cast<double>(before) / static_cast<double>(length));
         requestLayout();
+    }
+}
+
+// --- Dropping tabs ----------------------------------------------------------------
+
+std::optional<PaneArea::Landing> PaneArea::landing(const ui::Drag& drag, float x, float y) const
+{
+    if (drag.kind() != TabDrag::dragKind)
+    {
+        return std::nullopt;
+    }
+    uint64_t tab = static_cast<const TabDrag&>(drag).tab;
+    // Not simply the widget under the pointer: that may be a divider, which
+    // lies over the edges of the panes beside it.
+    auto found = std::ranges::find_if(paneViews, [&](const PaneView* v) { return v->bounds().contains(x, y); });
+    if (found == paneViews.end())
+    {
+        return std::nullopt;
+    }
+    const PaneView& paneView = **found;
+    const Pane& pane = *workspace.findPane(paneView.number);
+    if (paneView.tabBar.bounds().contains(x, y))
+    {
+        size_t index = paneView.tabBar.dropIndex(x);
+        return Landing{pane.number, std::nullopt, index, {paneView.tabBar.dropLine(index), true}};
+    }
+    // Places where nothing would change aren't offered.
+    bool isHere = pane.find(tab) != nullptr;
+    if (std::optional<Side> side = edgeNear(paneView.view.bounds(), x, y))
+    {
+        return isHere && pane.tabs.size() == 1
+                   ? std::nullopt
+                   : std::optional(Landing{pane.number, side, 0, {halfOf(paneView.bounds(), *side)}});
+    }
+    return isHere ? std::nullopt
+                  : std::optional(Landing{pane.number, std::nullopt, pane.tabs.size(), {paneView.bounds()}});
+}
+
+std::optional<ui::DropPlace> PaneArea::dropPlace(const ui::Drag& drag, float x, float y) const
+{
+    std::optional<Landing> to = landing(drag, x, y);
+    return to ? std::optional(to->place) : std::nullopt;
+}
+
+void PaneArea::drop(const ui::Drag& drag, float x, float y)
+{
+    if (std::optional<Landing> to = landing(drag, x, y))
+    {
+        uint64_t tab = static_cast<const TabDrag&>(drag).tab;
+        to->side ? workspace.moveTabBeside(tab, to->pane, *to->side) : workspace.moveTabTo(tab, to->pane, to->index);
     }
 }
 

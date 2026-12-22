@@ -1,6 +1,7 @@
 #include "ui/Tree.h"
 
 #include <algorithm>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -113,6 +114,10 @@ Result<void> Tree::draw(render::DrawList& list)
     for (size_t i = 0; drawn && i < overlays.size(); ++i)
     {
         drawn = drawWidget(*overlays[i].widget, list);
+    }
+    if (drawn && drag)
+    {
+        drawn = drag->draw(list, pointerX, pointerY, {0, 0, width, height}, dropTarget().place);
     }
     return drawn;
 }
@@ -247,6 +252,10 @@ bool Tree::dispatch(const platform::Event& event)
 {
     using platform::EventType;
     updateLayout();
+    if (drag && dispatchDragging(event))
+    {
+        return true;
+    }
     switch (event.type)
     {
     case EventType::KeyDown:
@@ -268,6 +277,80 @@ bool Tree::dispatch(const platform::Event& event)
         return false;
     default:
         return false;
+    }
+}
+
+// --- Dragging ---------------------------------------------------------------------
+
+void Tree::startDrag(std::unique_ptr<Drag> started)
+{
+    if (captured) // a button is held
+    {
+        drag = std::move(started);
+        captured = nullptr;
+        setHovered(nullptr);
+        requestRedraw();
+    }
+}
+
+void Tree::cancelDrag()
+{
+    if (drag)
+    {
+        drag.reset();
+        requestRedraw();
+    }
+}
+
+Tree::Target Tree::dropTarget() const
+{
+    for (Widget* widget = widgetAt(pointerX, pointerY); widget; widget = widget->parent())
+    {
+        if (std::optional<DropPlace> place = widget->dropPlace(*drag, pointerX, pointerY))
+        {
+            return {widget, place};
+        }
+    }
+    return {};
+}
+
+bool Tree::dispatchDragging(const platform::Event& event)
+{
+    using platform::EventType;
+    switch (event.type)
+    {
+    case EventType::MouseMoved:
+        pointerX = event.x;
+        pointerY = event.y;
+        requestRedraw();
+        return true;
+    case EventType::MouseUp:
+        if (event.button == captureButton)
+        {
+            pointerX = event.x;
+            pointerY = event.y;
+            Target target = dropTarget();
+            // Over before the drop, which may change anything.
+            std::unique_ptr<Drag> dropped = std::move(drag);
+            requestRedraw();
+            if (target.widget)
+            {
+                target.widget->drop(*dropped, pointerX, pointerY);
+            }
+        }
+        return true;
+    case EventType::KeyDown:
+        if (event.key == platform::Key::Escape)
+        {
+            cancelDrag();
+        }
+        return true;
+    case EventType::MouseDown:
+    case EventType::KeyUp:
+    case EventType::TextInput:
+        return true;
+    default:
+        return false; // the wheel still scrolls what's under the pointer
     }
 }
 
@@ -356,6 +439,10 @@ std::vector<std::string_view> Tree::keyContexts() const
 
 platform::PointerShape Tree::pointerShape() const
 {
+    if (drag)
+    {
+        return platform::PointerShape::Arrow;
+    }
     Widget* widget = captured ? captured : widgetAt(pointerX, pointerY);
     return widget ? widget->pointerShape(pointerX, pointerY) : platform::PointerShape::Arrow;
 }

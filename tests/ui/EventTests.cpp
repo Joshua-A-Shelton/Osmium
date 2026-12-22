@@ -2,11 +2,13 @@
 #include <doctest/doctest.h>
 
 #include "ui/Box.h"
+#include "ui/Drag.h"
 #include "ui/Tree.h"
 
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -196,4 +198,98 @@ TEST_CASE("events: removing a parent forgets the focus and drag below it")
     f.take();
     f.tree->dispatch(mouse(EventType::MouseMoved, 10, 10));
     CHECK(f.take() == Names{"parent"});
+}
+
+namespace {
+
+struct TestDrag : Drag
+{
+    std::string_view kind() const override
+    {
+        return "test";
+    }
+    osmium::Result<void> draw(osmium::render::DrawList&, float, float, const Rect&,
+                              const std::optional<DropPlace>&) const override
+    {
+        return {};
+    }
+};
+
+// Starts a drag when the mouse is moved with the button held, and can be
+// dropped on.
+struct DragProbe : Probe
+{
+    using Probe::Probe;
+    bool takesDrops = false;
+
+    bool handleEvent(const Event& event) override
+    {
+        Probe::handleEvent(event);
+        if (event.type == EventType::MouseMoved)
+        {
+            startDrag(std::make_unique<TestDrag>());
+        }
+        return true;
+    }
+    std::optional<DropPlace> dropPlace(const Drag&, float, float) const override
+    {
+        return takesDrops ? std::optional(DropPlace{bounds()}) : std::nullopt;
+    }
+    void drop(const Drag& drag, float x, float) override
+    {
+        log.push_back(name + " got " + std::string(drag.kind()) + " at " + std::to_string(static_cast<int>(x)));
+    }
+};
+
+} // namespace
+
+TEST_CASE("events: dragging something onto another widget")
+{
+    std::vector<std::string> log;
+    auto row = std::make_unique<Box>(Direction::Row);
+    row->add(std::make_unique<DragProbe>("left", log));
+    DragProbe& right = row->add(std::make_unique<DragProbe>("right", log));
+    right.takesDrops = true;
+    Tree tree(std::move(row));
+    tree.setSize(200, 100);
+
+    tree.dispatch(mouse(EventType::MouseMoved, 5, 10)); // no button held: not a drag
+    CHECK(!tree.isDragging());
+    tree.dispatch(mouse(EventType::MouseDown, 10, 10));
+    tree.dispatch(mouse(EventType::MouseMoved, 20, 10));
+    REQUIRE(tree.isDragging());
+    log.clear();
+    // On the way, no widget gets the mouse or the keyboard.
+    CHECK(tree.dispatch(mouse(EventType::MouseMoved, 150, 10)));
+    CHECK(tree.dispatch(mouse(EventType::MouseDown, 150, 10, MouseButton::Right)));
+    CHECK(tree.dispatch(mouse(EventType::MouseUp, 150, 10, MouseButton::Right)));
+    CHECK(tree.dispatch(Event{EventType::KeyDown}));
+    CHECK(log.empty());
+    REQUIRE(tree.isDragging());
+
+    SUBCASE("dropped")
+    {
+        tree.dispatch(mouse(EventType::MouseUp, 160, 10));
+        CHECK(log == Names{"right got test at 160"});
+    }
+    SUBCASE("where nothing takes it")
+    {
+        tree.dispatch(mouse(EventType::MouseUp, 30, 10));
+        CHECK(log.empty());
+    }
+    SUBCASE("outside the window")
+    {
+        tree.dispatch(mouse(EventType::MouseUp, 900, -40));
+        CHECK(log.empty());
+    }
+    SUBCASE("Escape")
+    {
+        Event escape{EventType::KeyDown};
+        escape.key = osmium::platform::Key::Escape;
+        tree.dispatch(escape);
+        CHECK(!tree.isDragging());
+        tree.dispatch(mouse(EventType::MouseUp, 160, 10));
+        CHECK(log == Names{"right"}); // an ordinary release
+    }
+    CHECK(!tree.isDragging());
 }

@@ -51,6 +51,8 @@ add_library(osmium_editor STATIC
     StatusLine.cpp
     TabBar.h
     TabBar.cpp
+    TabDrag.h
+    TabDrag.cpp
     TextField.h
     TextField.cpp
     TextPainter.h

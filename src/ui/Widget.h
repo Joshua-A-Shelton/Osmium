@@ -13,6 +13,7 @@
 #include "platform/Event.h"
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,7 @@ class DrawList;
 
 namespace osmium::ui {
 
+class Drag;
 class Tree;
 
 struct Size
@@ -43,6 +45,13 @@ struct Rect
         return px >= x && px < x + width && py >= y && py < y + height;
     }
     bool operator==(const Rect&) const = default;
+};
+
+// Where something that's dragged would land (Drag.h).
+struct DropPlace
+{
+    Rect rect;
+    bool isLine = false; // between two things, rather than an area it would fill
 };
 
 // How long a widget is along its Box's direction. (Across it, children
@@ -165,6 +174,17 @@ public:
     virtual void focusGained()
     {
     }
+    // Where this would land if it were dropped here, to be marked; nothing if
+    // it can't be, and then the parent is asked.
+    virtual std::optional<DropPlace> dropPlace([[maybe_unused]] const Drag& drag, [[maybe_unused]] float x,
+                                               [[maybe_unused]] float y) const
+    {
+        return std::nullopt;
+    }
+    // It has been dropped here, where dropPlace() said it could be.
+    virtual void drop([[maybe_unused]] const Drag& drag, [[maybe_unused]] float x, [[maybe_unused]] float y)
+    {
+    }
     virtual platform::PointerShape pointerShape([[maybe_unused]] float x, [[maybe_unused]] float y) const
     {
         return platform::PointerShape::Arrow;
@@ -178,6 +198,10 @@ protected:
     virtual void displayScaleChanged()
     {
     }
+
+    // From handleEvent, with a mouse button held: starts dragging something
+    // (Drag.h). The widget gets no more of the mouse until it's over.
+    void startDrag(std::unique_ptr<Drag> drag);
 
     float displayScale() const; // 1 outside a Tree
     bool hasFocus() const;

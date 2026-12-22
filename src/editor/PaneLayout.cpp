@@ -10,6 +10,35 @@ namespace osmium::editor {
 using ui::Direction;
 using ui::Rect;
 
+std::optional<Side> edgeNear(const Rect& area, float x, float y)
+{
+    if (area.width <= 0 || area.height <= 0)
+    {
+        return std::nullopt;
+    }
+    float across = (x - area.x) / area.width; // 0 to 1
+    float down = (y - area.y) / area.height;
+    std::pair<float, Side> nearest = std::min({std::pair(across, Side::Left), std::pair(1 - across, Side::Right),
+                                               std::pair(down, Side::Up), std::pair(1 - down, Side::Down)});
+    return nearest.first < 0.25f ? std::optional(nearest.second) : std::nullopt;
+}
+
+Rect halfOf(const Rect& area, Side side)
+{
+    Rect half = area;
+    if (side == Side::Left || side == Side::Right)
+    {
+        half.width = std::round(area.width / 2);
+        half.x += side == Side::Right ? area.width - half.width : 0;
+    }
+    else
+    {
+        half.height = std::round(area.height / 2);
+        half.y += side == Side::Down ? area.height - half.height : 0;
+    }
+    return half;
+}
+
 PaneLayout::PaneLayout(uint64_t firstPane)
 {
     root.number = firstPane;

@@ -861,7 +861,11 @@ short:
   | An edge of a pane | Splits the pane on that side, with the tab in the new half |
   | Outside every Osmium window | Becomes a new window |
 
-  The place it would land is shown during the drag. Escape cancels it.
+  The place it would land is shown during the drag: a line between two
+  tabs, or a shaded area. "An edge" is the nearest quarter of the text
+  area. Where dropping it would change nothing (the middle of its own pane,
+  or an edge there if it's the only tab), nothing is shown. Escape cancels
+  the drag.
 - Everything a drag does also has a command, so it works from the
   keyboard and the palette.
 - A moved tab keeps its carets, selections, scroll position, undo history
@@ -1057,6 +1061,9 @@ Each step works on its own and gets its own walkthrough:
    `platform::Window`. On Windows it's drawn, but moving, resizing and
    double clicks aren't tried yet; nor is anything on X11.
 4. **Dragging in a window**: reordering, between panes, onto edges.
+   **Built (2026-12-22):** `ui::Drag` (the toolkit's part), `TabDrag` (what
+   follows the pointer) and `PaneArea` (where a tab may land). A drop
+   outside the window does nothing yet; that's step 5.
 5. **Document windows**: the renderer split, `tab.toNewWindow` and
    `tab.toNextWindow`, tabs in the title bar, drop to tear off. Starts with
    the hidden-window test.

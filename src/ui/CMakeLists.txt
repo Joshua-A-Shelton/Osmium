@@ -5,6 +5,7 @@
 add_library(osmium_ui STATIC
     Box.h
     Box.cpp
+    Drag.h
     Keymap.h
     Keymap.cpp
     Tree.h

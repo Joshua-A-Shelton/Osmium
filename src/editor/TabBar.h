@@ -7,6 +7,9 @@
 // ×'s place while there are unsaved changes, until the pointer is over it.
 // If the tabs don't fit, the wheel scrolls them, and the active one is
 // kept in view. With no tabs, the bar takes no space.
+//
+// Moving a tab with the button held starts dragging it (TabDrag.h). Where
+// it can be dropped, this bar included, is the PaneArea's to say.
 
 #include "core/Error.h"
 #include "editor/TextPainter.h"
@@ -57,6 +60,10 @@ public:
     // Where a tab, and its ×, are in the window.
     ui::Rect tabRect(size_t index) const;
     ui::Rect closeRect(size_t index) const;
+    // For dropping a tab here: which one it would go in front of (the
+    // number of tabs, to go last), and the line that marks that place.
+    size_t dropIndex(float x) const;
+    ui::Rect dropLine(size_t index) const;
 
     ui::Size naturalSize() const override;
     Result<void> draw(render::DrawList& list) override;
@@ -96,6 +103,15 @@ private:
     // A tab closes when the button is released where it was pressed, so
     // it's possible to change one's mind.
     std::optional<Hit> pressed;
+    // A tab pressed with the left button, and where: dragged once the
+    // pointer has moved a little.
+    struct Grab
+    {
+        uint64_t id = 0;
+        float x = 0;
+        float y = 0;
+    };
+    std::optional<Grab> grab;
 };
 
 } // namespace osmium::editor

@@ -106,10 +106,10 @@ void Workspace::focusSide(Side side)
     }
 }
 
-Pane& Workspace::addPane(Side side)
+Pane& Workspace::addPane(uint64_t beside, Side side)
 {
     uint64_t number = ++lastNumber;
-    paneLayout.split(recentPanes.front(), side, number);
+    paneLayout.split(beside, side, number);
     recentPanes.push_back(number);
     paneList.push_back(std::make_unique<Pane>());
     paneList.back()->number = number;
@@ -120,7 +120,7 @@ void Workspace::split(Side side)
 {
     if (Tab* tab = activeTab())
     {
-        Pane& pane = addPane(side);
+        Pane& pane = addPane(recentPanes.front(), side);
         append(pane, std::unique_ptr<Tab>(new Tab{++lastNumber, tab->file, TextState(tab->state)}));
         setFocused(pane.number);
         notify();
@@ -210,10 +210,48 @@ void Workspace::moveTab(Side side)
     }
     if (!to)
     {
-        to = &addPane(side);
+        to = &addPane(from.number, side);
     }
     uint64_t tab = from.active;
     append(*to, takeOut(from, tab));
+    activate(tab);
+}
+
+void Workspace::moveTabTo(uint64_t tab, uint64_t pane, size_t index)
+{
+    Pane* from = paneOf(tab);
+    Pane* to = findPane(pane);
+    if (!from || !to)
+    {
+        return; // closed in the meantime
+    }
+    finishSwitch();
+    std::ptrdiff_t place = static_cast<std::ptrdiff_t>(std::min(index, to->tabs.size()));
+    if (from == to)
+    {
+        auto at = std::ranges::find_if(to->tabs, [&](const auto& t) { return t->number == tab; });
+        auto target = to->tabs.begin() + place;
+        // Everything between the two moves over by one.
+        at < target ? std::rotate(at, at + 1, target) : std::rotate(target, at, at + 1);
+    }
+    else
+    {
+        append(*to, takeOut(*from, tab));
+        std::rotate(to->tabs.begin() + place, to->tabs.end() - 1, to->tabs.end()); // from last to its place
+    }
+    activate(tab);
+}
+
+void Workspace::moveTabBeside(uint64_t tab, uint64_t pane, Side side)
+{
+    Pane* from = paneOf(tab);
+    if (!from || !findPane(pane) || (from->number == pane && from->tabs.size() == 1))
+    {
+        return; // the last: a new pane for the only tab would look just like this one
+    }
+    finishSwitch();
+    Pane& to = addPane(pane, side);
+    append(to, takeOut(*from, tab));
     activate(tab);
 }
 

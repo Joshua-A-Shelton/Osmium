@@ -10,10 +10,14 @@
 //   button press then gets every mouse event until the button is released,
 //   wherever the pointer goes, so drags can leave the widget.
 //
+// While something is dragged (Drag.h), the Tree keeps the mouse and the
+// keyboard to itself: widgets are only asked where it could land.
+//
 // Above the root's widgets there can be overlays: popups such as the
 // command palette. Each is a small tree of its own: events go up to it and
 // no further.
 
+#include "ui/Drag.h"
 #include "ui/Widget.h"
 
 namespace osmium::ui {
@@ -97,6 +101,13 @@ public:
     bool runCommand(std::string_view name);
     // The key contexts around the focus, the nearest first.
     std::vector<std::string_view> keyContexts() const;
+    // Whether something is being dragged. It ends when the button is
+    // released, or without a drop: by Escape or cancelDrag().
+    bool isDragging() const
+    {
+        return drag != nullptr;
+    }
+    void cancelDrag();
     // The look the pointer should have where it is now.
     platform::PointerShape pointerShape() const;
 
@@ -118,6 +129,16 @@ private:
     };
     Sent sendUp(Widget* target, const platform::Event& event);
     bool dispatchMouse(const platform::Event& event);
+    void startDrag(std::unique_ptr<Drag> started);
+    bool dispatchDragging(const platform::Event& event); // false if it's not the drag's
+    // The widget it would land on if dropped now, and where. Asked again
+    // each time, as what's under the pointer may change without it moving.
+    struct Target
+    {
+        Widget* widget = nullptr;
+        std::optional<DropPlace> place;
+    };
+    Target dropTarget() const;
     void setHovered(Widget* widget);
     // `widget` and everything below it is leaving the tree: drop any
     // pointers to it. (Called for each widget on its way out.)
@@ -137,6 +158,7 @@ private:
     platform::MouseButton captureButton = platform::MouseButton::None;
     Widget* hovered = nullptr;  // under the pointer, as of the last mouse event
     Widget* handling = nullptr; // whose handleEvent is running; null once it's removed
+    std::unique_ptr<Drag> drag; // until captureButton is released
     float pointerX = -1;        // the last known pointer position
     float pointerY = -1;
 };

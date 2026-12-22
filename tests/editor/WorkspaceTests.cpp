@@ -131,6 +131,60 @@ TEST_CASE("workspace: a moved tab keeps its state, and an emptied pane closes")
     CHECK(f.text() == "12C");
 }
 
+TEST_CASE("workspace: a tab dropped among its own pane's tabs")
+{
+    Fixture f;
+    f.load("abc");
+    Workspace& w = f.workspace;
+    uint64_t pane = w.focusedPane().number;
+    uint64_t a = f.tab(0);
+    uint64_t c = f.tab(2);
+    w.moveTabTo(a, pane, 2); // in front of c
+    CHECK(show(w) == "[bac]");
+    CHECK(f.text() == "A"); // and it's the active one
+    w.moveTabTo(a, pane, 3); // last
+    CHECK(show(w) == "[bca]");
+    w.moveTabTo(a, pane, 0);
+    CHECK(show(w) == "[abc]");
+    w.moveTabTo(a, pane, 0); // on either side of itself: it stays
+    w.moveTabTo(a, pane, 1);
+    CHECK(show(w) == "[abc]");
+    w.moveTabTo(c, pane, 99);
+    CHECK(show(w) == "[abc]");
+    w.moveTabTo(12345, pane, 0); // no such tab, or pane
+    w.moveTabTo(a, 12345, 0);
+    CHECK(show(w) == "[abc]");
+}
+
+TEST_CASE("workspace: a tab dropped on another pane, or on an edge")
+{
+    Fixture f;
+    f.load("abc");
+    f.type("12");
+    Workspace& w = f.workspace;
+    uint64_t left = w.focusedPane().number;
+    Tab* c = w.activeTab();
+    w.moveTabBeside(c->number, left, Side::Down);
+    CHECK(show(w) == "ab [c]");
+    uint64_t below = w.focusedPane().number;
+    uint64_t b = w.findPane(left)->tabs[1]->number;
+    w.moveTabTo(b, below, 0);
+    CHECK(show(w) == "a [bc]");
+    w.moveTabBeside(w.findPane(left)->tabs[0]->number, left, Side::Right); // its only tab: no change
+    CHECK(show(w) == "a [bc]");
+    w.moveTabTo(w.findPane(left)->tabs[0]->number, below, 1); // the emptied pane closes
+    CHECK(show(w) == "[bac]");
+    // The only tab of one pane, to the edge of another.
+    w.moveTabBeside(b, below, Side::Right);
+    CHECK(show(w) == "ac [b]");
+    w.moveTabBeside(b, below, Side::Left);
+    CHECK(show(w) == "[b] ac");
+    w.activate(c->number);
+    CHECK(w.activeTab() == c); // the same tab all along
+    CHECK(c->state.primaryCursor().head == 2);
+    CHECK(f.asked == 0);
+}
+
 TEST_CASE("workspace: closing asks only at a file's last tab")
 {
     Fixture f;
@@ -200,7 +254,7 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         const Side sides[] = {Side::Left, Side::Right, Side::Up, Side::Down};
         Side side = sides[random() % 4];
         Workspace& w = f.workspace;
-        switch (random() % 9)
+        switch (random() % 11)
         {
         case 0:
         case 1: f.load(std::string(1, "abc"[random() % 3])); break;
@@ -214,6 +268,19 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         case 4: w.focusSide(side); break;
         case 5: w.switchRecent(random() % 2); break;
         case 6: w.finishSwitch(); break;
+        case 7:
+        case 8:
+        {
+            const Pane& from = *w.panes()[random() % w.panes().size()];
+            uint64_t to = w.panes()[random() % w.panes().size()]->number;
+            if (!from.tabs.empty())
+            {
+                uint64_t tab = from.tabs[random() % from.tabs.size()]->number;
+                random() % 2 && w.panes().size() < 8 ? w.moveTabBeside(tab, to, side)
+                                                     : w.moveTabTo(tab, to, random() % 5);
+            }
+            break;
+        }
         default:
         {
             const Pane& pane = *w.panes()[random() % w.panes().size()];

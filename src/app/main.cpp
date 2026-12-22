@@ -589,6 +589,7 @@ int run(render::BlendSpace blendSpace)
             break;
         case EventType::FocusLost:
             focused = false;
+            tree.cancelDrag();
             titleBar.setWindowFocused(false);
             closeMenu();
             cancelSequence();
@@ -597,7 +598,8 @@ int run(render::BlendSpace blendSpace)
             restartBlink(); // a steady caret while away: no blinking, no wake-ups
             break;
         case EventType::KeyDown:
-            handleKeyDown(event);
+            // No shortcuts during a drag: they could close what's dragged.
+            tree.isDragging() ? void(tree.dispatch(event)) : handleKeyDown(event);
             break;
         case EventType::MouseDown:
             cancelSequence();

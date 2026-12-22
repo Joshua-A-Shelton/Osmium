@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace osmium::editor {
@@ -23,6 +24,12 @@ enum class Side
     Up,
     Down,
 };
+
+// Which edge of an area a point is near, for dropping something there:
+// within a quarter of the area's size from it. Nothing in the middle.
+std::optional<Side> edgeNear(const ui::Rect& area, float x, float y);
+// The half of an area on that side.
+ui::Rect halfOf(const ui::Rect& area, Side side);
 
 class PaneLayout
 {

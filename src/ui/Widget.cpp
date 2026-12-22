@@ -1,5 +1,6 @@
 #include "ui/Widget.h"
 
+#include "ui/Drag.h"
 #include "ui/Tree.h"
 
 #include <algorithm>
@@ -91,6 +92,14 @@ void Widget::layout()
     for (const std::unique_ptr<Widget>& child : childList)
     {
         place(*child, rect);
+    }
+}
+
+void Widget::startDrag(std::unique_ptr<Drag> drag)
+{
+    if (tree)
+    {
+        tree->startDrag(std::move(drag));
     }
 }
 

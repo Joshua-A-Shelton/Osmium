@@ -1,9 +1,11 @@
 #include "editor/TabBar.h"
 
 #include "editor/Document.h"
+#include "editor/TabDrag.h"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 
 namespace osmium::editor {
@@ -17,6 +19,7 @@ constexpr float leftPadding = 2.0f;
 constexpr float closeGap = 0.5f;
 constexpr float closeColumns = 3.0f;
 constexpr float rightPadding = 0.5f;
+constexpr float dragStart = 6.0f; // logical pixels the pointer moves before a press is a drag
 
 } // namespace
 
@@ -97,6 +100,29 @@ ui::Rect TabBar::closeRect(size_t index) const
             std::round(tab.y + (tab.height - size) / 2.0f), size, size};
 }
 
+size_t TabBar::dropIndex(float x) const
+{
+    size_t index = 0;
+    while (index < tabs.size() && x >= tabRect(index).x + tabRect(index).width / 2)
+    {
+        ++index;
+    }
+    return index;
+}
+
+ui::Rect TabBar::dropLine(size_t index) const
+{
+    float width = std::max(2.0f, std::round(2.0f * displayScale()));
+    float x = bounds().x - scroll;
+    for (size_t i = 0; i < std::min(index, tabs.size()); ++i)
+    {
+        x += tabWidth(i);
+    }
+    // Centered between two tabs, but all of it in the bar.
+    x = std::clamp(std::round(x - width / 2), bounds().x, std::max(bounds().x, bounds().x + bounds().width - width));
+    return {x, bounds().y, width, bounds().height};
+}
+
 TabBar::Hit TabBar::hitAt(float x, float y) const
 {
     if (!bounds().contains(x, y))
@@ -161,6 +187,7 @@ bool TabBar::handleEvent(const platform::Event& event)
     {
         Hit hit = hitAt(event.x, event.y);
         pressed.reset();
+        grab.reset();
         if (hit.id == 0 || event.button == MouseButton::Right)
         {
             return true;
@@ -173,14 +200,19 @@ bool TabBar::handleEvent(const platform::Event& event)
         {
             pressed = hit;
         }
-        else if (onActivate)
+        else
         {
-            onActivate(hit.id);
+            grab = {hit.id, event.x, event.y};
+            if (onActivate)
+            {
+                onActivate(hit.id);
+            }
         }
         return true;
     }
     case EventType::MouseUp:
     {
+        grab.reset();
         std::optional<Hit> released = std::exchange(pressed, std::nullopt);
         Hit hit = hitAt(event.x, event.y);
         if (event.button == MouseButton::Middle)
@@ -194,6 +226,15 @@ bool TabBar::handleEvent(const platform::Event& event)
         return true;
     }
     case EventType::MouseMoved:
+        if (grab && std::hypot(event.x - grab->x, event.y - grab->y) >= dragStart * displayScale())
+        {
+            auto tab = std::ranges::find(tabs, std::exchange(grab, std::nullopt)->id, &Tab::id);
+            if (tab != tabs.end())
+            {
+                startDrag(std::make_unique<TabDrag>(tab->id, tab->title, painter, theme, metrics(), displayScale()));
+                return true;
+            }
+        }
         setHover(hitAt(event.x, event.y));
         return true;
     case EventType::Wheel:

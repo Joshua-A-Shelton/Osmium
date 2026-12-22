@@ -113,6 +113,11 @@ public:
     // Moves the active tab to the pane on that side (as focusSide chooses
     // it), or to a new one there if there's none.
     void moveTab(Side side);
+    // Moves any tab, and makes it active: in front of the tab at `index` in
+    // that pane, which may be the one it's in, or last if there's none.
+    void moveTabTo(uint64_t tab, uint64_t pane, size_t index);
+    // Moves any tab to a new pane, on that side of this one.
+    void moveTabBeside(uint64_t tab, uint64_t pane, Side side);
     // Closes a tab. If it's the last one on its file, the file is closed
     // too: only once its changes are saved or discarded.
     void closeTab(uint64_t tab);
@@ -122,7 +127,7 @@ private:
     void showFile(uint64_t file);   // in the tab most recently used for it
     Pane* paneOf(uint64_t tab) const;
     Pane* neighbor(Side side) const; // of the focused pane, or null
-    Pane& addPane(Side side);        // beside the focused one, which stays focused
+    Pane& addPane(uint64_t beside, Side side); // without the focus
     std::unique_ptr<Tab> takeOut(Pane& pane, uint64_t tab); // and closes the pane if that was the last
     static void append(Pane& pane, std::unique_ptr<Tab> tab); // not active, unless it's the only one
     void setFocused(uint64_t pane);

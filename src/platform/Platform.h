@@ -5,9 +5,15 @@
 // replaced here without touching them.
 
 #include "core/Error.h"
+#include "platform/Event.h"
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 
 struct SDL_Window;
@@ -53,6 +59,8 @@ struct WindowDesc
 
 class Window
 {
+    friend struct WindowAccess; // dialogs and message boxes need the SDL window
+
 public:
     static Result<Window> create(const WindowDesc& desc);
 
@@ -66,6 +74,18 @@ public:
 
     Result<NativeWindowHandle> nativeHandle() const;
     PixelSize pixelSize() const;
+    // How many pixels one logical unit is on the window's display (1 on a
+    // standard display, 2 on a typical high-DPI one; may be fractional).
+    // Sizes chosen by people, such as the font size, are multiplied by it.
+    float displayScale() const;
+    void setTitle(const std::string& title);
+
+    // Typed text arrives as TextInput events once this is called (input
+    // methods and dead keys need it switched on).
+    void startTextInput();
+    // Where the caret is, in physical pixels, so an input method's popup
+    // (for composing CJK text, say) can appear next to it.
+    void setTextInputArea(float x, float y, float width, float height);
 
 private:
     explicit Window(SDL_Window* sdlWindow);
@@ -73,28 +93,54 @@ private:
     SDL_Window* window = nullptr;
 };
 
-// The events Osmium reacts to so far. SDL has many more; waitEvent() skips
-// the ones that aren't listed here.
-enum class EventType
-{
-    Quit,      // the user closed the window or the app was asked to quit
-    Resized,   // the drawable size in pixels changed
-    Exposed,   // the window's contents were lost and must be drawn again
-    Minimized, // hidden: don't draw until Restored
-    Restored,
-};
-
-struct Event
-{
-    EventType type;
-};
-
 // Sleeps until an event arrives and returns it. This is what makes an idle
 // editor use no CPU: the main thread blocks here between events.
 Event waitEvent();
 
+// As waitEvent, but gives up after `timeout`, returning nothing. For
+// timers, such as the caret's blink.
+std::optional<Event> waitEventFor(std::chrono::milliseconds timeout);
+
 // Returns the next pending event without sleeping, or nothing if none is
 // waiting. Used to drain a burst of events before drawing once.
 std::optional<Event> pollEvent();
+
+// Changes the mouse pointer's look while it's over the window.
+void setPointerShape(PointerShape shape);
+
+// Whether the desktop is set to dark. True if it doesn't say.
+bool systemPrefersDark();
+
+// The folder for the user's own Osmium files (settings, shortcuts), such as
+// ~/.config/osmium. It may not exist yet. Empty if the system doesn't say.
+std::filesystem::path configFolder();
+
+// The system clipboard, as UTF-8 text.
+Result<void> setClipboardText(const std::string& text);
+std::string clipboardText(); // empty if there's no text on it
+
+// Queues `task` to run on the main thread, and wakes it with a
+// TasksPosted event. Callable from any thread: this is how workers hand
+// results back (spec §6.2).
+void postToMainThread(std::function<void()> task);
+// Runs the tasks posted so far. Main thread only, on TasksPosted.
+void runPostedTasks();
+
+// Shows the system's dialog for opening a file. It doesn't block: onDone
+// runs later on the main thread (as a posted task) with the chosen path,
+// or nothing if the dialog was cancelled or failed.
+void showOpenFileDialog(const Window& parent, std::function<void(std::optional<std::filesystem::path>)> onDone);
+
+// The same for saving: `suggested` is where the dialog starts (and the
+// name it offers).
+void showSaveFileDialog(const Window& parent, const std::filesystem::path& suggested,
+                        std::function<void(std::optional<std::filesystem::path>)> onDone);
+
+// Asks a question in a system message box, and blocks until it's answered
+// (main thread only). Buttons are laid out left to right; Enter picks
+// `defaultButton`, and Escape or closing the box picks `cancelButton`.
+// Returns the index of the button chosen.
+size_t showMessageBox(const Window& parent, const std::string& title, const std::string& message,
+                      std::span<const std::string> buttons, size_t defaultButton, size_t cancelButton);
 
 } // namespace osmium::platform

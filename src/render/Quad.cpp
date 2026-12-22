@@ -1,0 +1,89 @@
+#include "render/Quad.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace osmium::render {
+
+int16_t toQuarterPixels(float pixels)
+{
+    float quarters = std::round(pixels * 4.0f);
+    return static_cast<int16_t>(std::clamp(quarters, -32768.0f, 32767.0f));
+}
+
+uint16_t toQuarterPixelsUnsigned(float pixels)
+{
+    float quarters = std::round(pixels * 4.0f);
+    return static_cast<uint16_t>(std::clamp(quarters, 0.0f, 65535.0f));
+}
+
+uint32_t packColor(Color color)
+{
+    auto channel = [](float value) {
+        return static_cast<uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+    };
+    return channel(color.r) | (channel(color.g) << 8) | (channel(color.b) << 16) | (channel(color.a) << 24);
+}
+
+DrawList::DrawList()
+{
+    clipList.push_back({}); // index 0: "no clip"
+}
+
+void DrawList::clear()
+{
+    quadList.clear();
+    clipList.resize(1);
+}
+
+uint16_t DrawList::addClip(float x, float y, float width, float height)
+{
+    if (clipList.size() > 0xFFFF)
+    {
+        return 0; // out of indices: draw unclipped rather than fail
+    }
+    clipList.push_back({toQuarterPixels(x), toQuarterPixels(y), toQuarterPixels(x + width),
+                        toQuarterPixels(y + height)});
+    return static_cast<uint16_t>(clipList.size() - 1);
+}
+
+void DrawList::addRect(float x, float y, float width, float height, Color color, uint8_t cornerRadius,
+                       uint16_t clip)
+{
+    Quad quad;
+    quad.x = toQuarterPixels(x);
+    quad.y = toQuarterPixels(y);
+    quad.width = toQuarterPixelsUnsigned(width);
+    quad.height = toQuarterPixelsUnsigned(height);
+    quad.color = packColor(color);
+    quad.clip = clip;
+    quad.kind = QuadKind::Solid;
+    quad.cornerRadius = cornerRadius;
+    quadList.push_back(quad);
+}
+
+void DrawList::addTextured(float x, float y, float width, float height, uint16_t texture, float u0, float v0,
+                           float u1, float v1, QuadKind kind, Color color, uint16_t clip)
+{
+    auto toUnit16 = [](float value) {
+        return static_cast<uint16_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 65535.0f));
+    };
+    Quad quad;
+    // Each edge is rounded on its own (rather than the left edge and the
+    // width), so the right and bottom edges land as close as possible too.
+    quad.x = toQuarterPixels(x);
+    quad.y = toQuarterPixels(y);
+    quad.width = static_cast<uint16_t>(std::max(0, toQuarterPixels(x + width) - quad.x));
+    quad.height = static_cast<uint16_t>(std::max(0, toQuarterPixels(y + height) - quad.y));
+    quad.u0 = toUnit16(u0);
+    quad.v0 = toUnit16(v0);
+    quad.u1 = toUnit16(u1);
+    quad.v1 = toUnit16(v1);
+    quad.color = packColor(color);
+    quad.texture = texture;
+    quad.clip = clip;
+    quad.kind = kind;
+    quadList.push_back(quad);
+}
+
+} // namespace osmium::render

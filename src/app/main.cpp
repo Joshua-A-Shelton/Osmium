@@ -2,15 +2,48 @@
 // main loop (spec §6.2). The loop sleeps until an event arrives and draws a
 // frame only when something on screen changed, so an idle editor uses no CPU
 // and no GPU (spec §1).
+//
+// What's in the window is a tree of widgets (src/ui): the tabs, the text and
+// the status line. Shortcuts run commands by name (editor/Commands.h): the
+// focused widget is asked to carry one out, then its parents, and what's
+// left (opening, saving, closing and switching files) is done here. The
+// files themselves are editor::FileSession's.
 
 #include "core/Log.h"
+#include "core/WorkerPool.h"
+#include "editor/Buffer.h"
+#include "editor/CommandPalette.h"
+#include "editor/Commands.h"
+#include "editor/FileSession.h"
+#include "editor/StatusLine.h"
+#include "editor/TabBar.h"
+#include "editor/TextPainter.h"
+#include "editor/TextView.h"
+#include "editor/UserFiles.h"
 #include "platform/Platform.h"
 #include "render/Renderer.h"
+#include "text/Font.h"
+#include "ui/Box.h"
+#include "ui/Keymap.h"
+#include "ui/Tree.h"
 
 #include <slag/native/D3D12Agility.h>
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <iterator>
+#include <map>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 // Windows only (expands to nothing elsewhere): tells D3D12 where the Agility
 // SDK runtime that Slag needs is, in D3D12\ next to the executable.
@@ -20,43 +53,30 @@ SLAG_D3D12_AGILITY_SDK_EXPORTS(OSMIUM_AGILITY_SDK_VERSION, ".\\D3D12\\")
 
 namespace {
 
-// Placeholder background until themes exist (M3): #1E1F26.
-constexpr osmium::render::Color backgroundColor = {0x1E / 255.0f, 0x1F / 255.0f, 0x26 / 255.0f, 1.0f};
+using namespace osmium;
+
+constexpr std::string_view openHint = "Ctrl+O to open a file";
 
 // Everything the loop decides from events between two frames.
 struct LoopState
 {
     bool running = true;
     bool minimized = false;
-    bool needsRedraw = true; // the first frame must be drawn for the window to appear
 };
 
-void handleEvent(const osmium::platform::Event& event, LoopState& state)
+// The caret's blink (spec §13, M2: it blinks whenever the window has focus).
+constexpr std::chrono::milliseconds blinkInterval{530};
+
+int run(render::BlendSpace blendSpace)
 {
-    using osmium::platform::EventType;
-    switch (event.type)
+    // The bundled font, read from the source tree for now (installing
+    // assets next to the executable comes with packaging).
+    Result<text::Font> font = text::Font::loadFile(OSMIUM_ASSETS_DIR "/fonts/JetBrainsMono-Regular.ttf");
+    if (!font)
     {
-    case EventType::Quit:
-        state.running = false;
-        break;
-    case EventType::Resized:
-    case EventType::Exposed:
-        state.needsRedraw = true;
-        break;
-    case EventType::Minimized:
-        state.minimized = true;
-        break;
-    case EventType::Restored:
-        state.minimized = false;
-        state.needsRedraw = true;
-        break;
+        logError("{}", font.error().message);
+        return EXIT_FAILURE;
     }
-}
-
-int run()
-{
-    using namespace osmium;
-
     Result<platform::Window> window = platform::Window::create({.title = "Osmium"});
     if (!window)
     {
@@ -75,8 +95,444 @@ int run()
         logError("{}", renderer.error().message);
         return EXIT_FAILURE;
     }
+    (*renderer)->setBlendSpace(blendSpace);
 
+    // Everything draws text through one painter, which owns the glyph cache
+    // and its textures.
+    editor::TextPainter painter(*font, **renderer);
+
+    // The user's settings, theme and shortcuts. Mistakes in them are shown
+    // once there's a status line.
+    editor::UserFiles userFiles(platform::configFolder());
+    const editor::Theme& theme = userFiles.theme();
+    std::vector<std::string> startProblems = userFiles.setSystemDark(platform::systemPrefersDark());
+    for (auto load : {&editor::UserFiles::loadSettings, &editor::UserFiles::loadKeys})
+    {
+        std::ranges::move((userFiles.*load)(), std::back_inserter(startProblems));
+    }
+
+    // The window: the tabs, the text, and the status line along the bottom.
+    auto column = std::make_unique<ui::Box>(ui::Direction::Column);
+    editor::TabBar& tabBar = column->add(std::make_unique<editor::TabBar>(painter, theme));
+    editor::TextView& view = column->add(std::make_unique<editor::TextView>(painter, theme));
+    editor::StatusLine& status = column->add(std::make_unique<editor::StatusLine>(painter, theme));
+    tabBar.setLength(ui::Length::natural());
+    status.setLength(ui::Length::natural());
+    ui::Tree tree(std::move(column), window->displayScale());
+    tree.setFocus(&view);
+    view.setMessage(std::string(openHint));
+
+    window->startTextInput();
+    render::DrawList drawList;
     LoopState state;
+
+    // The open files (FileSession says how loading and saving overlap). Jobs run on
+    // the pool, and what they return comes back to the main thread. (Not
+    // after the loop has stopped: results posted then never run.)
+    WorkerPool pool;
+    editor::Buffer* buffer = nullptr; // the active file, if any
+    // The one view shows whichever file is active: the number of the one
+    // it's showing, and where it was left in the others.
+    uint64_t shownFile = 0;
+    std::map<uint64_t, editor::TextView::ScrollPosition> scrollPositions;
+    ui::KeySequence keySequence;
+    std::function<void(const std::filesystem::path&)> reloadUserFile; // these are set below
+    std::function<void()> refreshChrome;
+    std::function<void()> changed;
+    editor::FileSession session(
+        {
+            .runInBackground =
+                [&](editor::FileSession::Job job) {
+                    pool.submit([job = std::move(job)] { platform::postToMainThread(job()); });
+                },
+            .askUnsaved =
+                [&](const std::filesystem::path& path) {
+                    std::array<std::string, 3> buttons = {"Save", "Don't Save", "Cancel"};
+                    size_t choice = platform::showMessageBox(
+                        *window, "Unsaved changes",
+                        std::format("Save the changes to {}?", path.filename().string()), buttons, 0, 2);
+                    return choice == 0   ? editor::UnsavedChoice::Save
+                           : choice == 1 ? editor::UnsavedChoice::Discard
+                                         : editor::UnsavedChoice::Cancel;
+                },
+            .activeChanged =
+                [&] {
+                    scrollPositions[shownFile] = view.scrollPosition();
+                    shownFile = session.activeNumber();
+                    buffer = session.activeBuffer();
+                    view.setBuffer(buffer);
+                    if (auto left = scrollPositions.find(shownFile); left != scrollPositions.end())
+                    {
+                        view.setScrollPosition(left->second);
+                    }
+                    changed();
+                },
+            .saved = [&](const std::filesystem::path& path) { reloadUserFile(path); },
+            .changed = [&] { refreshChrome(); },
+        },
+        userFiles.settings().tabWidth);
+
+    // Everything around the text: tabs, title and status line. The status
+    // line shows the file's path, unless a message (loading, an error,
+    // "saved") is up; a message lasts until the next command.
+    refreshChrome = [&] {
+        std::vector<std::filesystem::path> paths;
+        for (const auto& file : session.files())
+        {
+            paths.push_back(file->buffer.path());
+        }
+        std::vector<std::string> names = editor::shortNames(paths);
+        std::vector<editor::TabBar::Tab> tabs;
+        for (size_t i = 0; i < names.size(); ++i)
+        {
+            const auto& file = session.files()[i];
+            tabs.push_back({file->number, names[i], file->buffer.modified()});
+        }
+        tabBar.setTabs(std::move(tabs), session.activeNumber());
+
+        if (session.message())
+        {
+            status.setText(session.message()->text,
+                           session.message()->isError ? editor::StatusKind::Error : editor::StatusKind::Normal);
+        }
+        else
+        {
+            status.setText(buffer ? buffer->path().string() : "");
+        }
+        if (!buffer)
+        {
+            window->setTitle("Osmium");
+            status.setDetail("");
+            return;
+        }
+        // Title: a dot while there are unsaved changes.
+        window->setTitle(std::format("{}{} - Osmium", buffer->modified() ? "● " : "",
+                                     buffer->path().filename().string()));
+        // Detail: cursors, the primary caret's line and column, line endings.
+        const editor::Cursor& caret = buffer->primaryCursor();
+        std::string detail;
+        if (buffer->cursors().size() > 1)
+        {
+            detail += std::format("{} cursors   ", buffer->cursors().size());
+        }
+        detail += std::format("Ln {}, Col {}   {}", buffer->text().lineOf(caret.head) + 1,
+                              buffer->columnOf(caret.head) + 1,
+                              buffer->lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF");
+        status.setDetail(std::move(detail));
+    };
+
+    // The caret blinks while the window has focus; any change shows it
+    // again and restarts the blink.
+    bool focused = true;
+    bool caretOn = true;
+    auto nextBlink = std::chrono::steady_clock::now() + blinkInterval;
+    editor::CommandPalette* palette = nullptr; // while it's open
+    auto showCaret = [&](bool on) {
+        caretOn = on;
+        view.setCaretVisible(on);
+        if (palette)
+        {
+            palette->field().setCaretVisible(on);
+        }
+    };
+    auto restartBlink = [&] {
+        showCaret(true);
+        nextBlink = std::chrono::steady_clock::now() + blinkInterval;
+    };
+
+    // Tells the input method where the caret is, for its popup.
+    auto updateInputArea = [&] {
+        tree.updateLayout(); // the tab bar may have just appeared, moving the text
+        ui::Rect caret = palette ? palette->field().caretRect() : view.caretRect();
+        window->setTextInputArea(caret.x, caret.y, caret.width, caret.height);
+    };
+
+    // After a command that moved a cursor or edited: show the caret, and
+    // bring everything around the text up to date.
+    changed = [&] {
+        session.clearMessage();
+        restartBlink();
+        refreshChrome();
+        updateInputArea();
+    };
+    view.setOnChanged(changed);
+    view.setOnError([&](const Error& error) { session.showMessage(sentence(error.message), true); });
+
+    tabBar.setOnActivate([&](uint64_t number) { session.activate(number); });
+    tabBar.setOnClose([&](uint64_t number) { session.close(number); });
+
+    // Ctrl+O while a dialog is up would open a second one.
+    bool dialogShown = false;
+    auto openDialog = [&] {
+        if (dialogShown)
+        {
+            return;
+        }
+        dialogShown = true;
+        platform::showOpenFileDialog(*window, [&](std::optional<std::filesystem::path> path) {
+            dialogShown = false;
+            if (path)
+            {
+                session.open(*path);
+            }
+        });
+    };
+    auto saveAsDialog = [&] {
+        if (dialogShown || !buffer)
+        {
+            return;
+        }
+        dialogShown = true;
+        platform::showSaveFileDialog(
+            *window, buffer->path(), [&, number = session.activeNumber()](std::optional<std::filesystem::path> path) {
+                dialogShown = false;
+                if (path)
+                {
+                    session.saveAs(number, *path);
+                }
+            });
+    };
+
+    // Brings everything in line with the settings and the theme.
+    auto applySettings = [&] {
+        const editor::Settings& settings = userFiles.settings();
+        editor::TextViewStyle style;
+        style.fontSize = static_cast<float>(settings.fontSize);
+        style.lineSpacing = static_cast<float>(settings.lineHeight);
+        style.tabWidth = settings.tabWidth;
+        session.setTabWidth(settings.tabWidth);
+        view.setStyle(style);
+        restartBlink();
+        refreshChrome();
+        updateInputArea();
+        tree.requestRedraw(); // the colors
+    };
+    // Shows the first mistake in the user's files; the log has them all.
+    auto report = [&](const std::vector<std::string>& problems) {
+        for (const std::string& problem : problems)
+        {
+            logError("{}", problem);
+        }
+        if (!problems.empty())
+        {
+            std::string more = problems.size() > 1 ? std::format(" (and {} more)", problems.size() - 1) : "";
+            session.showMessage(problems.front() + more, true);
+        }
+    };
+    reloadUserFile = [&](const std::filesystem::path& saved) {
+        switch (userFiles.kindOf(saved))
+        {
+        case editor::UserFiles::Kind::None:
+            break;
+        case editor::UserFiles::Kind::Keys:
+            report(userFiles.loadKeys());
+            break;
+        case editor::UserFiles::Kind::Settings:
+        {
+            std::vector<std::string> problems = userFiles.loadSettings();
+            applySettings();
+            report(problems);
+            break;
+        }
+        }
+    };
+    applySettings();
+    report(startProblems);
+
+    auto edit = [&](const Result<std::filesystem::path>& file) {
+        if (file)
+        {
+            session.open(*file);
+        }
+        else
+        {
+            session.showMessage(sentence(file.error().message), true);
+        }
+    };
+
+    // The command palette. It lists what the shortcuts would do where the
+    // focus was, and that's where the chosen command goes.
+    std::vector<std::string> recentCommands; // run from it, the latest first
+    std::function<void(std::string_view)> runCommand;
+    auto showPalette = [&] {
+        if (palette)
+        {
+            return;
+        }
+        std::vector<editor::PaletteEntry> entries = editor::paletteEntries(recentCommands, userFiles.keymap(), tree.keyContexts());
+        palette = &tree.showOverlay(std::make_unique<editor::CommandPalette>(painter, theme, std::move(entries)));
+        tree.setFocus(&palette->field());
+        palette->field().setOnError([&](const Error& error) { session.showMessage(sentence(error.message), true); });
+        auto fieldChanged = [&] {
+            restartBlink();
+            updateInputArea();
+        };
+        palette->setOnFieldChanged(fieldChanged);
+        fieldChanged();
+        palette->setOnClose([&](std::string command) {
+            tree.closeOverlay(*std::exchange(palette, nullptr));
+            restartBlink();
+            updateInputArea();
+            if (command.empty())
+            {
+                return;
+            }
+            std::erase(recentCommands, command);
+            recentCommands.insert(recentCommands.begin(), command);
+            runCommand(command);
+            session.finishSwitch(); // there's no Ctrl to release
+        });
+    };
+
+    // The commands no widget carries out.
+    struct AppCommand
+    {
+        std::string_view name;
+        std::function<void()> run;
+    };
+    const AppCommand appCommands[] = {
+        {"file.open", openDialog},
+        {"file.save", [&] { session.save(); }},
+        {"file.saveAs", saveAsDialog},
+        {"file.close", [&] { session.close(session.activeNumber()); }},
+        {"file.nextRecent", [&] { session.switchRecent(true); }},
+        {"file.previousRecent", [&] { session.switchRecent(false); }},
+        {"keys.edit", [&] { edit(userFiles.keysFile()); }},
+        {"settings.edit", [&] { edit(userFiles.settingsFile()); }},
+        {"theme.edit", [&] { edit(userFiles.themeFile()); }},
+        {"palette.show", showPalette},
+    };
+    runCommand = [&](std::string_view name) {
+        if (tree.runCommand(name))
+        {
+            return;
+        }
+        auto command = std::ranges::find(appCommands, name, &AppCommand::name);
+        if (command != std::end(appCommands))
+        {
+            command->run();
+        }
+    };
+
+    // A key that was used up by a shortcut may also arrive as typed text
+    // (the S of "Ctrl+K S"): that must not end up in the file. Only until
+    // the key is released, as text from an input method comes without one.
+    bool ignoreText = false;
+    auto handleKeyDown = [&](const platform::Event& event) {
+        using Result = ui::KeySequence::Result;
+        bool wasWaiting = keySequence.waiting();
+        ui::KeySequence::Outcome outcome = keySequence.press(event, userFiles.keymap(), tree.keyContexts());
+        ignoreText = outcome.result != Result::None && !event.modifiers.ctrl;
+        if (wasWaiting && !keySequence.waiting())
+        {
+            session.clearMessage(); // the keys so far
+            refreshChrome();
+        }
+        switch (outcome.result)
+        {
+        case Result::None:
+            tree.dispatch(event);
+            break;
+        case Result::Waiting:
+            session.showMessage(std::format("{} …", ui::keysText(outcome.keys)));
+            break;
+        case Result::Abandoned:
+            session.showMessage(std::format("{} isn't a shortcut", ui::keysText(outcome.keys)));
+            break;
+        case Result::Command:
+            if (const editor::Command* command = editor::findCommand(outcome.command);
+                command && (command->repeats || !event.repeat))
+            {
+                runCommand(command->name);
+            }
+            break;
+        }
+    };
+
+    // Gives up on a sequence that's under way, as the user went elsewhere.
+    auto cancelSequence = [&] {
+        if (keySequence.waiting())
+        {
+            keySequence.reset();
+            session.clearMessage(); // the keys so far
+            refreshChrome();
+        }
+    };
+
+    auto handleEvent = [&](const platform::Event& event) {
+        using platform::EventType;
+        switch (event.type)
+        {
+        case EventType::Quit:
+            session.whenAllHandled([&] { state.running = false; });
+            break;
+        case EventType::Resized:
+        case EventType::Exposed:
+            tree.requestRedraw();
+            break;
+        case EventType::Minimized:
+            state.minimized = true;
+            break;
+        case EventType::Restored:
+            state.minimized = false;
+            tree.requestRedraw();
+            break;
+        case EventType::SystemThemeChanged:
+        {
+            std::vector<std::string> problems = userFiles.setSystemDark(platform::systemPrefersDark());
+            tree.requestRedraw();
+            report(problems);
+            break;
+        }
+        case EventType::DisplayScaleChanged:
+            tree.setDisplayScale(window->displayScale());
+            break;
+        case EventType::FocusGained:
+            focused = true;
+            restartBlink();
+            break;
+        case EventType::FocusLost:
+            focused = false;
+            cancelSequence();
+            ignoreText = false;
+            session.finishSwitch(); // Ctrl's release will go to another window
+            restartBlink(); // a steady caret while away: no blinking, no wake-ups
+            break;
+        case EventType::KeyDown:
+            handleKeyDown(event);
+            break;
+        case EventType::MouseDown:
+            cancelSequence();
+            [[fallthrough]];
+        case EventType::MouseUp:
+        case EventType::MouseMoved:
+            tree.dispatch(event);
+            platform::setPointerShape(tree.pointerShape());
+            break;
+        case EventType::TasksPosted:
+            platform::runPostedTasks();
+            break;
+        case EventType::KeyUp:
+            ignoreText = false;
+            tree.dispatch(event);
+            if (!event.modifiers.ctrl)
+            {
+                session.finishSwitch(); // Ctrl+Tab is over once Ctrl is released
+            }
+            break;
+        case EventType::TextInput:
+            if (!ignoreText)
+            {
+                tree.dispatch(event);
+            }
+            break;
+        case EventType::Wheel:
+        case EventType::MouseLeft:
+            tree.dispatch(event);
+            break;
+        }
+    };
+
     while (state.running)
     {
         // Draw only if something changed since the last frame. A Retry means
@@ -84,23 +540,58 @@ int run()
         // Only once: if the window is still changing (e.g. mid-resize), the
         // next event brings us back here, instead of spinning in this loop.
         constexpr int maxAttempts = 2;
-        for (int attempt = 0; attempt < maxAttempts && state.needsRedraw && !state.minimized; ++attempt)
+        for (int attempt = 0; attempt < maxAttempts && tree.needsRedraw() && !state.minimized; ++attempt)
         {
-            Result<render::FrameOutcome> frame = (*renderer)->drawFrame(window->pixelSize(), backgroundColor);
+            platform::PixelSize size = window->pixelSize();
+            drawList.clear();
+            tree.setSize(static_cast<float>(size.width), static_cast<float>(size.height));
+            Result<void> laidOut = tree.draw(drawList);
+            if (laidOut)
+            {
+                laidOut = painter.upload();
+            }
+            if (!laidOut)
+            {
+                logError("{}", laidOut.error().message);
+                return EXIT_FAILURE;
+            }
+            Result<render::FrameOutcome> frame = (*renderer)->drawFrame(size, theme.background, drawList);
             if (!frame)
             {
                 logError("{}", frame.error().message);
                 return EXIT_FAILURE;
             }
-            state.needsRedraw = *frame == render::FrameOutcome::Retry;
+            if (*frame == render::FrameOutcome::Retry)
+            {
+                tree.requestRedraw();
+            }
         }
 
         // Sleep until something happens, then handle everything that's
         // waiting, so a burst of events (e.g. a resize drag) costs one frame.
-        handleEvent(platform::waitEvent(), state);
+        // While the caret blinks, sleep no later than its next blink.
+        if (focused && userFiles.settings().caretBlink && (buffer || palette) && !state.minimized)
+        {
+            auto now = std::chrono::steady_clock::now();
+            auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(nextBlink - now);
+            std::optional<platform::Event> event = platform::waitEventFor(std::max(wait, std::chrono::milliseconds{0}));
+            if (event)
+            {
+                handleEvent(*event);
+            }
+            if (std::chrono::steady_clock::now() >= nextBlink)
+            {
+                showCaret(!caretOn);
+                nextBlink = std::chrono::steady_clock::now() + blinkInterval;
+            }
+        }
+        else
+        {
+            handleEvent(platform::waitEvent());
+        }
         while (std::optional<platform::Event> event = platform::pollEvent())
         {
-            handleEvent(*event, state);
+            handleEvent(*event);
         }
     }
     return EXIT_SUCCESS;
@@ -108,16 +599,26 @@ int run()
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    // --linear: blend in linear light instead of sRGB space (spec §10.3).
+    osmium::render::BlendSpace blendSpace = osmium::render::BlendSpace::Srgb;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::string_view(argv[i]) == "--linear")
+        {
+            blendSpace = osmium::render::BlendSpace::Linear;
+        }
+    }
+
     if (osmium::Result<void> started = osmium::platform::initialize(); !started)
     {
         osmium::logError("{}", started.error().message);
         return EXIT_FAILURE;
     }
-    // run() owns the window and the renderer, so both are destroyed before
-    // the platform layer shuts down.
-    int exitCode = run();
+    // run() owns the window, the renderer and the worker pool, so all are
+    // gone before the platform layer shuts down.
+    int exitCode = run(blendSpace);
     osmium::platform::shutdown();
     return exitCode;
 }

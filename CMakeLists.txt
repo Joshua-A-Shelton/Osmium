@@ -7,6 +7,9 @@ project(Osmium
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
+option(OSMIUM_BUILD_TESTS "Build Osmium's unit tests" ${PROJECT_IS_TOP_LEVEL})
+option(OSMIUM_BUILD_TOOLS "Build Osmium's development tools (textlab)" ${PROJECT_IS_TOP_LEVEL})
+
 # Settings every Osmium target shares (spec §11): C++23, no exceptions,
 # no RTTI, warnings on. Linked by every module instead of repeating them.
 add_library(osmium_options INTERFACE)
@@ -25,9 +28,22 @@ endif()
 # Third-party code: Slag and SDL3, pinned (spec §4.1, §12.2).
 include(OsmiumDependencies)
 
-# Modules, lowest layer first (spec §6.3). Each one is a static library
-# that may only link the ones above it in this list.
+# Modules (spec §6.3). Each one is a static library that may only link
+# modules below it: core at the bottom; platform, render and text above it;
+# app on top.
 add_subdirectory(src/core)
 add_subdirectory(src/platform)
 add_subdirectory(src/render)
+add_subdirectory(src/text)
+add_subdirectory(src/buffer)
+add_subdirectory(src/ui)
+add_subdirectory(src/editor)
 add_subdirectory(src/app)
+if(OSMIUM_BUILD_TOOLS)
+    add_subdirectory(tools/textlab)
+endif()
+
+if(OSMIUM_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

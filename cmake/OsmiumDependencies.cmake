@@ -45,3 +45,17 @@ foreach(_osmium_sdl_off SDL_AUDIO SDL_CAMERA SDL_GPU SDL_RENDER SDL_HAPTIC SDL_H
     set(${_osmium_sdl_off} OFF CACHE BOOL "" FORCE)
 endforeach()
 FetchContent_MakeAvailable(SDL3)
+
+# ---------------------------------------------------------------------------
+# doctest (MIT): unit tests only, never linked into Osmium itself. The same
+# release Slag's tests use.
+# ---------------------------------------------------------------------------
+
+if(OSMIUM_BUILD_TESTS)
+    FetchContent_Declare(doctest
+        URL https://github.com/doctest/doctest/archive/refs/tags/v2.5.3.tar.gz
+        URL_HASH SHA256=174ebc4e769928959614789c5b4e9c3d0a0f81a62bb608756b127bfebfb21331)
+    FetchContent_MakeAvailable(doctest)
+    # doctest_discover_tests(): registers each test case with CTest.
+    include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
+endif()

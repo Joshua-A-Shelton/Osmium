@@ -1,0 +1,137 @@
+#pragma once
+
+// A window's widget tree: owns the root widget, lays the tree out and
+// draws it when something changed, and routes events (spec §10.1).
+//
+// Events go to a target first, then up through its parents until one
+// handles them:
+// - keys and typed text: to the widget with the keyboard focus;
+// - the mouse: to the widget under the pointer. The one that handles a
+//   button press then gets every mouse event until the button is released,
+//   wherever the pointer goes, so drags can leave the widget.
+//
+// Above the root's widgets there can be overlays: popups such as the
+// command palette. Each is a small tree of its own: events go up to it and
+// no further.
+
+#include "ui/Widget.h"
+
+namespace osmium::ui {
+
+class Tree
+{
+public:
+    explicit Tree(std::unique_ptr<Widget> root, float displayScale = 1);
+    ~Tree();
+    Tree(const Tree&) = delete;
+    Tree& operator=(const Tree&) = delete;
+
+    Widget& root()
+    {
+        return *rootWidget;
+    }
+
+    void setSize(float width, float height); // the window's, in physical pixels
+    void setDisplayScale(float scale);
+    float displayScale() const
+    {
+        return scale;
+    }
+
+    // --- Drawing ---
+    void requestRedraw()
+    {
+        redrawNeeded = true;
+    }
+    void requestLayout()
+    {
+        layoutNeeded = true;
+        redrawNeeded = true;
+    }
+    bool needsRedraw() const
+    {
+        return redrawNeeded;
+    }
+    // Lays out the tree if that's needed. draw() and dispatch() do it
+    // themselves; call it to use a widget's bounds() before then.
+    void updateLayout();
+    // Draws the whole tree, parents before children.
+    Result<void> draw(render::DrawList& list);
+
+    // --- Overlays ---
+    // Shows a widget on top of everything so far, at its overlayRect().
+    // Give it (or a widget in it) the focus with setFocus if it's to have
+    // the keyboard.
+    template <class T>
+    T& showOverlay(std::unique_ptr<T> widget)
+    {
+        T& shown = *widget;
+        addOverlay(std::move(widget));
+        return shown;
+    }
+    // Takes an overlay away. If the focus was in it, it goes back to the
+    // widget that had it when the overlay was shown. An overlay may close
+    // itself while handling an event: it's destroyed only at the next
+    // draw(). Does nothing if it's not shown.
+    void closeOverlay(Widget& widget);
+
+    // --- Events ---
+    // Routes an input event; false if no widget handled it (or it isn't
+    // one: window events are the caller's).
+    bool dispatch(const platform::Event& event);
+    // The keyboard focus; null for none, and then keys go to the root.
+    void setFocus(Widget* widget);
+    Widget* focus() const
+    {
+        return focused;
+    }
+    // Asks the focused widget to carry out a command, then its parents;
+    // false if none does.
+    bool runCommand(std::string_view name);
+    // The key contexts around the focus, the nearest first.
+    std::vector<std::string_view> keyContexts() const;
+    // The look the pointer should have where it is now.
+    platform::PointerShape pointerShape() const;
+
+private:
+    friend class Widget;
+
+    struct Overlay
+    {
+        std::unique_ptr<Widget> widget;
+        Widget* focusBefore = nullptr; // had the focus when this was shown
+    };
+    void addOverlay(std::unique_ptr<Widget> widget);
+
+    Widget* widgetAt(float x, float y) const; // the deepest there, or null
+    struct Sent
+    {
+        bool handled = false;
+        Widget* by = nullptr; // null if handling it removed the widget
+    };
+    Sent sendUp(Widget* target, const platform::Event& event);
+    bool dispatchMouse(const platform::Event& event);
+    void setHovered(Widget* widget);
+    // `widget` and everything below it is leaving the tree: drop any
+    // pointers to it. (Called for each widget on its way out.)
+    void forget(Widget& widget);
+
+    std::unique_ptr<Widget> rootWidget;
+    std::vector<Overlay> overlays;                       // the topmost last
+    std::vector<std::unique_ptr<Widget>> closedOverlays; // until the next draw()
+    float width = 0;
+    float height = 0;
+    float scale = 1;
+    bool layoutNeeded = true;
+    bool redrawNeeded = true; // the first frame
+
+    Widget* focused = nullptr;
+    Widget* captured = nullptr; // gets the mouse until captureButton is released
+    platform::MouseButton captureButton = platform::MouseButton::None;
+    Widget* hovered = nullptr;  // under the pointer, as of the last mouse event
+    Widget* handling = nullptr; // whose handleEvent is running; null once it's removed
+    float pointerX = -1;        // the last known pointer position
+    float pointerY = -1;
+};
+
+} // namespace osmium::ui

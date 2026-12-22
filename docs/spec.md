@@ -111,14 +111,14 @@ it ourselves when it's a contained problem that's also worth learning
 | SDL3 | zlib | Windows, input, IME, clipboard, DPI, display info | Approved (2026-12-19) |
 | FreeType | FTL (BSD-style; credit in documentation). FreeType is dual-licensed; we use the FTL, never the GPL option | Glyph rasterization | On hold until the text-rendering evaluation (§10.4) |
 | HarfBuzz | Old MIT | Text shaping (ligatures, combining marks, complex scripts); can also supply glyph outlines | On hold until §10.4 |
-| msdfgen (core only) | MIT | Multi-channel signed distance field generation | Candidate in §10.4 |
+| msdfgen (core only) | MIT | Multi-channel signed distance field generation | Not used: we write our own MSDF generator (§10.4, decided 2026-12-19) |
 | .NET runtime and SDK | MIT | Runs the plugin host (§9.3); the SDK builds it. Not linked into the editor | **Approved (2026-12-19)** |
 | doctest | MIT | Tests only, never shipped | **Approved (2026-12-19)** |
 | Slang | Apache-2.0 with LLVM exception | Build-time shader compiler (as in Slag), never shipped | **Approved (2026-12-19)** |
-| One bundled monospace font | SIL OFL | Default editor font | **Approved (2026-12-19)** in principle; the specific font is chosen at M1 |
+| JetBrains Mono | SIL OFL | The bundled default editor font, in `assets/fonts/` with its license | **Approved (2026-12-19)** |
 
 **Fonts. Decided (2026-12-19):** Osmium bundles one OFL-licensed coding
-font (e.g. JetBrains Mono), so it looks the same everywhere out of the
+font, **JetBrains Mono** (chosen 2026-12-19), so it looks the same everywhere out of the
 box. OFL only requires that modified versions of the font file stay
 under OFL; Osmium's code is unaffected. Users can also pick any installed
 font, which Osmium finds with its **own scan** of the standard font
@@ -254,7 +254,8 @@ restart it.
   that is simpler to follow than one thread multiplexing every pipe
   (`epoll` / overlapped I/O). Revisit only if the number of children
   grows.
-- **Worker pool.** A small fixed pool (CPU count − 1, at least 1) for
+- **Worker pool.** (Built in M1, for loading files opened from the
+  dialog, 2026-12-19.) A small fixed pool (CPU count − 1, at least 1) for
   file loads, search, lexing large files and similar work. Jobs operate on
   immutable rope snapshots (§7), so they need no locks on text.
 
@@ -320,15 +321,52 @@ and memory.
   (see §7.2). The same family of structure is used by Zed, Helix and
   Lapce.
 
+**Decided (2026-12-19), first version (built in M1, ahead of M2):**
+
+- The **whole rope is built now**, edits included, so M1's file view
+  already reads the real buffer.
+- Nodes are shared through **our own intrusive, atomic reference count**
+  (a small smart pointer in `core`), not `std::shared_ptr`.
+- Start with leaves of **512–1024 bytes** and nodes of **8–16 children**,
+  then measure load time and memory on large files before settling.
+
+**Measured (2026-12-19, release, 100 MB of code-like text):** built in
+52 ms, 6 levels, 98,040 leaves; node memory 4.2% over the text; a
+one-byte insert 1.7 µs; line start / line of an offset about 0.3 µs.
+Opening that file in the M1 view (read, rope, widest-line scan, on a
+worker) takes 159 ms; the process then holds 157 MB; a frame deep in the
+file takes 0.36 ms of CPU and 13 µs of GPU. Leaves never split a UTF-8
+sequence or a CRLF where the rope chooses the cut; an edit can still
+leave a CR and its LF in neighboring leaves, so readers don't depend on
+where leaves end.
+
+**Known limit (M1 view):** each visible line is read from its start up to
+the last visible column, since columns don't map simply to bytes (tabs,
+multi-byte and invalid characters). A very long line therefore costs
+more the further right the view is scrolled: on a 1 MB one-line file,
+0.03 ms of layout per frame at the start, 0.5 ms at column 100,000 and
+2.4 ms at column 900,000 (release, 2026-12-19). A per-line index from
+columns to bytes, built for long lines, would make it constant; to be
+designed with editing (M2), since edits must keep it current.
+
+**Decided (2026-12-21), undo:** the rope stays persistent (it gives the
+lock-free snapshots above); undo is a **log of edits**, each recording
+where it happened, what it removed and what it inserted, so undo applies
+the reverse. Old rope versions are not kept for undo, so undo costs
+memory in proportion to the text changed, not to the nodes rebuilt.
+Grouping: **consecutive typing is one group** until a pause of about a
+second, a cursor move, or a switch between typing and deleting; every
+other command (paste, cut, newline with indentation, ...) is a group of
+its own. Undo restores the cursors as they were before the group, redo
+as they were after it.
+
 Details still to decide (proposals):
 
-- Leaf size around **1 KB** and branching factor around **8–16**, set
-  by measurement.
+- Final leaf size and branching factor, by measurement.
 - A leaf never splits a UTF-8 sequence or a CRLF pair across a boundary.
 - What else the node summaries record (e.g. UTF-16 counts, if LSP
   servers that need them turn out to be common).
-- How undo groups versions (by time, by kind of action) and how many it
-  keeps.
+- How many undo groups are kept (unlimited for now, as §5.1 asks).
 
 Requirements the rope must meet:
 
@@ -585,8 +623,23 @@ Our own, built on the `render` and `text` modules.
 with layout and dirty tracking. Only what changed is laid out and
 redrawn, and frames still happen only on events. A retained tree also
 makes screen-reader support (R4) much easier later, since the platform
-accessibility APIs expect a persistent tree. The widget set, layout
-model, and event routing are design decisions still to come.
+accessibility APIs expect a persistent tree.
+
+**Decided (2026-12-21), layout: rows and columns.** A container stacks its
+children along one direction; each child has a fixed size, its natural
+size, or a share of what's left.
+
+**Decided (2026-12-21), events: the target first, then up.** The widget
+under the mouse, or the one with the keyboard focus, gets an event first;
+if it doesn't handle it, its parent gets it, and so on up the tree.
+
+**Decided (2026-12-21), first pieces (built):** a `Widget` base that owns
+its children, reports its natural size, draws itself and handles events; a
+`Box` for rows and columns; a `Tree` per window, which holds the keyboard
+focus, keeps a drag with the widget it started in, and lays out and draws
+only when asked to. Widgets are added when something needs them: so far the
+text view, the status line and the tab bar. The `ui` library links
+neither SDL nor Slag, so layout and routing are unit tested.
 
 ### 10.2 Settings and themes
 
@@ -594,8 +647,40 @@ model, and event routing are design decisions still to come.
   defaults, layered in that order.
 - **Decided (2026-12-19):** **JSON with comments** (and trailing
   commas), sharing the JSON parser needed for LSP and DAP.
+- **Commands and shortcuts, decided (2026-12-21):** everything Osmium can
+  be told to do is a **command with a name** ("edit.undo"), and shortcuts
+  are bound to names. A command is routed **like an event**: the focused
+  widget is asked first, then its parents, then the app. A binding may
+  name a **context** ("editor"), and then applies only while the focus is
+  there; the nearest context wins, and the user's bindings come before the
+  built-in ones. Shortcuts may be **sequences** ("Ctrl+K Ctrl+S"); the
+  status line shows the keys so far.
+- The user's shortcuts are in `keys.json` in the configuration folder
+  (`$XDG_CONFIG_HOME/osmium`, usually `~/.config/osmium`; `%APPDATA%\osmium`
+  on Windows). `keys.edit` (Ctrl+K Ctrl+S) opens it, and saving it in
+  Osmium applies it. A binding with a mistake is skipped and reported
+  with its line; the others still count.
+- **Command palette, decided (2026-12-21):** Ctrl+Shift+P. It's an
+  **overlay**: the widget tree keeps a list of overlays above the normal
+  layout, drawn last and offered the mouse first; closing one gives the
+  focus back. Matching is **fuzzy** (the typed letters in order, word
+  starts and runs ranking higher), and M4's file finder will share the
+  matcher. Commands run from the palette come first until Osmium closes.
+  The one-line **text field** is a `Buffer` limited to one line. Contexts
+  are now "editor", "field" and "palette".
 - Themes are settings files of the same format. Light and dark ship
   built-in.
+- **Settings and themes, decided (2026-12-21):** a theme names its colors
+  **by role** ("background", "accent"), shared by every part of the
+  window. A user's theme is `themes/<name>.json` in the configuration
+  folder; it starts from a built-in **base** and gives only what it
+  changes. The "theme" setting is **"system"** by default: the desktop's
+  light or dark, with a theme to use for each. `settings.json` holds the
+  user's settings; the workspace layer comes with M4. Built: font size,
+  line height, tab width, caret blinking, themes. Files apply when saved
+  in Osmium; one that isn't valid JSON changes nothing. `settings.edit`
+  (Ctrl+,) and `theme.edit` (Ctrl+K Ctrl+T) open them, first making ones
+  that list every default.
 
 ### 10.3 Rendering
 
@@ -619,11 +704,44 @@ model, and event routing are design decisions still to come.
   maximum frame latency of 1 where the device supports it (Slag's
   `frameLatency` capability), so a keypress shows up in the next frame.
 - How the glyph atlas is filled is the subject of §10.4.
-- Shaders are written in Slang and compiled at build time with Slag's
-  `slag_add_shader`.
+- **Quad pipeline details. Decided (2026-12-19):**
+  - Instance data is a **structured buffer in Slag's resource heap**,
+    indexed by `SV_InstanceID`; corners come from `SV_VertexID`. No vertex
+    buffers or input layout. One `draw(6, quadCount)` per frame.
+  - Each quad is **32 bytes, packed** (`render::Quad`, `src/render/Quad.h`):
+    position and size in signed/unsigned 16-bit quarter pixels, UVs as
+    16-bit normalized, RGBA8 color, a 16-bit texture slot, a 16-bit
+    **index into a per-frame clip-rectangle table** (a second structured
+    buffer; 0 = no clip), kind, corner radius, reserved bytes.
+  - Coordinates are pixels, origin top-left; the viewport size comes in
+    push constants. Alpha is **premultiplied**. Edges and rounded corners
+    are anti-aliased with a signed distance in the pixel shader.
+  - Per-frame instance data lives in Upload memory, one buffer set per
+    frame in flight, doubled when too small and never shrunk.
+- Shaders are written in Slang, compiled at build time with Slag's
+  `slag_add_shader`, and **embedded in the executable** as byte arrays
+  (`cmake/EmbedShader.cmake`), so there are no shader files to ship.
+- **Color space** (decided 2026-12-19): **sRGB blending** is the default:
+  colors are authored and blended as sRGB values, as in browsers and most
+  toolkits, so translucent theme colors look as designed. Linear blending
+  stays available behind `render::BlendSpace` (`--linear`, and L in
+  textlab); in the comparison the owner saw a difference but found both
+  fine.
 - Per-monitor DPI: handled by the glyph approach chosen in §10.4.
 
-### 10.4 Text rendering evaluation (MSDF first) **[Open]**
+### 10.4 Text rendering evaluation (MSDF first) **[Decided: coverage]**
+
+**Result (2026-12-19):** in textlab the owner could not tell MSDF and
+coverage apart, at any size, in either blend space or density. Osmium
+uses **our own coverage rasterizer** (4 subpixel steps, glyphs cached per
+size in an R8 atlas): it generates a glyph about 200x faster (2 µs against
+about 490 µs), is simpler, has no MSDF corner artifacts, and makes large
+fallback fonts cheap to fill in on demand; GPU cost was about the same
+(8-10 µs per 1,000 glyphs). The MSDF code (Msdf, Overlaps, Polynomial,
+the DistanceField quad kind) is **kept, unused**, with its tests and in
+textlab, in case smooth zoom or a minimap wants it later. Shaping is
+still open (below).
+
 
 The owner wants to evaluate **MSDF** (multi-channel signed distance
 fields) before committing to FreeType and HarfBuzz. Text rendering breaks
@@ -650,15 +768,56 @@ MSDF and need a plain bitmap path regardless.
 1. A minimal font reader of our own: `cmap`, `hmtx`, `glyf` outlines
    (TrueType only to start). This is needed by every no-FreeType option,
    and it's a contained, well-documented piece of learning.
-2. Render the same screen of code three ways, side by side, at 11, 13, 16
-   and 24 px, and at 1× and 2× scale:
-   - (a) MSDF (msdfgen's core, MIT, which takes outlines we supply and
-     needs no FreeType; **to be approved** before the spike uses it, or
-     our own generator),
+   **Decided (2026-12-19):** the reader reads the whole file into
+   memory, parses the table directory and the small tables (`head`,
+   `hhea`, `maxp`, `hmtx`, `cmap`) up front, and decodes a glyph's
+   outline only when asked. Outlines stay in TrueType's native form,
+   contours of lines and quadratic Béziers. CFF (cubic) fonts come later.
+2. Render the same screen of code two ways, side by side, at 11, 13, 16
+   and 24 px, and at 1× and 2× scale. **Decided (2026-12-19):** both
+   are our own, with no third-party code even in the comparison tool:
+   - (a) MSDF, from **our own MSDF generator**,
    - (b) our own exact-coverage rasterizer at the target pixel size (no
-     hinting),
-   - (c) FreeType with light hinting, as the reference (**to be
-     approved** for the spike only).
+     hinting).
+   There's no FreeType reference. The owner's other editors serve as
+   the visual baseline. A bug in our MSDF generator would make MSDF look
+   worse than it is, so its output is checked against the outlines
+   before the comparison is judged.
+   **Decided (2026-12-19), the comparison tool:**
+   - It is a separate executable, `tools/textlab`, linking `osmium_text`
+     and `osmium_render`. Both glyph generators live in `osmium_text`, so
+     the editor can use whichever wins.
+   - Glyphs keep **fractional (subpixel) positions**. Coverage glyphs are
+     rasterized at 4 horizontal offsets (quarter pixels, matching the quad
+     format). MSDF needs nothing extra.
+   - The MSDF generator produces **MTSDF**: three MSDF channels plus a true
+     signed distance in alpha, in one RGBA8 texture.
+   - **Glyph atlas (2026-12-19):** a **skyline** packer places glyph
+     images in atlas pages; when a page is full, **another page** is added
+     (quads already name their texture slot, so drawing is unaffected).
+     One atlas per format: R8 for coverage, RGBA8 for MTSDF; 1024² pages,
+     1 texel of padding. The **ASCII glyphs are generated at startup**,
+     the rest on first use. The MSDF shader gets its screen-pixel scale
+     **from derivatives** (`fwidth`) of the texture coordinates. The CPU
+     side (packer, pages, caches) is in `text`; `render` offers generic
+     textures that can be created and partly updated. No eviction yet.
+   - **textlab tools (2026-12-19):** a **magnifier that follows the
+     mouse** (the frame is drawn into an offscreen texture, copied to the
+     swapchain image, and part of it drawn enlarged on top, nearest-texel;
+     verified pixel-exact in both blend spaces), and measurements printed
+     to the **console**: generation time and atlas memory on fresh caches,
+     and GPU draw time per method from timestamps (average of 90 frames,
+     with a clear-only baseline). Keys: F swap sides, L blend space, D 1x/2x
+     density, M magnifier, -/= zoom, T measure; `--measure` measures once
+     and quits.
+   - **Overlapping contours (2026-12-19):** the MSDF generator first
+     **removes overlaps** (`text/Overlaps.h`): it finds where edges cross
+     by subdivision, splits them there, keeps only pieces on the ink's
+     boundary, and relinks them into contours. If that fails (edges lying
+     exactly on top of each other), the outline is used unchanged.
+   - The view is side by side, plus a key that flips one pane between the
+     methods in place. Keys cycle size, 1×/2× and blend space, and a
+     magnifier helps close inspection.
 3. Measure atlas memory, glyph generation time, and frame time for each.
 4. The owner judges the visual quality on their own displays, and we
    record the result as a decision.
@@ -756,9 +915,9 @@ usable editor as early as possible.
 | # | Milestone | Done when |
 |---|---|---|
 | M0 | Skeleton | CMake project, Slag + SDL3 fetched; a window that clears to a color through Slag on Linux; redraws only on events. **Done 2026-12-19** (see below) |
-| M1 | Text on screen | Own font reader; text-rendering evaluation (§10.4) decided; glyph atlas; a read-only view of a file with scrolling |
-| M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests |
-| M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar |
+| M1 | Text on screen **(done 2026-12-21)** | Own font reader; text-rendering evaluation (§10.4) decided; glyph atlas; a read-only view of a file with scrolling. **File view decided (2026-12-19):** the text is held in the rope (§7, built now); files are opened from the **system's open dialog**; loading runs on the worker pool (§6.2); **smooth pixel scrolling** (wheel and touchpad; keys by lines and pages); the view lives in a new **`editor` module** with the atlas-to-texture glue that textlab shares |
+| M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests. **Decided (2026-12-21):** built **all at once**; an **`editor::Buffer`** in the GPU-free `osmium_document` library holds the text, cursors, undo log and saved state, and saves (the view draws it); the model holds **multiple cursors and selections from the start**; undo as in §7; **saving** writes a temporary file beside the original and renames it over, falling back to writing in place where a rename would break something (hard links, an owner or permissions that can't be kept, a folder that can't be written), a symlink's target is what's written (Vim's `backupcopy=auto` approach), and a **read-only file is refused** with an error (Save As still works); the **caret blinks** whenever the window has focus (a small, deliberate exception to idle CPU, §1); with **unsaved changes**, closing the file or quitting asks: save, discard or cancel (a system message box) (opening asked too, until tabs arrived in M3; saves write the text as it was when asked for, in order); a **kill signal** (SIGTERM, or Ctrl+C in the terminal) quits at once, without asking |
+| M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar, minimap. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21) |
 | M4 | Workspace | File tree, file watcher, quick open, find in file and in files, `.gitignore` |
 | M5 | Highlighting | Lexer format, C++ and C# lexers, incremental re-lexing |
 | M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C# |
@@ -807,7 +966,8 @@ at M11, so platform assumptions don't creep in unnoticed.
 | GPU baseline accepted, no fallback renderer | §3 | 2026-12-19 |
 | Osmium is zlib-licensed; permissive dependencies only, each cleared with the owner first | §4 | 2026-12-19 |
 | SDL3 for the platform layer | §4.1 | 2026-12-19 |
-| Approved dependencies: SDL3, .NET runtime/SDK, doctest, Slang, one bundled OFL font | §4.1 | 2026-12-19 |
+| Approved dependencies: SDL3, .NET runtime/SDK, doctest, Slang, JetBrains Mono (OFL) | §4.1 | 2026-12-19 |
+| M1: own font reader (read whole file, lazy outlines), own MSDF generator, no FreeType/msdfgen even for the evaluation; font reader built first | §10.4 | 2026-12-19 |
 | Fonts: one bundled OFL font + system fonts via our own scan | §4.1 | 2026-12-19 |
 | v1 scope: LSP editing, file tree/projects, terminal, tasks, DAP debugger, plugins, minimap | §5.1 | 2026-12-19 |
 | C# default language server: Roslyn LanguageServer | §8.2 | 2026-12-19 |
@@ -820,24 +980,41 @@ at M11, so platform assumptions don't creep in unnoticed.
 | Threads: main thread owns state; one I/O thread per child; worker pool; only snapshots and messages shared | §6.2 | 2026-12-19 |
 | Modules: one static library per module, created as needed; headers next to sources | §6.3 | 2026-12-19 |
 | Rendering: on demand; full redraw with UI-cached geometry; one instanced-quad pipeline, bindless textures | §10.3 | 2026-12-19 |
+| Text comparison: `tools/textlab` exe; subpixel positions (4 steps); MTSDF; side-by-side plus flip view | §10.4 | 2026-12-19 |
+| MSDF overlaps: removed before generating (subdivision to find crossings) | §10.4 | 2026-12-19 |
+| Keyboard input: our own `platform::Key` enum, mapped through the keyboard layout, plus modifier flags; typed text comes later as separate text events | §6.3 | 2026-12-19 |
+| textlab: magnifier follows the mouse; measurements to the console | §10.4 | 2026-12-19 |
+| Rope (first version): built in M1 with edits; own intrusive atomic ref count; 512–1024-byte leaves, 8–16 children, to be measured | §7 | 2026-12-19 |
+| M1 file view: rope-backed; open dialog; loaded on the worker pool; smooth pixel scrolling; `editor` module | §13 | 2026-12-19 |
+| Text rasterizing: our own coverage rasterizer (MSDF code kept, unused) | §10.4 | 2026-12-19 |
+| Color space: sRGB blending by default; linear stays switchable | §10.3 | 2026-12-19 |
+| Glyph atlas: skyline packer; new page when full; ASCII preloaded, rest on first use; MSDF scale from derivatives | §10.4 | 2026-12-19 |
+| Quads: bindless structured buffer; 32-byte packed layout with a clip-rect table; shaders embedded in the executable | §10.3 | 2026-12-19 |
 | C++23; errors as `std::expected<T, Error>` | §11 | 2026-12-19 |
+| Undo: a log of edits (with their reverses) on the persistent rope; grouped by runs of typing | §7 | 2026-12-21 |
+| M2: all at once; `editor::Buffer` in `osmium_document`; multiple cursors in the model; Vim-style safe save; caret always blinks while focused; save/discard/cancel prompt, but kill signals quit without asking | §13 | 2026-12-21 |
+| UI layout: rows and columns (fixed, natural or shared sizes); events go to the target, then up | §10.1 | 2026-12-21 |
+| M3: in slices; opening and saving move into a tested class first; then UI toolkit and tabs | §13 | 2026-12-21 |
+| Tabs: recent order for Ctrl+Tab; one tab per file; quitting asks about each changed file | §13 | 2026-12-21 |
+| Commands: by name, routed like events; bindings with named contexts and key sequences; the user's key file in the same slice | §10.2 | 2026-12-21 |
+| Command palette: Ctrl+Shift+P, recent first; an overlay layer in the widget tree; fuzzy matching; text fields built on `Buffer` | §10.2 | 2026-12-21 |
+| Themes: colors by role, on a built-in base; follow the system's light or dark by default; user settings now, the workspace layer in M4 | §10.2 | 2026-12-21 |
 
 ### 15.2 Open
 
 | # | Question | Section | Status / proposal |
 |---|---|---|---|
-| 1 | Rope details: leaf size, branching, summaries, undo grouping | §7 | Proposals in §7; measure in M2 |
+| 1 | Rope details: leaf size, branching, summaries | §7 | Proposals in §7; measure in M2 (undo grouping decided 2026-12-21) |
 | 2 | Large files: relax the 1 GB budget or hybrid memory-mapped leaves | §7.2 | Load fully for now; decide before 1.0 |
-| 3 | Text rendering: MSDF, own coverage rasterizer, FreeType, or a mix; own shaper vs HarfBuzz | §10.4 | Evaluate in M1 (msdfgen and FreeType need approval for the evaluation) |
+| 3 | Text shaping: own shaper vs HarfBuzz (rasterizing is decided: coverage, §10.4) | §10.4 | Own simple shaper first; revisit for ligatures or complex scripts |
 | 4 | Syntax highlighting: in-house lexers vs tree-sitter | §8.4 | Deferred; M5 starts with lexers |
 | 5 | Process model: LSP, DAP, plugins, shells as child processes | §6.1 | Proposal, not yet reviewed |
 | 8 | Position encoding: byte offsets, UTF-8 to LSP | §7.3 | Proposal, not yet reviewed |
 | 9 | Plugin IPC transport and message format | §9.4 | Proposal, not yet reviewed |
-| 11 | Retained UI design: widgets, layout model, event routing | §10.1 | To design |
+| 11 | Retained UI design: further widgets (basics, layout and event routing decided 2026-12-21) | §10.1 | Added as needed |
 | 13 | In-house components: JSON, regex, VT parser, file watching, PTYs | §4.2 | Proposal, not yet reviewed |
 | 14 | Windows installer format | §13 | Decide at M11 |
 | 15 | .NET version for the plugin host | §9.3 | Current LTS when M10 starts |
 | 16 | Switch the Slag pin from `metal` to `master` once merged | §12.2 | Check at each milestone |
 | 17 | Which GPU on multi-GPU machines: Slag's default `HighPerformance` (used in M0) or `LowPower` (integrated GPU, less power; but the monitor may hang off the discrete GPU) | §10.3 | Keep default; revisit if power matters |
-| 18 | Color space: blend and author colors in sRGB (M0 writes sRGB values through the plain view) or render through the sRGB view in linear space | §10.3 | Decide in M1, with text rendering |
 | 19 | D3D12 Agility SDK (Microsoft license, pulled in by Slag on Windows): accept for Osmium's Windows builds | §4 | Decide before M11 |

@@ -1,0 +1,352 @@
+#include "editor/TextView.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+
+namespace osmium::editor {
+
+TextView::TextView(TextPainter& textPainter, const Theme& colors, TextViewStyle viewStyle) : painter(textPainter), theme(colors), style(viewStyle)
+{
+}
+
+void TextView::setStyle(const TextViewStyle& newStyle)
+{
+    style = newStyle;
+    painter.preloadAscii(metrics().pixelSize);
+    clampScroll(); // and draws again
+}
+
+void TextView::setBuffer(Buffer* newBuffer)
+{
+    buffer = newBuffer;
+    dragUnit = DragUnit::None;
+    topLine = 0;
+    leftColumn = 0;
+    requestRedraw();
+}
+
+void TextView::setMessage(std::string text)
+{
+    message = std::move(text);
+    requestRedraw();
+}
+
+void TextView::displayScaleChanged()
+{
+    // The common characters at the new size, made in one go rather than a
+    // few at a time as they first appear.
+    painter.preloadAscii(metrics().pixelSize);
+}
+
+void TextView::layout()
+{
+    clampScroll();
+}
+
+TextView::Metrics TextView::metrics() const
+{
+    return painter.metrics(style.fontSize * displayScale(), style.lineSpacing);
+}
+
+float TextView::gutterWidth(const Metrics& m) const
+{
+    // Room for the largest line number (at least 3 digits), plus a column
+    // of padding on each side.
+    size_t lines = buffer ? buffer->text().lineCount() : 1;
+    size_t digits = std::max<size_t>(3, std::to_string(lines).size());
+    return std::round((static_cast<float>(digits) + 2.0f) * m.advance);
+}
+
+float TextView::textOffset(const Metrics& m) const
+{
+    return gutterWidth(m) + std::round(m.advance); // a column of space after the gutter
+}
+
+void TextView::clampScroll()
+{
+    requestRedraw(); // called whenever the scroll position may have changed
+    if (!buffer)
+    {
+        topLine = 0;
+        leftColumn = 0;
+        return;
+    }
+    Metrics m = metrics();
+    double lastLine = static_cast<double>(buffer->text().lineCount() - 1);
+    topLine = std::clamp(topLine, 0.0, lastLine);
+    // Sideways: until the widest line's end is in view, with a little room.
+    float textWidth = std::max(0.0f, bounds().width - textOffset(m));
+    float visibleColumns = m.advance > 0 ? textWidth / m.advance : 0;
+    double widest = static_cast<double>(buffer->widestLine()) + 4.0;
+    leftColumn = std::clamp(leftColumn, 0.0, std::max(0.0, widest - visibleColumns));
+}
+
+void TextView::scrollByPixels(float dx, float dy)
+{
+    Metrics m = metrics();
+    topLine += dy / m.lineHeight;
+    leftColumn += dx / m.advance;
+    clampScroll();
+}
+
+void TextView::scrollByWheel(float notchesX, float notchesY)
+{
+    float step = 3.0f * metrics().lineHeight;
+    scrollByPixels(notchesX * step, notchesY * step);
+}
+
+void TextView::scrollByLines(float lines)
+{
+    topLine += lines;
+    clampScroll();
+}
+
+void TextView::scrollByPages(float pages)
+{
+    // A page is the lines in view, less one, so a line of context stays.
+    float visibleLines = bounds().height / metrics().lineHeight;
+    topLine += pages * std::max(1.0f, std::floor(visibleLines) - 1.0f);
+    clampScroll();
+}
+
+void TextView::scrollByColumns(float columns)
+{
+    leftColumn += columns;
+    clampScroll();
+}
+
+void TextView::scrollToStart()
+{
+    topLine = 0;
+    leftColumn = 0;
+    requestRedraw();
+}
+
+void TextView::scrollToEnd()
+{
+    if (buffer)
+    {
+        // The last line at the bottom of the view, not the top.
+        float visibleLines = bounds().height / metrics().lineHeight;
+        topLine = static_cast<double>(buffer->text().lineCount()) - std::floor(visibleLines);
+        leftColumn = 0;
+        clampScroll();
+    }
+}
+
+void TextView::setScrollPosition(ScrollPosition position)
+{
+    topLine = position.line;
+    leftColumn = position.column;
+    clampScroll();
+}
+
+double TextView::scrollPixelsY(const Metrics& m) const
+{
+    return std::round(topLine * m.lineHeight);
+}
+
+size_t TextView::pageLines() const
+{
+    float lines = std::floor(bounds().height / metrics().lineHeight);
+    return static_cast<size_t>(std::max(1.0f, lines - 1.0f)); // a line of context stays
+}
+
+void TextView::revealCaret()
+{
+    if (!buffer)
+    {
+        return;
+    }
+    Metrics m = metrics();
+    size_t head = buffer->primaryCursor().head;
+    double line = static_cast<double>(buffer->text().lineOf(head));
+    double column = static_cast<double>(buffer->columnOf(head));
+    // Room kept around the caret: a couple of lines, a few columns.
+    float visibleLines = std::floor(bounds().height / m.lineHeight);
+    float lineMargin = std::min(2.0f, std::max(0.0f, std::floor((visibleLines - 1.0f) / 2.0f)));
+    if (line - lineMargin < topLine)
+    {
+        topLine = std::max(0.0, line - lineMargin);
+    }
+    else if (line + 1.0f + lineMargin > topLine + visibleLines)
+    {
+        topLine = line + 1.0f + lineMargin - visibleLines;
+    }
+    float visibleColumns = std::max(0.0f, (bounds().width - textOffset(m)) / m.advance);
+    float columnMargin = std::min(4.0f, std::floor(visibleColumns / 4.0f));
+    if (column - columnMargin < leftColumn)
+    {
+        leftColumn = std::max(0.0, column - columnMargin);
+    }
+    else if (column + 1.0f + columnMargin > leftColumn + visibleColumns)
+    {
+        leftColumn = column + 1.0f + columnMargin - visibleColumns;
+    }
+    clampScroll();
+}
+
+size_t TextView::offsetAt(float x, float y) const
+{
+    if (!buffer)
+    {
+        return 0;
+    }
+    Metrics m = metrics();
+    double row = std::floor((y - bounds().y + scrollPixelsY(m)) / m.lineHeight);
+    size_t lines = buffer->text().lineCount();
+    if (row < 0.0)
+    {
+        return 0; // above the first line (dragging up past the top)
+    }
+    if (row >= static_cast<double>(lines))
+    {
+        return buffer->text().size();
+    }
+    double column = (x - (bounds().x + textOffset(m)) + leftColumn * m.advance) / m.advance;
+    return buffer->offsetAtColumn(static_cast<size_t>(row), std::max(0.0, column));
+}
+
+bool TextView::isOverText(float x, float y) const
+{
+    return buffer && x >= bounds().x + gutterWidth(metrics()) && x < bounds().x + bounds().width && y >= bounds().y &&
+           y < bounds().y + bounds().height;
+}
+
+ui::Rect TextView::caretRect() const
+{
+    if (!buffer)
+    {
+        return {bounds().x, bounds().y, 1.0f, 1.0f};
+    }
+    Metrics m = metrics();
+    size_t head = buffer->primaryCursor().head;
+    double line = static_cast<double>(buffer->text().lineOf(head));
+    double column = static_cast<double>(buffer->columnOf(head));
+    float x = bounds().x + textOffset(m) + static_cast<float>((column - leftColumn) * m.advance);
+    float y = bounds().y + static_cast<float>(line * m.lineHeight - scrollPixelsY(m));
+    return {x, y, std::max(1.0f, std::round(style.caretWidth * displayScale())), m.lineHeight};
+}
+
+Result<void> TextView::drawText(render::DrawList& list, std::string_view text, double x, float baseline, float left,
+                                float right, render::Color color, uint16_t clip)
+{
+    size_t tabWidth = buffer ? buffer->tabWidth() : style.tabWidth;
+    return painter.drawLine(list, text, metrics(), tabWidth, x, baseline, left, right, color, clip);
+}
+
+Result<void> TextView::draw(render::DrawList& list)
+{
+    Metrics m = metrics();
+    float right = bounds().x + bounds().width;
+    float bottom = bounds().y + bounds().height;
+
+    if (!buffer)
+    {
+        // The message, centered.
+        float width = static_cast<float>(columnsOf(message, style.tabWidth)) * m.advance;
+        float x = std::round(bounds().x + (bounds().width - width) / 2.0f);
+        float y = std::round(bounds().y + (bounds().height - m.lineHeight) / 2.0f) + m.baseline;
+        return drawText(list, message, x, y, bounds().x, right, theme.faintText, 0);
+    }
+
+    const buffer::Rope& rope = buffer->text();
+    std::span<const Cursor> cursors = buffer->cursors();
+    float gutter = gutterWidth(m);
+    list.addRect(bounds().x, bounds().y, gutter, bounds().height, theme.gutter);
+    float textLeft = bounds().x + textOffset(m);
+    uint16_t gutterClip = list.addClip(bounds().x, bounds().y, gutter, bounds().height);
+    uint16_t textClip = list.addClip(bounds().x + gutter, bounds().y, bounds().width - gutter, bounds().height);
+
+    // Each line is read from its start up to the last visible column, and
+    // no further: a character is at most 4 bytes and at least one column
+    // wide. So a very long line (a minified file) costs no more than a
+    // short one near its start, but the cost grows as the view scrolls
+    // right along it: columns don't map simply to bytes (tabs, multi-byte
+    // and invalid characters), so there's no jumping to the left column.
+    // On a 1 MB one-line file: 0.03 ms of layout at the start, 0.5 ms at
+    // column 100,000, 2.4 ms at 900,000. A per-line column-to-byte index
+    // would fix that (spec §7: known limits).
+    double scrollX = leftColumn * m.advance;
+    size_t lastColumn = static_cast<size_t>(std::ceil(leftColumn + (right - textLeft) / m.advance)) + 1;
+    size_t byteLimit = (lastColumn + 1) * 4;
+
+    // Whole pixels vertically: coverage glyphs are made for whole-pixel
+    // baselines, so the scroll offset is rounded, not the glyphs.
+    double scrollY = scrollPixelsY(m);
+    float caretWidth = std::max(1.0f, std::round(style.caretWidth * displayScale()));
+    auto columnX = [&](size_t offset) {
+        double column = static_cast<double>(buffer->columnOf(offset));
+        return static_cast<float>(textLeft - scrollX + column * m.advance);
+    };
+    size_t firstLine = static_cast<size_t>(scrollY / m.lineHeight);
+    for (size_t line = firstLine; line < rope.lineCount(); ++line)
+    {
+        float top = bounds().y + static_cast<float>(static_cast<double>(line) * m.lineHeight - scrollY);
+        if (top >= bottom)
+        {
+            break;
+        }
+        float baseline = top + m.baseline;
+
+        std::string number = std::to_string(line + 1);
+        float numberX = bounds().x + gutter - (static_cast<float>(number.size()) + 1.0f) * m.advance;
+        if (Result<void> drawn = drawText(list, number, numberX, baseline, bounds().x, bounds().x + gutter,
+                                          theme.faintText, gutterClip);
+            !drawn)
+        {
+            return drawn;
+        }
+
+        size_t start = rope.lineStart(line);
+        size_t contentEnd = buffer->lineContentEnd(line);
+        size_t breakEnd = line + 1 < rope.lineCount() ? rope.lineStart(line + 1) : rope.size();
+
+        // Selections, behind the text. Cursors are sorted and apart, so the
+        // ones touching this line are found by a binary search.
+        auto first = std::lower_bound(cursors.begin(), cursors.end(), start,
+                                      [](const Cursor& c, size_t offset) { return c.end() < offset; });
+        for (auto c = first; c != cursors.end() && c->start() <= breakEnd; ++c)
+        {
+            size_t from = std::max(c->start(), start);
+            size_t to = std::min(c->end(), contentEnd);
+            if (!c->hasSelection() || c->end() <= start || from > contentEnd)
+            {
+                continue;
+            }
+            float x0 = columnX(from);
+            float x1 = columnX(to);
+            if (c->end() > contentEnd)
+            {
+                x1 += m.advance; // the line break is selected: show a column for it
+            }
+            list.addRect(x0, top, x1 - x0, m.lineHeight, theme.selection, 0, textClip);
+        }
+
+        size_t end = std::min(rope.lineEnd(line), start + byteLimit);
+        lineText.clear();
+        rope.appendText(start, end, lineText);
+        if (Result<void> drawn = drawText(list, lineText, textLeft - scrollX, baseline, textLeft, right, theme.text,
+                                          textClip);
+            !drawn)
+        {
+            return drawn;
+        }
+
+        // Carets, on top.
+        if (caretVisible && hasFocus())
+        {
+            for (auto c = first; c != cursors.end() && c->head <= contentEnd; ++c)
+            {
+                if (c->head >= start)
+                {
+                    list.addRect(std::round(columnX(c->head)), top, caretWidth, m.lineHeight, theme.caret, 0, textClip);
+                }
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace osmium::editor

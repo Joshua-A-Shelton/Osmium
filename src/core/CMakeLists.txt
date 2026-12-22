@@ -1,8 +1,19 @@
 # core: foundations every other module may use. No SDL, no Slag (spec §6.3).
 add_library(osmium_core STATIC
     Error.h
+    File.h
+    File.cpp
+    Fuzzy.h
+    Fuzzy.cpp
+    Json.h
+    Json.cpp
     Log.h
-    Log.cpp)
+    Log.cpp
+    Ref.h
+    WorkerPool.h
+    WorkerPool.cpp
+    Utf8.h
+    Utf8.cpp)
 # Headers are included as "core/Log.h", so the include root is src/.
 target_include_directories(osmium_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(osmium_core PUBLIC osmium_options)

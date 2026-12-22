@@ -1,0 +1,228 @@
+#include "editor/Commands.h"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace osmium::editor {
+
+namespace {
+
+constexpr bool repeats = true;
+
+constexpr Command commandList[] = {
+    {"file.open", "Open File"},
+    {"file.save", "Save"},
+    {"file.saveAs", "Save As"},
+    {"file.close", "Close File"},
+    {"file.nextRecent", "Next Recent File", repeats},
+    {"file.previousRecent", "Previous Recent File", repeats},
+    {"keys.edit", "Edit Keyboard Shortcuts"},
+    {"settings.edit", "Edit Settings"},
+    {"theme.edit", "Edit Theme"},
+
+    // The palette's own; it doesn't list these.
+    {"palette.show", "Show Commands"},
+    {"palette.run", "Run Selected"},
+    {"palette.close", "Close"},
+    {"palette.up", "Up", repeats},
+    {"palette.down", "Down", repeats},
+    {"palette.pageUp", "Page Up", repeats},
+    {"palette.pageDown", "Page Down", repeats},
+
+    {"edit.undo", "Undo", repeats},
+    {"edit.redo", "Redo", repeats},
+    {"edit.copy", "Copy"},
+    {"edit.cut", "Cut"},
+    {"edit.paste", "Paste", repeats},
+    {"edit.newline", "Insert Line Break", repeats},
+    {"edit.tab", "Insert Tab", repeats},
+    {"edit.deleteLeft", "Delete Left", repeats},
+    {"edit.deleteRight", "Delete Right", repeats},
+    {"edit.deleteWordLeft", "Delete Word Left", repeats},
+    {"edit.deleteWordRight", "Delete Word Right", repeats},
+
+    {"cursor.left", "Move Left", repeats},
+    {"cursor.right", "Move Right", repeats},
+    {"cursor.up", "Move Up", repeats},
+    {"cursor.down", "Move Down", repeats},
+    {"cursor.wordLeft", "Move Word Left", repeats},
+    {"cursor.wordRight", "Move Word Right", repeats},
+    {"cursor.lineStart", "Move to Line Start", repeats},
+    {"cursor.lineEnd", "Move to Line End", repeats},
+    {"cursor.pageUp", "Move Page Up", repeats},
+    {"cursor.pageDown", "Move Page Down", repeats},
+    {"cursor.fileStart", "Move to File Start", repeats},
+    {"cursor.fileEnd", "Move to File End", repeats},
+    {"cursor.addAbove", "Add Cursor Above", repeats},
+    {"cursor.addBelow", "Add Cursor Below", repeats},
+    {"cursor.single", "Back to One Cursor"},
+
+    {"select.all", "Select All"},
+    {"select.left", "Select Left", repeats},
+    {"select.right", "Select Right", repeats},
+    {"select.up", "Select Up", repeats},
+    {"select.down", "Select Down", repeats},
+    {"select.wordLeft", "Select Word Left", repeats},
+    {"select.wordRight", "Select Word Right", repeats},
+    {"select.lineStart", "Select to Line Start", repeats},
+    {"select.lineEnd", "Select to Line End", repeats},
+    {"select.pageUp", "Select Page Up", repeats},
+    {"select.pageDown", "Select Page Down", repeats},
+    {"select.fileStart", "Select to File Start", repeats},
+    {"select.fileEnd", "Select to File End", repeats},
+
+    {"scroll.up", "Scroll Up", repeats},
+    {"scroll.down", "Scroll Down", repeats},
+};
+
+struct DefaultKey
+{
+    std::string_view keys;
+    std::string_view command;
+};
+
+constexpr DefaultKey keysEverywhere[] = {
+    {"Ctrl+O", "file.open"},
+    {"Ctrl+S", "file.save"},
+    {"Ctrl+Shift+S", "file.saveAs"},
+    {"Ctrl+W", "file.close"},
+    {"Ctrl+Tab", "file.nextRecent"},
+    {"Ctrl+Shift+Tab", "file.previousRecent"},
+    {"Ctrl+K Ctrl+S", "keys.edit"},
+    {"Ctrl+,", "settings.edit"},
+    {"Ctrl+K Ctrl+T", "theme.edit"},
+    {"Ctrl+Shift+P", "palette.show"},
+};
+
+// Editing within a line: in a file's text and in one-line fields alike.
+constexpr DefaultKey keysInText[] = {
+    {"Ctrl+Z", "edit.undo"},
+    {"Ctrl+Shift+Z", "edit.redo"},
+    {"Ctrl+Y", "edit.redo"},
+    {"Ctrl+C", "edit.copy"},
+    {"Ctrl+X", "edit.cut"},
+    {"Ctrl+V", "edit.paste"},
+    {"Backspace", "edit.deleteLeft"},
+    {"Shift+Backspace", "edit.deleteLeft"},
+    {"Delete", "edit.deleteRight"},
+    {"Ctrl+Backspace", "edit.deleteWordLeft"},
+    {"Ctrl+Delete", "edit.deleteWordRight"},
+    {"Left", "cursor.left"},
+    {"Right", "cursor.right"},
+    {"Ctrl+Left", "cursor.wordLeft"},
+    {"Ctrl+Right", "cursor.wordRight"},
+    {"Home", "cursor.lineStart"},
+    {"End", "cursor.lineEnd"},
+    {"Ctrl+Home", "cursor.fileStart"},
+    {"Ctrl+End", "cursor.fileEnd"},
+    {"Ctrl+A", "select.all"},
+    {"Shift+Left", "select.left"},
+    {"Shift+Right", "select.right"},
+    {"Ctrl+Shift+Left", "select.wordLeft"},
+    {"Ctrl+Shift+Right", "select.wordRight"},
+    {"Shift+Home", "select.lineStart"},
+    {"Shift+End", "select.lineEnd"},
+    {"Ctrl+Shift+Home", "select.fileStart"},
+    {"Ctrl+Shift+End", "select.fileEnd"},
+};
+
+constexpr DefaultKey keysInEditor[] = {
+    {"Enter", "edit.newline"},
+    {"Shift+Enter", "edit.newline"},
+    {"Tab", "edit.tab"},
+    {"Up", "cursor.up"},
+    {"Down", "cursor.down"},
+    {"PageUp", "cursor.pageUp"},
+    {"PageDown", "cursor.pageDown"},
+    {"Ctrl+Alt+Up", "cursor.addAbove"},
+    {"Ctrl+Alt+Down", "cursor.addBelow"},
+    {"Escape", "cursor.single"},
+    {"Shift+Up", "select.up"},
+    {"Shift+Down", "select.down"},
+    {"Shift+PageUp", "select.pageUp"},
+    {"Shift+PageDown", "select.pageDown"},
+    {"Ctrl+Up", "scroll.up"},
+    {"Ctrl+Down", "scroll.down"},
+};
+
+constexpr DefaultKey keysInPalette[] = {
+    {"Enter", "palette.run"},
+    {"Escape", "palette.close"},
+    {"Up", "palette.up"},
+    {"Down", "palette.down"},
+    {"PageUp", "palette.pageUp"},
+    {"PageDown", "palette.pageDown"},
+};
+
+} // namespace
+
+std::span<const Command> commands()
+{
+    return commandList;
+}
+
+const Command* findCommand(std::string_view name)
+{
+    auto found = std::ranges::find(commandList, name, &Command::name);
+    return found != std::end(commandList) ? found : nullptr;
+}
+
+bool isKeyContext(std::string_view name)
+{
+    return name == editorContext || name == fieldContext || name == paletteContext;
+}
+
+ui::Keymap defaultKeymap()
+{
+    ui::Keymap keymap;
+    auto addAll = [&](std::span<const DefaultKey> keys, std::string_view context) {
+        for (const DefaultKey& key : keys)
+        {
+            if (auto parsed = ui::parseKeys(key.keys)) // always: a test checks the tables
+            {
+                keymap.add({std::move(*parsed), std::string(context), std::string(key.command)});
+            }
+        }
+    };
+    addAll(keysEverywhere, "");
+    addAll(keysInText, editorContext);
+    addAll(keysInEditor, editorContext);
+    addAll(keysInText, fieldContext);
+    addAll(keysInPalette, paletteContext);
+    return keymap;
+}
+
+std::string newKeyFile()
+{
+    std::string text = R"(// Your keyboard shortcuts. They apply as soon as this file is saved, and
+// come before the built-in ones listed below.
+//
+// "keys" is a shortcut, or several to press one after another. "context"
+// may limit it to one place: "editor" (a file's text), "field" (one-line
+// text fields) or "palette" (the command palette). null as the command
+// removes a built-in shortcut.
+[
+    // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
+    // { "keys": "Ctrl+K Ctrl+W", "command": "file.close" },
+    // { "keys": "Ctrl+Y", "command": null },
+]
+
+// Built in:
+//
+)";
+    auto add = [&](std::span<const DefaultKey> keys, std::string_view where) {
+        for (const DefaultKey& key : keys)
+        {
+            const Command* command = findCommand(key.command);
+            text += std::format("//   {:<18} {:<22} {}{}\n", key.keys, key.command, command ? command->title : "", where);
+        }
+    };
+    add(keysEverywhere, "");
+    add(keysInText, " (editor, field)");
+    add(keysInEditor, " (editor)");
+    add(keysInPalette, " (palette)");
+    return text;
+}
+
+} // namespace osmium::editor

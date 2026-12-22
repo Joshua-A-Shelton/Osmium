@@ -1,6 +1,9 @@
 # app: the osmium executable; startup and the main loop (spec §6.3).
 add_executable(osmium main.cpp)
-target_link_libraries(osmium PRIVATE osmium_core osmium_platform osmium_render)
+target_link_libraries(osmium PRIVATE osmium_core osmium_platform osmium_render osmium_ui osmium_editor)
+# The bundled font is read from the source tree until packaging installs
+# assets next to the executable.
+target_compile_definitions(osmium PRIVATE "OSMIUM_ASSETS_DIR=\"${PROJECT_SOURCE_DIR}/assets\"")
 
 # Slag's header for the D3D12 Agility SDK exports, which must live in the
 # executable itself. Only Windows uses it.

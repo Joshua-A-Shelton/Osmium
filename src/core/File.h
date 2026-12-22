@@ -1,0 +1,35 @@
+#pragma once
+
+// Whole-file reading. Small files (fonts, settings) are simplest to read in
+// one go; large documents get their own path through the text buffer later.
+
+#include "core/Error.h"
+
+#include <cstddef>
+#include <filesystem>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace osmium {
+
+// Reads the entire file into memory.
+Result<std::vector<std::byte>> readFile(const std::filesystem::path& path);
+
+// Writes `pieces`, one after another, as the file's whole contents, safely
+// (spec §13, M2; Vim's `backupcopy=auto`):
+//
+// - A symlink is followed: the file it points to is what's written.
+// - A file the user may not write (a read-only one) is refused.
+// - Normally the data goes to a new file beside the original, is flushed to
+//   the disk, takes the original's permissions (and owner), and is renamed
+//   over it. A crash or a full disk never leaves a half-written file.
+// - Where a rename would break something, the file is written in place
+//   instead: it has other hard links, its owner or group can't be given to
+//   the new file, or no new file can be made in its folder.
+//
+// If writing fails, the original is left as it was (except when writing in
+// place, where it may be cut short).
+Result<void> writeFile(const std::filesystem::path& path, std::span<const std::string_view> pieces);
+
+} // namespace osmium

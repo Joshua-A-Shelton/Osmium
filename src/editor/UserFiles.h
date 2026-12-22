@@ -1,0 +1,86 @@
+#pragma once
+
+// The user's own files, in the configuration folder (spec §10.2): their
+// settings, themes and shortcuts, and what they add up to now.
+//
+//   settings.json   Settings.h
+//   keys.json       ui/Keymap.h
+//   themes/*.json   Theme.h
+//
+// None of them has to exist. The load functions return a message for each
+// mistake, starting with the file's name. A file that can't be read at all
+// (it isn't valid JSON) changes nothing, so a slip while editing one
+// doesn't throw everything back to the defaults.
+//
+// They're small, and read on the main thread.
+
+#include "core/Error.h"
+#include "editor/Settings.h"
+#include "editor/Theme.h"
+#include "ui/Keymap.h"
+
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace osmium::editor {
+
+class UserFiles
+{
+public:
+    // `folder` may be empty (the system doesn't give one): then there are
+    // only the defaults. Nothing is read yet.
+    explicit UserFiles(std::filesystem::path folder);
+
+    const Settings& settings() const
+    {
+        return currentSettings;
+    }
+    // This stays the same object, so widgets can refer to it.
+    const Theme& theme() const
+    {
+        return currentTheme;
+    }
+    const ui::Keymap& keymap() const
+    {
+        return currentKeymap;
+    }
+
+    std::vector<std::string> loadKeys();
+    std::vector<std::string> loadSettings(); // and the theme they name
+    // Whether the desktop is dark, for the "system" theme. Loads the theme
+    // that calls for.
+    std::vector<std::string> setSystemDark(bool dark);
+
+    // What a file that was just saved calls for loading again.
+    enum class Kind
+    {
+        None,
+        Keys,
+        Settings, // or a theme
+    };
+    Kind kindOf(const std::filesystem::path& path) const;
+
+    // The files to open for editing. One that doesn't exist yet is made,
+    // explaining itself. For a built-in theme, which has no file, it's a
+    // new theme based on it.
+    Result<std::filesystem::path> keysFile() const;
+    Result<std::filesystem::path> settingsFile() const;
+    Result<std::filesystem::path> themeFile() const;
+
+private:
+    std::filesystem::path themePath(std::string_view name) const;
+    std::string themeName() const; // the one the settings call for
+    std::vector<std::string> loadTheme();
+    Result<std::filesystem::path> makeIfMissing(std::filesystem::path path, const std::string& contents) const;
+
+    std::filesystem::path folder;
+    Settings currentSettings;
+    Theme currentTheme;
+    std::string loadedTheme; // currentTheme's name
+    ui::Keymap currentKeymap;
+    bool systemDark = true;
+};
+
+} // namespace osmium::editor

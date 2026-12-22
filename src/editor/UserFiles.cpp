@@ -1,0 +1,215 @@
+#include "editor/UserFiles.h"
+
+#include "core/File.h"
+#include "core/Json.h"
+#include "editor/Commands.h"
+
+#include <array>
+#include <format>
+#include <iterator>
+#include <optional>
+#include <utility>
+
+namespace osmium::editor {
+
+namespace {
+
+std::string nameText(const std::filesystem::path& path)
+{
+    std::u8string name = path.filename().u8string();
+    return std::string(name.begin(), name.end());
+}
+
+bool isThere(const std::filesystem::path& path)
+{
+    std::error_code ignored;
+    return std::filesystem::exists(path, ignored);
+}
+
+// The file's contents, or nothing after noting why.
+std::optional<Json> readJson(const std::filesystem::path& path, std::vector<std::string>& problems)
+{
+    Result<std::vector<std::byte>> bytes = readFile(path);
+    if (!bytes)
+    {
+        problems.push_back(sentence(bytes.error().message));
+        return std::nullopt;
+    }
+    Result<Json> json = Json::parse({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
+    if (!json)
+    {
+        problems.push_back(std::format("{}, {}", nameText(path), json.error().message));
+        return std::nullopt;
+    }
+    return std::move(*json);
+}
+
+void addProblems(const std::filesystem::path& path, const std::vector<std::string>& found,
+                 std::vector<std::string>& problems)
+{
+    for (const std::string& problem : found)
+    {
+        problems.push_back(std::format("{}, {}", nameText(path), problem));
+    }
+}
+
+} // namespace
+
+UserFiles::UserFiles(std::filesystem::path configFolder)
+    : folder(std::move(configFolder)), currentTheme(darkTheme()), loadedTheme("dark"), currentKeymap(defaultKeymap())
+{
+}
+
+std::vector<std::string> UserFiles::loadKeys()
+{
+    std::vector<std::string> problems;
+    std::filesystem::path path = folder / "keys.json";
+    if (folder.empty() || !isThere(path))
+    {
+        currentKeymap = defaultKeymap();
+        return problems;
+    }
+    if (std::optional<Json> json = readJson(path, problems))
+    {
+        currentKeymap = defaultKeymap();
+        addProblems(path,
+                    ui::readKeyFile(
+                        *json, currentKeymap, [](std::string_view name) { return findCommand(name) != nullptr; },
+                        isKeyContext),
+                    problems);
+    }
+    return problems;
+}
+
+std::vector<std::string> UserFiles::loadSettings()
+{
+    std::vector<std::string> problems;
+    std::filesystem::path path = folder / "settings.json";
+    if (folder.empty() || !isThere(path))
+    {
+        currentSettings = {};
+    }
+    else if (std::optional<Json> json = readJson(path, problems))
+    {
+        currentSettings = {};
+        addProblems(path, readSettings(*json, currentSettings), problems);
+    }
+    std::vector<std::string> more = loadTheme();
+    problems.insert(problems.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+    return problems;
+}
+
+std::vector<std::string> UserFiles::setSystemDark(bool dark)
+{
+    systemDark = dark;
+    return loadTheme();
+}
+
+std::string UserFiles::themeName() const
+{
+    return currentSettings.theme != "system" ? currentSettings.theme
+           : systemDark                      ? currentSettings.darkTheme
+                                             : currentSettings.lightTheme;
+}
+
+std::filesystem::path UserFiles::themePath(std::string_view name) const
+{
+    std::u8string file(name.begin(), name.end());
+    return folder / "themes" / (file + u8".json");
+}
+
+std::vector<std::string> UserFiles::loadTheme()
+{
+    std::vector<std::string> problems;
+    std::string name = themeName();
+    if (std::optional<Theme> builtIn = builtInTheme(name))
+    {
+        currentTheme = *builtIn;
+        loadedTheme = name;
+        return problems;
+    }
+    // A name, not a path to somewhere else.
+    bool isName = !name.empty() && name.find_first_of("/\\") == std::string::npos;
+    if (folder.empty() || !isName || !isThere(themePath(name)))
+    {
+        problems.push_back(std::format("There's no theme called \"{}\" in the themes folder", name));
+    }
+    else if (std::optional<Json> json = readJson(themePath(name), problems))
+    {
+        addProblems(themePath(name), readTheme(*json, currentTheme), problems);
+        loadedTheme = name;
+        return problems;
+    }
+    if (loadedTheme != name) // else the one that's there is its last good version
+    {
+        loadedTheme = systemDark ? "dark" : "light";
+        currentTheme = *builtInTheme(loadedTheme);
+    }
+    return problems;
+}
+
+UserFiles::Kind UserFiles::kindOf(const std::filesystem::path& path) const
+{
+    // Compared as files, not as text: the folder may be a symlink.
+    std::error_code ignored;
+    if (folder.empty())
+    {
+        return Kind::None;
+    }
+    if (std::filesystem::equivalent(path, folder / "keys.json", ignored))
+    {
+        return Kind::Keys;
+    }
+    bool isSettings = std::filesystem::equivalent(path, folder / "settings.json", ignored) ||
+                      std::filesystem::equivalent(path.parent_path(), folder / "themes", ignored);
+    // The theme in use may itself be a symlink to somewhere else.
+    std::string theme = themeName();
+    bool isTheme = !builtInTheme(theme) && std::filesystem::equivalent(path, themePath(theme), ignored);
+    return isSettings || isTheme ? Kind::Settings : Kind::None;
+}
+
+Result<std::filesystem::path> UserFiles::makeIfMissing(std::filesystem::path path, const std::string& contents) const
+{
+    if (folder.empty())
+    {
+        return fail(ErrorCode::FileSystem, "there's no home folder to keep it in");
+    }
+    if (!isThere(path))
+    {
+        std::error_code ignored; // writing the file will say what's wrong
+        std::filesystem::create_directories(path.parent_path(), ignored);
+        std::array<std::string_view, 1> pieces = {contents};
+        if (Result<void> written = writeFile(path, pieces); !written)
+        {
+            return std::unexpected(written.error());
+        }
+    }
+    return path;
+}
+
+Result<std::filesystem::path> UserFiles::keysFile() const
+{
+    return makeIfMissing(folder / "keys.json", newKeyFile());
+}
+
+Result<std::filesystem::path> UserFiles::settingsFile() const
+{
+    return makeIfMissing(folder / "settings.json", newSettingsFile());
+}
+
+Result<std::filesystem::path> UserFiles::themeFile() const
+{
+    std::string name = themeName();
+    if (name.empty() || name.find_first_of("/\\") != std::string::npos)
+    {
+        name = loadedTheme;
+    }
+    std::string base = builtInTheme(name) ? name : systemDark ? "dark" : "light";
+    if (builtInTheme(name))
+    {
+        name = "my-" + name;
+    }
+    return makeIfMissing(themePath(name), newThemeFile(name, base));
+}
+
+} // namespace osmium::editor

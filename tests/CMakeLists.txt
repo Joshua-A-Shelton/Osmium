@@ -1,0 +1,31 @@
+# Unit tests (spec §12.3): everything that runs without a window or a GPU.
+add_executable(osmium_tests
+    TestMain.cpp
+    text/FontTests.cpp
+    text/CoverageTests.cpp
+    text/MsdfTests.cpp
+    text/PolynomialTests.cpp
+    text/OverlapTests.cpp
+    text/AtlasTests.cpp
+    core/RefTests.cpp
+    core/WorkerPoolTests.cpp
+    core/Utf8Tests.cpp
+    core/FileTests.cpp
+    core/JsonTests.cpp
+    core/FuzzyTests.cpp
+    buffer/RopeTests.cpp
+    editor/DocumentTests.cpp
+    editor/BufferTests.cpp
+    editor/FileSessionTests.cpp
+    editor/PaletteListTests.cpp
+    editor/SettingsTests.cpp
+    ui/LayoutTests.cpp
+    ui/EventTests.cpp
+    ui/OverlayTests.cpp
+    ui/KeymapTests.cpp
+    # The draw list is plain CPU code; the rest of render needs a GPU.
+    ${PROJECT_SOURCE_DIR}/src/render/Quad.cpp)
+target_link_libraries(osmium_tests PRIVATE osmium_text osmium_buffer osmium_document osmium_ui doctest::doctest)
+# Tests read the bundled assets straight from the source tree.
+target_compile_definitions(osmium_tests PRIVATE "OSMIUM_ASSETS_DIR=\"${PROJECT_SOURCE_DIR}/assets\"")
+doctest_discover_tests(osmium_tests)

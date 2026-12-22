@@ -9,6 +9,7 @@
 // a folder somewhere in the tree.
 
 #include "core/Error.h"
+#include "project/Ignore.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -23,19 +24,26 @@ struct Entry
 {
     std::filesystem::path name;
     bool isFolder = false; // or a link to one
+    bool isIgnored = false; // by git
+};
+
+struct Contents
+{
+    std::vector<Entry> entries;
+    Ignores ignores; // that applied, for the folders in it
 };
 
 // What's in a folder, in the order it's shown: folders first, then files,
 // each by name without regard to case. Without ".git". Slow (it's the disk),
 // so it's for a worker.
-Result<std::vector<Entry>> readFolder(const std::filesystem::path& folder);
+Result<Contents> readFolder(const std::filesystem::path& folder, Ignores ignores = {});
 
 class FileTree
 {
 public:
     struct Node
     {
-        enum class Contents // of a folder
+        enum class State // of a folder
         {
             Unread,
             Reading,
@@ -44,8 +52,10 @@ public:
         std::filesystem::path name;
         Node* parent = nullptr; // null for the root
         bool isFolder = false;
+        bool isIgnored = false;
         bool expanded = false;
-        Contents contents = Contents::Unread;
+        State state = State::Unread;
+        Ignores ignores; // in it, once it's read
         std::vector<std::unique_ptr<Node>> children;
     };
     struct Row
@@ -83,7 +93,7 @@ public:
     // means that. False also if that's under way.
     bool expand(Node& node);
     void collapse(Node& node); // if the selected row was in it, it's selected
-    void setContents(Node& node, const std::vector<Entry>& entries);
+    void setContents(Node& node, const Contents& contents);
     void readFailed(Node& node); // it's collapsed; expanding it tries again
 
     // How far the view is scrolled down, in rows. Kept here, set by the view.

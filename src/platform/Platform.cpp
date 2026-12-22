@@ -989,20 +989,41 @@ bool systemPrefersDark()
     return SDL_GetSystemTheme() != SDL_SYSTEM_THEME_LIGHT;
 }
 
+namespace {
+
+// An environment variable with a path; empty if it's not set. SDL's getenv
+// gives UTF-8 everywhere.
+std::filesystem::path pathVariable(const char* name)
+{
+    const char* value = SDL_getenv(name);
+    return std::filesystem::path(reinterpret_cast<const char8_t*>(value ? value : ""));
+}
+
+} // namespace
+
+std::filesystem::path gitIgnoreFile()
+{
+    std::filesystem::path base = pathVariable("XDG_CONFIG_HOME"); // on Windows too
+    if (base.empty())
+    {
+        base = pathVariable("HOME");
+#if defined(_WIN32)
+        base = base.empty() ? pathVariable("USERPROFILE") : base;
+#endif
+        base = base.empty() ? base : base / ".config";
+    }
+    return base.empty() ? base : base / "git" / "ignore";
+}
+
 std::filesystem::path configFolder()
 {
-    // SDL's getenv gives UTF-8 everywhere.
-    auto variable = [](const char* name) {
-        const char* value = SDL_getenv(name);
-        return std::filesystem::path(reinterpret_cast<const char8_t*>(value ? value : ""));
-    };
 #if defined(_WIN32)
-    std::filesystem::path base = variable("APPDATA");
+    std::filesystem::path base = pathVariable("APPDATA");
 #else
-    std::filesystem::path base = variable("XDG_CONFIG_HOME");
+    std::filesystem::path base = pathVariable("XDG_CONFIG_HOME");
     if (!base.is_absolute()) // the standard says to ignore it then
     {
-        base = variable("HOME");
+        base = pathVariable("HOME");
         base = base.empty() ? base : base / ".config";
     }
 #endif

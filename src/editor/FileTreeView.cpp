@@ -262,8 +262,8 @@ Result<void> FileTreeView::drawRow(render::DrawList& list, size_t row, uint16_t 
     {
         name = pathText(shown.node->name.filename());
     }
-    return painter.drawLine(list, name, m, tabWidth, x + arrowWidth * m.advance, baseline, left, right, theme.text,
-                            clip);
+    return painter.drawLine(list, name, m, tabWidth, x + arrowWidth * m.advance, baseline, left, right,
+                            shown.node->isIgnored ? theme.mutedText : theme.text, clip);
 }
 
 Result<void> FileTreeView::draw(render::DrawList& list)

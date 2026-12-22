@@ -24,7 +24,7 @@ std::string lowerCase(std::string text)
 
 } // namespace
 
-Result<std::vector<Entry>> readFolder(const std::filesystem::path& folder)
+Result<Contents> readFolder(const std::filesystem::path& folder, Ignores ignores)
 {
     struct Found
     {
@@ -42,7 +42,9 @@ Result<std::vector<Entry>> readFolder(const std::filesystem::path& folder)
         if (name != ".git")
         {
             std::string text = pathText(name);
-            found.push_back({{std::move(name), at->is_directory(unknown)}, lowerCase(text), text});
+            bool isFolder = at->is_directory(unknown);
+            bool isIgnored = ignores.contains(name, isFolder && !at->is_symlink(unknown));
+            found.push_back({{std::move(name), isFolder, isIgnored}, lowerCase(text), text});
         }
         at.increment(error);
     }
@@ -57,13 +59,14 @@ Result<std::vector<Entry>> readFolder(const std::filesystem::path& folder)
         }
         return a.key != b.key ? a.key < b.key : a.text < b.text;
     });
-    std::vector<Entry> entries;
-    entries.reserve(found.size());
+    Contents contents;
+    contents.ignores = std::move(ignores);
+    contents.entries.reserve(found.size());
     for (Found& each : found)
     {
-        entries.push_back(std::move(each.entry));
+        contents.entries.push_back(std::move(each.entry));
     }
-    return entries;
+    return contents;
 }
 
 FileTree::FileTree(const std::filesystem::path& folder)
@@ -161,10 +164,10 @@ bool FileTree::expand(Node& node)
         return false;
     }
     node.expanded = true;
-    bool unread = node.contents == Node::Contents::Unread;
+    bool unread = node.state == Node::State::Unread;
     if (unread)
     {
-        node.contents = Node::Contents::Reading;
+        node.state = Node::State::Reading;
     }
     updateRows();
     return unread;
@@ -176,24 +179,26 @@ void FileTree::collapse(Node& node)
     updateRows();
 }
 
-void FileTree::setContents(Node& node, const std::vector<Entry>& entries)
+void FileTree::setContents(Node& node, const Contents& contents)
 {
-    node.contents = Node::Contents::Read;
+    node.state = Node::State::Read;
+    node.ignores = contents.ignores;
     node.children.clear();
-    node.children.reserve(entries.size());
-    for (const Entry& entry : entries)
+    node.children.reserve(contents.entries.size());
+    for (const Entry& entry : contents.entries)
     {
         node.children.push_back(std::make_unique<Node>());
         node.children.back()->name = entry.name;
         node.children.back()->parent = &node;
         node.children.back()->isFolder = entry.isFolder;
+        node.children.back()->isIgnored = entry.isIgnored;
     }
     updateRows();
 }
 
 void FileTree::readFailed(Node& node)
 {
-    node.contents = Node::Contents::Unread;
+    node.state = Node::State::Unread;
     collapse(node);
 }
 

@@ -1182,7 +1182,7 @@ off panels other than files, and dragging tabs to or from other programs.
 ### 10.6 Folders and panels
 
 Milestone 4's first slice. **Decided** by the owner (2026-12-22). Its first
-step, panels and the file tree, is built (2026-12-22).
+two steps, panels with the file tree and `.gitignore`, are built (2026-12-22).
 
 #### Panels
 
@@ -1253,6 +1253,18 @@ How that's built:
   folder), `.git/info/exclude`, and the user's own file at its usual place
   (`~/.config/git/ignore`). Git's configuration isn't read, so another place
   set there isn't noticed.
+- What applies in a folder is worked out on the worker that reads it, from
+  what applied in the folder around it. In an ignored folder everything is
+  ignored, so nothing more is read there. A repository inside another one
+  starts afresh.
+- If the opened folder is ignored itself, that doesn't count: it was chosen
+  all the same. Outside a repository nothing is ignored.
+- **Differs from git:** files that are ignored but tracked anyway are dimmed
+  too, as git's index isn't read. Otherwise the answers were compared with
+  `git check-ignore` on 16,800 random repositories. Only patterns with `**\/`
+  (a needless backslash) came out differently.
+- Until step 3 is built, a changed `.gitignore` counts only once the folder
+  is opened again.
 
 #### Changes on disk
 
@@ -1273,7 +1285,7 @@ three agreed on is split here, as docking makes it larger.
 
 1. **Panels as tabs, and the file tree**: opening a folder, expanding,
    opening files, docking. *(Built 2026-12-22.)*
-2. **`.gitignore`**, with the dimming.
+2. **`.gitignore`**, with the dimming. *(Built 2026-12-22.)*
 3. **Changes on disk**, in the tree and in open files.
 4. **Creating, renaming, and deleting** to the system's trash.
 

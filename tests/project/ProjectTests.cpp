@@ -27,6 +27,7 @@ struct Fixture
               .runInBackground = [this](Project::Job job) { jobs.push_back(std::move(job)); },
               .changed = [] {},
               .failed = [this](const std::string& message) { failures += message; },
+              .userIgnoreFile = folder / ".git" / "for-tests",
           })
     {
         std::filesystem::remove_all(folder);
@@ -54,7 +55,8 @@ struct Fixture
             job()();
         }
     }
-    // The rows below the root, indented, the selected one with a star:
+    // The rows below the root, indented, ignored ones with "~", the selected
+    // one with a star:
     // "Docs/ src/ -app/ -main.cpp* ...".
     std::string show() const
     {
@@ -64,7 +66,7 @@ struct Fixture
         {
             const FileTree::Row& row = tree.rows()[i];
             out += std::string(i > 1 ? " " : "") + std::string(row.depth - 1, '-') +
-                   osmium::pathText(row.node->name) + (row.node->isFolder ? "/" : "") +
+                   osmium::pathText(row.node->name) + (row.node->isFolder ? "/" : "") + (row.node->isIgnored ? "~" : "") +
                    (i == tree.selected() ? "*" : "");
         }
         return out;
@@ -178,4 +180,49 @@ TEST_CASE("project: another folder opened while one is being read")
     CHECK(f.show() == "app/ main.cpp");
     CHECK(f.project.tree()->find(f.folder / "src" / "main.cpp") != nullptr);
     CHECK(f.project.tree()->find(f.folder / "A.txt") == nullptr);
+}
+
+TEST_CASE("project: ignored files are marked, by all the lists that apply")
+{
+    Fixture f;
+    auto write = [&](const char* path, const char* text) {
+        std::filesystem::create_directories((f.folder / path).parent_path());
+        std::ofstream(f.folder / path) << text;
+    };
+    write(".git/info/exclude", "A.txt\n");
+    write(".git/for-tests", "c.txt\n*.h\n");
+    write(".gitignore", "/Docs/\n!c.txt\n");
+    write("Docs/new/x.txt", "x");
+    write("src/.gitignore", "*.cpp\n!x.h\n");
+    write("src/vendor/.git/HEAD", "x"); // a repository of its own
+    write("src/vendor/a.cpp", "x");
+    write("src/vendor/b.h", "x");
+    auto expand = [&](const char* name) {
+        f.selectName(name);
+        f.project.expandSelected();
+        f.runAll();
+    };
+    f.project.open(f.folder);
+    f.runAll();
+    CHECK(f.show() == "Docs/~ empty/ src/ .gitignore A.txt~ b.txt c.txt");
+    expand("src");
+    expand("app");
+    expand("vendor");
+    expand("Docs");
+    expand("new"); // everything in an ignored folder
+    f.project.select(0);
+    CHECK(f.show() == "Docs/~ -new/~ --x.txt~ empty/ src/ -app/ --x.h -vendor/ --a.cpp --b.h~ -.gitignore "
+                      "-main.cpp~ .gitignore A.txt~ b.txt c.txt");
+    // Opened from within, the lists further up still count. That the folder
+    // is ignored itself doesn't.
+    f.project.open(f.folder / "src" / "app");
+    f.runAll();
+    CHECK(f.show() == "x.h");
+    std::filesystem::remove(f.folder / "src" / ".gitignore");
+    f.project.open(f.folder / "src" / "app");
+    f.runAll();
+    CHECK(f.show() == "x.h~");
+    f.project.open(f.folder / "Docs");
+    f.runAll();
+    CHECK(f.show() == "new/");
 }

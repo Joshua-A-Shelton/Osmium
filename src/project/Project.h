@@ -31,6 +31,8 @@ public:
         std::function<void(Job)> runInBackground;
         std::function<void()> changed; // anything there is to see
         std::function<void(const std::string& message)> failed;
+        // The user's own list of what git ignores everywhere. It needn't exist.
+        std::filesystem::path userIgnoreFile;
     };
 
     explicit Project(Host host);
@@ -59,7 +61,7 @@ public:
 
 private:
     void expand(FileTree::Node& node);
-    void folderRead(const std::filesystem::path& path, const Result<std::vector<Entry>>& entries);
+    void folderRead(const std::filesystem::path& path, const Result<Contents>& contents);
     void notify();
 
     Host host;

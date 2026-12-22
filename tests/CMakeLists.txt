@@ -23,6 +23,7 @@ add_executable(osmium_tests
     editor/MenuTests.cpp
     editor/PaletteListTests.cpp
     editor/SettingsTests.cpp
+    project/IgnoreTests.cpp
     project/ProjectTests.cpp
     ui/LayoutTests.cpp
     ui/EventTests.cpp

@@ -4,6 +4,8 @@
 add_library(osmium_project STATIC
     FileTree.h
     FileTree.cpp
+    Ignore.h
+    Ignore.cpp
     Project.h
     Project.cpp)
 target_link_libraries(osmium_project PUBLIC osmium_core)

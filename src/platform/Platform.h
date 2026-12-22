@@ -170,6 +170,9 @@ std::vector<std::filesystem::path> commandLine(int argc, char** argv);
 // The folder for the user's own Osmium files (settings, shortcuts), such as
 // ~/.config/osmium. It may not exist yet. Empty if the system doesn't say.
 std::filesystem::path configFolder();
+// Where git looks for the user's own list of files to ignore, unless it's
+// configured otherwise. There may be none.
+std::filesystem::path gitIgnoreFile();
 
 // The system clipboard, as UTF-8 text.
 Result<void> setClipboardText(const std::string& text);

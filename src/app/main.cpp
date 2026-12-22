@@ -174,6 +174,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .runInBackground = runInBackground,
         .changed = [&] { panels.widget(PanelKind::Files).requestRedraw(); },
         .failed = [&](const std::string& message) { session.showMessage(sentence(message), true); },
+        .userIgnoreFile = platform::gitIgnoreFile(),
     });
     auto openFolder = [&](const std::filesystem::path& path) {
         std::filesystem::path folder = cleanPath(path);

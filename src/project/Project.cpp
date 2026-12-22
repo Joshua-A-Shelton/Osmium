@@ -27,29 +27,43 @@ void Project::expand(FileTree::Node& node)
     {
         return;
     }
-    host.runInBackground([this, path = fileTree->pathOf(node)]() -> std::function<void()> {
+    std::filesystem::path path = fileTree->pathOf(node);
+    // What's ignored in it follows from the folder it's in; for the topmost,
+    // it has to be found out.
+    std::function<Ignores()> findIgnores;
+    if (const FileTree::Node* parent = node.parent)
+    {
+        findIgnores = [path, around = parent->ignores, isIgnored = node.isIgnored] {
+            return around.inside(path, isIgnored);
+        };
+    }
+    else
+    {
+        findIgnores = [path, userFile = host.userIgnoreFile] { return Ignores::of(path, userFile); };
+    }
+    host.runInBackground([this, path, findIgnores]() -> std::function<void()> {
         // On a worker: `this` is only passed along, not used.
-        Result<std::vector<Entry>> entries = readFolder(path);
-        return [this, path, entries = std::move(entries)] { folderRead(path, entries); };
+        Result<Contents> contents = readFolder(path, findIgnores());
+        return [this, path, contents = std::move(contents)] { folderRead(path, contents); };
     });
 }
 
-void Project::folderRead(const std::filesystem::path& path, const Result<std::vector<Entry>>& entries)
+void Project::folderRead(const std::filesystem::path& path, const Result<Contents>& contents)
 {
     // Another project may have been opened meanwhile.
     FileTree::Node* node = fileTree->find(path);
-    if (!node || node->contents != FileTree::Node::Contents::Reading)
+    if (!node || node->state != FileTree::Node::State::Reading)
     {
         return;
     }
-    if (entries)
+    if (contents)
     {
-        fileTree->setContents(*node, *entries);
+        fileTree->setContents(*node, *contents);
     }
     else
     {
         fileTree->readFailed(*node);
-        host.failed(entries.error().message);
+        host.failed(contents.error().message);
     }
     notify();
 }

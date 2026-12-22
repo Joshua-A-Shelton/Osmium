@@ -141,6 +141,21 @@ TEST_CASE("file: writing makes a new file, then replaces it")
     CHECK(folder.entries() == 1); // no temporary file left behind
 }
 
+TEST_CASE("file: names in any script")
+{
+    ScratchFolder folder("osmium-write-unicode-test");
+    std::filesystem::path path = folder.path / u8"é日本😀.txt";
+    CHECK(osmium::pathText(path.filename()) == "é日本😀.txt");
+    REQUIRE(osmium::writeFile(path, pieces({"one"})));
+    REQUIRE(osmium::writeFile(path, pieces({"two"})));
+    CHECK(readAll(path) == "two");
+    CHECK(folder.entries() == 1);
+    std::filesystem::remove(path);
+    Result<std::vector<std::byte>> bytes = readFile(path);
+    REQUIRE(!bytes);
+    CHECK(bytes.error().message.contains("é日本😀.txt"));
+}
+
 TEST_CASE("file: writing a folder fails without touching it")
 {
     ScratchFolder folder("osmium-write-folder-test");

@@ -8,10 +8,16 @@
 #include <cstddef>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace osmium {
+
+// A path as UTF-8 text, to show or log. Use this instead of path.string():
+// on Windows that converts to the system's old 8-bit character set, and ends
+// the program if the name has a character that isn't in it.
+std::string pathText(const std::filesystem::path& path);
 
 // Reads the entire file into memory.
 Result<std::vector<std::byte>> readFile(const std::filesystem::path& path);

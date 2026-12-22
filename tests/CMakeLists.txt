@@ -32,4 +32,9 @@ add_executable(osmium_tests
 target_link_libraries(osmium_tests PRIVATE osmium_text osmium_buffer osmium_document osmium_ui doctest::doctest)
 # Tests read the bundled assets straight from the source tree.
 target_compile_definitions(osmium_tests PRIVATE "OSMIUM_ASSETS_DIR=\"${PROJECT_SOURCE_DIR}/assets\"")
+# doctest saves time by not including <ostream>, but MSVC's string_view can't
+# be printed without it.
+if(MSVC)
+    target_compile_definitions(osmium_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+endif()
 doctest_discover_tests(osmium_tests)

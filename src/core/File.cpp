@@ -43,6 +43,10 @@ std::string reasonFor(const std::filesystem::path& path, int failedErrno)
 {
     std::error_code error;
     std::filesystem::file_status status = std::filesystem::status(path, error);
+    if (status.type() == std::filesystem::file_type::not_found)
+    {
+        return describe(std::make_error_code(std::errc::no_such_file_or_directory)); // the same words on every system
+    }
     if (error)
     {
         return describe(error);
@@ -61,21 +65,21 @@ std::string reasonFor(const std::filesystem::path& path, int failedErrno)
 Error fileError(std::string_view what, const std::filesystem::path& path, int failedErrno)
 {
     std::string reason = reasonFor(path, failedErrno);
-    std::string message = reason.empty() ? std::format("couldn't {} '{}'", what, path.string())
-                                         : std::format("couldn't {} '{}': {}", what, path.string(), reason);
+    std::string message = reason.empty() ? std::format("couldn't {} '{}'", what, pathText(path))
+                                         : std::format("couldn't {} '{}': {}", what, pathText(path), reason);
     return Error{ErrorCode::FileSystem, std::move(message)};
 }
 
 Error writeError(std::string_view what, const std::filesystem::path& path, std::error_code error)
 {
-    return Error{ErrorCode::FileSystem, std::format("couldn't {} '{}': {}", what, path.string(), describe(error))};
+    return Error{ErrorCode::FileSystem, std::format("couldn't {} '{}': {}", what, pathText(path), describe(error))};
 }
 
 Error writeError(std::string_view what, const std::filesystem::path& path, int failedErrno)
 {
     if (failedErrno == 0)
     {
-        return Error{ErrorCode::FileSystem, std::format("couldn't {} '{}'", what, path.string())};
+        return Error{ErrorCode::FileSystem, std::format("couldn't {} '{}'", what, pathText(path))};
     }
     return writeError(what, path, std::error_code(failedErrno, std::generic_category()));
 }
@@ -174,13 +178,15 @@ Result<std::optional<std::filesystem::path>> writeTemporary(const std::filesyste
                                                             int& createErrno)
 {
     std::filesystem::path folder = target.parent_path();
-    std::string name = target.filename().string();
     OpenFile file;
     std::filesystem::path temporary;
     for (int attempt = 0; attempt < 100 && !file.file; ++attempt)
     {
         // Hidden, and named for what it is if a crash ever leaves one.
-        temporary = folder / std::format(".{}.osmium-save-{}", name, attempt);
+        std::filesystem::path name = ".";
+        name += target.filename();
+        name += std::format(".osmium-save-{}", attempt);
+        temporary = folder / name;
         errno = 0;
         file.file = openForWriting(temporary, true);
         if (!file.file && errno != EEXIST)
@@ -259,6 +265,12 @@ Result<void> writeInPlace(const std::filesystem::path& target, std::span<const s
 
 } // namespace
 
+std::string pathText(const std::filesystem::path& path)
+{
+    std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
 Result<std::vector<std::byte>> readFile(const std::filesystem::path& path)
 {
     // std::ifstream takes a filesystem::path, which handles both UTF-8 paths
@@ -317,7 +329,7 @@ Result<void> writeFile(const std::filesystem::path& path, std::span<const std::s
         {
             return std::unexpected(
                 errno == EACCES
-                    ? Error{ErrorCode::FileSystem, std::format("couldn't write '{}': the file is read-only", target.string())}
+                    ? Error{ErrorCode::FileSystem, std::format("couldn't write '{}': the file is read-only", pathText(target))}
                     : writeError("write", target, errno));
         }
         original = status;

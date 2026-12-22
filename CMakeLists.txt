@@ -15,8 +15,11 @@ option(OSMIUM_BUILD_TOOLS "Build Osmium's development tools (textlab)" ${PROJECT
 add_library(osmium_options INTERFACE)
 target_compile_features(osmium_options INTERFACE cxx_std_23)
 if(MSVC)
-    target_compile_options(osmium_options INTERFACE /W4 /EHs-c- /GR- /utf-8)
-    target_compile_definitions(osmium_options INTERFACE _HAS_EXCEPTIONS=0)
+    # /Zc:preprocessor: the standard's preprocessor. MSVC's old one, still
+    # its default, mishandles raw strings (R"(...)") inside macros.
+    # _CRT_SECURE_NO_WARNINGS: no advice against standard C functions.
+    target_compile_options(osmium_options INTERFACE /W4 /EHs-c- /GR- /utf-8 /Zc:preprocessor)
+    target_compile_definitions(osmium_options INTERFACE _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
 else()
     # -Wno-missing-field-initializers: Slag's descriptor structs are meant to
     # be filled with designated initializers that name only what differs from
@@ -27,6 +30,12 @@ endif()
 
 # Third-party code: Slag and SDL3, pinned (spec §4.1, §12.2).
 include(OsmiumDependencies)
+
+if(MSVC)
+    # CMake turns exceptions on by default. Taken out for our own code, which
+    # turns them off, or every file would give a warning about having both.
+    string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
 
 # Modules (spec §6.3). Each one is a static library that may only link
 # modules below it: core at the bottom; platform, render and text above it;

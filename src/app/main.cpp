@@ -150,7 +150,7 @@ int run(render::BlendSpace blendSpace)
                     std::array<std::string, 3> buttons = {"Save", "Don't Save", "Cancel"};
                     size_t choice = platform::showMessageBox(
                         *window, "Unsaved changes",
-                        std::format("Save the changes to {}?", path.filename().string()), buttons, 0, 2);
+                        std::format("Save the changes to {}?", pathText(path.filename())), buttons, 0, 2);
                     return choice == 0   ? editor::UnsavedChoice::Save
                            : choice == 1 ? editor::UnsavedChoice::Discard
                                          : editor::UnsavedChoice::Cancel;
@@ -192,7 +192,7 @@ int run(render::BlendSpace blendSpace)
         }
         else
         {
-            status.setText(tab ? tab->file.buffer.path().string() : "");
+            status.setText(tab ? pathText(tab->file.buffer.path()) : "");
         }
         auto setTitle = [&](const std::string& title) {
             window->setTitle(title);
@@ -206,7 +206,7 @@ int run(render::BlendSpace blendSpace)
         }
         const editor::Buffer& buffer = tab->file.buffer;
         // Title: a dot while there are unsaved changes.
-        setTitle(std::format("{}{} - Osmium", buffer.modified() ? "● " : "", buffer.path().filename().string()));
+        setTitle(std::format("{}{} - Osmium", buffer.modified() ? "● " : "", pathText(buffer.path().filename())));
         // Detail: cursors, the primary caret's line and column, line endings.
         const editor::Cursor& caret = tab->state.primaryCursor();
         std::string detail;

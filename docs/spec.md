@@ -1054,7 +1054,8 @@ Each step works on its own and gets its own walkthrough:
 3. **Title bar and menu** in the main window, and the setting. Starts with
    a test of moving, resizing and double clicks. **Built (2026-12-21):**
    `Menu` (what's in it), `MenuPopup`, `TitleBar`, and the title bar part of
-   `platform::Window`. Not tried on Windows or X11.
+   `platform::Window`. On Windows it's drawn, but moving, resizing and
+   double clicks aren't tried yet; nor is anything on X11.
 4. **Dragging in a window**: reordering, between panes, onto edges.
 5. **Document windows**: the renderer split, `tab.toNewWindow` and
    `tab.toNextWindow`, tabs in the title bar, drop to tear off. Starts with
@@ -1171,7 +1172,24 @@ Osmium's own heap and 44 MB is mapped shared libraries, mostly the GPU
 driver; executable 3.5 MB. Startup time is not measured yet.
 
 Windows builds are kept compiling from M0 on, even though parity comes
-at M11, so platform assumptions don't creep in unnoticed.
+at M11, so platform assumptions don't creep in unnoticed. That's checked
+on the owner's Windows PC over SSH; there's no hosted CI. First done on
+2026-12-22 (MSVC 14.44, RTX 2070 SUPER, D3D12): debug and release build,
+the unit tests pass, and the window opens, draws and closes.
+
+**Known cost:** Slag's allocator reserves 256 MB the first time each kind of
+memory is needed (its ADR 0061), and Osmium needs three kinds for a few MB
+of data. On Windows two of them count as the process's memory: 617 MB. On
+Linux the process shows only 51 MB, but holds another 514 MB of system
+memory and 293 MB of the graphics card's through the driver. Blocks that start at
+4 MB and double, tried in a copy of Slag, give 115 MB on Windows, and
+51 + 10 + 41 MB on Linux. **Decided (2026-12-22):** Slag stays as it is;
+it's mainly for games, which the large blocks suit.
+**To come back to:** Osmium can avoid the large blocks by itself, by
+reserving a few small memory blocks and placing its buffers and textures in
+them (`slag::Placement::placed`); all of them are made in `Renderer.cpp`.
+Not tried yet. Also there: Slag's extra compute and copy queues, which
+Osmium doesn't use, cost about 20 MB on Windows.
 
 ## 14. Risks
 

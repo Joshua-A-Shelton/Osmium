@@ -16,8 +16,7 @@ namespace {
 
 std::string nameText(const std::filesystem::path& path)
 {
-    std::u8string name = path.filename().u8string();
-    return std::string(name.begin(), name.end());
+    return pathText(path.filename());
 }
 
 bool isThere(const std::filesystem::path& path)

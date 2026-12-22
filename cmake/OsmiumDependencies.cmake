@@ -23,6 +23,12 @@ set(SLAG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(SLAG_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
 set(SLAG_BUILD_RENDERGRAPH OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(Slag)
+# The version of the D3D12 Agility SDK it uses (Windows), which executables
+# have to export. Slag sets it only for its own directories.
+if(SLAG_BACKEND_D3D12)
+    get_directory_property(SLAG_AGILITY_SDK_VERSION DIRECTORY "${slag_SOURCE_DIR}"
+                           DEFINITION SLAG_AGILITY_SDK_VERSION)
+endif()
 
 # ---------------------------------------------------------------------------
 # SDL3 (zlib): windows, input, clipboard, DPI (spec §4.1). The same release

@@ -77,7 +77,7 @@ void FileSession::open(const std::filesystem::path& path)
         host.show(file->number);
         return;
     }
-    showMessage(std::format("Loading {}…", path.filename().string()));
+    showMessage(std::format("Loading {}…", pathText(path.filename())));
     host.runInBackground([this, path, load, columns = tabWidth]() -> std::function<void()> {
         // On a worker: `this` is only passed along, not used.
         Result<Document> loaded = loadDocument(path, columns);
@@ -147,7 +147,7 @@ void FileSession::saveAs(uint64_t number, const std::filesystem::path& path)
     if (File* other = findByPath(path); other && other != file)
     {
         // Two tabs on one file would overwrite each other's changes.
-        showMessage(std::format("Not saved: {} is open in another tab", path.filename().string()), true);
+        showMessage(std::format("Not saved: {} is open in another tab", pathText(path.filename())), true);
         return;
     }
     queueSave(*file, path);
@@ -173,7 +173,7 @@ void FileSession::queueSave(File& file, const std::filesystem::path& path)
 void FileSession::writeNextSave()
 {
     const Buffer::SaveSnapshot& next = saves.front().snapshot;
-    showMessage(std::format("Saving {}…", next.path.filename().string()));
+    showMessage(std::format("Saving {}…", pathText(next.path.filename())));
     host.runInBackground([this, snapshot = next]() -> std::function<void()> {
         // On a worker: the snapshot's nodes never change, so reading them
         // here while the main thread edits is safe (spec §7).
@@ -199,7 +199,7 @@ void FileSession::saveFinished(const Result<void>& written)
         }
         if (saves.empty())
         {
-            showMessage(std::format("Saved {}", done.snapshot.path.filename().string()));
+            showMessage(std::format("Saved {}", pathText(done.snapshot.path.filename())));
         }
         host.changed();
         host.saved(done.snapshot.path);
@@ -307,8 +307,8 @@ std::vector<std::string> shortNames(std::span<const std::filesystem::path> paths
         auto same = std::count_if(paths.begin(), paths.end(), [&](const std::filesystem::path& other) {
             return other.filename() == path.filename();
         });
-        std::string name = path.filename().string();
-        std::string folder = path.parent_path().filename().string();
+        std::string name = pathText(path.filename());
+        std::string folder = pathText(path.parent_path().filename());
         names.push_back(same > 1 && !folder.empty() ? std::format("{} ({})", name, folder) : name);
     }
     return names;

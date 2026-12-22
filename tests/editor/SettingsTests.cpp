@@ -135,8 +135,8 @@ TEST_CASE("settings: a new file changes nothing, and what it lists are the defau
     CHECK(settingsFrom(newSettingsFile(), settings).empty());
     CHECK(settings == Settings{});
     std::string all = uncommented(newSettingsFile());
-    CHECK(parsed(all).object()->size() == 7);
-    settings = {"x", "x", "x", 20, 2, 2, false};
+    CHECK(parsed(all).object()->size() == 8);
+    settings = {"x", "x", "x", 20, 2, 2, false, false};
     CHECK(settingsFrom(all, settings).empty());
     CHECK(settings == Settings{});
 }
@@ -302,4 +302,16 @@ TEST_CASE("user files: made when they're first edited, and recognized when saved
     CHECK(files.settings().theme == "my-dark");
     CHECK(files.themeFile()->filename() == "my-dark.json");
     std::filesystem::remove(link);
+}
+
+TEST_CASE("settings: who draws the title bar")
+{
+    Settings settings;
+    CHECK(settings.ownTitleBar);
+    CHECK(settingsFrom(R"({"window.titleBar": "system"})", settings).empty());
+    CHECK(!settings.ownTitleBar);
+    CHECK(settingsFrom(R"({"window.titleBar": "gnome"})", settings).size() == 1);
+    CHECK(!settings.ownTitleBar); // a mistake changes nothing
+    CHECK(settingsFrom(R"({"window.titleBar": "osmium"})", settings).empty());
+    CHECK(settings.ownTitleBar);
 }

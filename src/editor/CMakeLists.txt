@@ -6,7 +6,8 @@
 #   osmium_document: documents, editing them (Buffer), opening and saving
 #                    them (FileSession), the panes and tabs they're in
 #                    (Workspace), settings, themes, the commands and what
-#                    the palette lists, and how text is laid out in columns.
+#                    the palette and menus list, and how text is laid out
+#                    in columns.
 #   osmium_editor:   the views that draw them.
 add_library(osmium_document STATIC
     Buffer.h
@@ -17,6 +18,8 @@ add_library(osmium_document STATIC
     Document.cpp
     FileSession.h
     FileSession.cpp
+    Menu.h
+    Menu.cpp
     PaletteList.h
     PaletteList.cpp
     PaneLayout.h
@@ -40,6 +43,8 @@ add_library(osmium_editor STATIC
     CommandPalette.cpp
     LineCommands.h
     LineCommands.cpp
+    MenuPopup.h
+    MenuPopup.cpp
     PaneArea.h
     PaneArea.cpp
     StatusLine.h
@@ -50,6 +55,8 @@ add_library(osmium_editor STATIC
     TextField.cpp
     TextPainter.h
     TextPainter.cpp
+    TitleBar.h
+    TitleBar.cpp
     TextView.h
     TextView.cpp
     TextViewInput.cpp)

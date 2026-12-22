@@ -19,6 +19,7 @@ struct Settings
     double lineHeight = 1.4; // a multiple of the font size
     size_t tabWidth = 4;
     bool caretBlink = true;
+    bool ownTitleBar = true; // drawn by Osmium, not by the system
     bool operator==(const Settings&) const = default;
 };
 

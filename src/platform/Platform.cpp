@@ -5,9 +5,11 @@
 #include "core/Log.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <format>
 #include <mutex>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace osmium::platform {
@@ -22,6 +24,158 @@ std::vector<std::function<void()>> postedTasks;
 bool wakePending = false; // a TasksPosted event is queued and not yet handled
 
 } // namespace
+
+// --- Clicks on the app's own title bar ----------------------------------------
+
+// The system moves the window when the left button is pressed in the move
+// area. On Wayland, SDL starts that and doesn't tell us, so half of a double
+// click is never seen. What does show is the pointer: it leaves the window
+// at the press, as the compositor takes over, and is back in the same place
+// at the release. SDL then asks what's there. Until the time for a double
+// click is up, the answer is "nothing special", so that a second press
+// arrives as an ordinary event.
+//
+// A drag looks the same as a click: the window moves along, so the pointer
+// is back in the same place in it. Only the time tells them apart, so a
+// press that's held for longer than a click doesn't count.
+//
+// SDL only asks when the pointer moves. So if it stays exactly where it is
+// for longer than that and is then pressed, the window doesn't move; it
+// takes another try. (Tried on KWin 6.8.)
+struct Window::TitleBarState
+{
+    std::function<bool(float, float)> moveArea;
+    bool own = false;
+    bool overMoveArea = false; // what SDL was last told
+    SDL_Point at = {};         // and for which point
+    uint64_t pressedAt = 0;    // when the window began to be moved, in ms; 0 for not lately
+    bool released = false;     // the pointer has been back since
+};
+
+namespace {
+
+constexpr uint64_t doubleClickTime = 500; // ms, and
+constexpr uint64_t longestClick = 250;    // ms from press to release; held longer, it's a drag
+constexpr int doubleClickRadius = 8;      // logical pixels: SDL's own limits are close to these
+constexpr int resizeEdge = 5;             // logical pixels, inside the window
+constexpr int resizeCorner = 14;          // along the edges
+constexpr const char* titleBarProperty = "osmium.titleBar";
+
+} // namespace
+
+struct TitleBarEvents
+{
+    using State = Window::TitleBarState;
+
+    static State* of(SDL_WindowID id)
+    {
+        SDL_Window* window = SDL_GetWindowFromID(id);
+        return window ? static_cast<State*>(
+                            SDL_GetPointerProperty(SDL_GetWindowProperties(window), titleBarProperty, nullptr))
+                      : nullptr;
+    }
+
+    static bool pressedLately(const State& state)
+    {
+        return state.pressedAt != 0 && SDL_GetTicks() - state.pressedAt < doubleClickTime;
+    }
+
+    static SDL_HitTestResult SDLCALL hitTest(SDL_Window* window, const SDL_Point* point, void* data)
+    {
+        State& state = *static_cast<State*>(data);
+        state.overMoveArea = false;
+        if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)))
+        {
+            if (SDL_HitTestResult edge = edgeAt(window, *point); edge != SDL_HITTEST_NORMAL)
+            {
+                return edge;
+            }
+        }
+        float density = SDL_GetWindowPixelDensity(window);
+        float x = static_cast<float>(point->x) * density;
+        float y = static_cast<float>(point->y) * density;
+        if (!state.moveArea || !state.moveArea(x, y))
+        {
+            return SDL_HITTEST_NORMAL;
+        }
+        if (state.pressedAt != 0 && !state.released)
+        {
+            state.released = true;
+            if (SDL_GetTicks() - state.pressedAt > longestClick)
+            {
+                state.pressedAt = 0;
+            }
+        }
+        bool near = std::abs(point->x - state.at.x) <= doubleClickRadius &&
+                    std::abs(point->y - state.at.y) <= doubleClickRadius;
+        if (near && pressedLately(state))
+        {
+            return SDL_HITTEST_NORMAL;
+        }
+        state.pressedAt = 0;
+        state.overMoveArea = true;
+        state.at = *point;
+        return SDL_HITTEST_DRAGGABLE;
+    }
+
+    static SDL_HitTestResult edgeAt(SDL_Window* window, SDL_Point point)
+    {
+        int width = 0;
+        int height = 0;
+        SDL_GetWindowSize(window, &width, &height);
+        int right = width - 1 - point.x;
+        int bottom = height - 1 - point.y;
+        if (std::min({point.x, point.y, right, bottom}) >= resizeEdge)
+        {
+            return SDL_HITTEST_NORMAL;
+        }
+        // On an edge; near its end, it's the corner.
+        bool isLeft = point.x < resizeCorner;
+        bool isRight = right < resizeCorner;
+        if (point.y < resizeCorner && (isLeft || isRight))
+        {
+            return isLeft ? SDL_HITTEST_RESIZE_TOPLEFT : SDL_HITTEST_RESIZE_TOPRIGHT;
+        }
+        if (bottom < resizeCorner && (isLeft || isRight))
+        {
+            return isLeft ? SDL_HITTEST_RESIZE_BOTTOMLEFT : SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+        }
+        return point.y < resizeEdge ? SDL_HITTEST_RESIZE_TOP
+               : bottom < resizeEdge ? SDL_HITTEST_RESIZE_BOTTOM
+               : isLeft             ? SDL_HITTEST_RESIZE_LEFT
+                                    : SDL_HITTEST_RESIZE_RIGHT;
+    }
+
+    // Sees events as they happen, before they're taken off the queue: the
+    // next hit test may come first.
+    static bool SDLCALL watch(void*, SDL_Event* event)
+    {
+        if (event->type == SDL_EVENT_WINDOW_MOUSE_LEAVE)
+        {
+            State* state = of(event->window.windowID);
+            if (state && state->own && state->overMoveArea)
+            {
+                state->overMoveArea = false;
+                state->pressedAt = SDL_GetTicks();
+                state->released = false;
+            }
+        }
+        return true;
+    }
+
+    // Whether this press is the second of a double click in the move area.
+    static bool isSecondPress(const SDL_MouseButtonEvent& button)
+    {
+        State* state = of(button.windowID);
+        if (!state || !state->own || button.button != SDL_BUTTON_LEFT || !pressedLately(*state))
+        {
+            return false;
+        }
+        state->pressedAt = 0;
+        float density = SDL_GetWindowPixelDensity(SDL_GetWindowFromID(button.windowID));
+        return state->moveArea && state->moveArea(button.x * density, button.y * density);
+    }
+};
 
 Result<void> initialize()
 {
@@ -52,6 +206,11 @@ Result<void> initialize()
     {
         return fail(ErrorCode::Platform, "SDL_RegisterEvents failed");
     }
+    // Elsewhere the system sees double clicks on a title bar by itself.
+    if (std::string_view(SDL_GetCurrentVideoDriver()) == "wayland")
+    {
+        SDL_AddEventWatch(TitleBarEvents::watch, nullptr);
+    }
     return {};
 }
 
@@ -76,34 +235,39 @@ Result<Window> Window::create(const WindowDesc& desc)
 }
 
 Window::Window(SDL_Window* sdlWindow)
-    : window(sdlWindow)
-{}
+    : window(sdlWindow), titleBar(std::make_unique<TitleBarState>())
+{
+    SDL_SetPointerProperty(SDL_GetWindowProperties(window), titleBarProperty, titleBar.get());
+}
 
 Window::Window(Window&& other) noexcept
-    : window(other.window)
+    : window(std::exchange(other.window, nullptr)), // the moved-from Window no longer owns it
+      titleBar(std::move(other.titleBar))
 {
-    other.window = nullptr; // the moved-from Window no longer owns it
 }
 
 Window& Window::operator=(Window&& other) noexcept
 {
     if (this != &other)
     {
-        if (window)
-        {
-            SDL_DestroyWindow(window);
-        }
-        window = other.window;
-        other.window = nullptr;
+        destroy();
+        window = std::exchange(other.window, nullptr);
+        titleBar = std::move(other.titleBar);
     }
     return *this;
 }
 
 Window::~Window()
 {
+    destroy();
+}
+
+void Window::destroy()
+{
     if (window)
     {
         SDL_DestroyWindow(window);
+        window = nullptr;
     }
 }
 
@@ -151,6 +315,47 @@ Result<NativeWindowHandle> Window::nativeHandle() const
 void Window::setTitle(const std::string& title)
 {
     SDL_SetWindowTitle(window, title.c_str());
+}
+
+void Window::setOwnTitleBar(bool own)
+{
+    if (own == titleBar->own)
+    {
+        return;
+    }
+    titleBar->own = own;
+    if (!SDL_SetWindowBordered(window, !own) ||
+        !SDL_SetWindowHitTest(window, own ? TitleBarEvents::hitTest : nullptr, titleBar.get()))
+    {
+        logWarning("couldn't change the title bar: {}", SDL_GetError());
+    }
+}
+
+void Window::setMoveArea(std::function<bool(float x, float y)> contains)
+{
+    titleBar->moveArea = std::move(contains);
+}
+
+void Window::minimize()
+{
+    SDL_MinimizeWindow(window);
+}
+
+void Window::toggleMaximized()
+{
+    isMaximized() ? SDL_RestoreWindow(window) : SDL_MaximizeWindow(window);
+}
+
+bool Window::isMaximized() const
+{
+    return (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0;
+}
+
+void Window::showSystemMenu(float x, float y)
+{
+    float density = SDL_GetWindowPixelDensity(window);
+    density = density > 0.0f ? density : 1.0f;
+    SDL_ShowWindowSystemMenu(window, static_cast<int>(x / density), static_cast<int>(y / density));
 }
 
 void Window::startTextInput()
@@ -306,6 +511,10 @@ std::optional<Event> translate(const SDL_Event& event)
         Event result{event.button.down ? EventType::MouseDown : EventType::MouseUp};
         result.button = toMouseButton(event.button.button);
         result.clicks = event.button.clicks;
+        if (event.button.down && TitleBarEvents::isSecondPress(event.button))
+        {
+            result.clicks = 2;
+        }
         result.x = event.button.x * density;
         result.y = event.button.y * density;
         result.modifiers = toModifiers(SDL_GetModState()); // Shift+click extends a selection
@@ -347,6 +556,8 @@ std::optional<Event> translate(const SDL_Event& event)
         return Event{EventType::Minimized};
     case SDL_EVENT_WINDOW_RESTORED:
         return Event{EventType::Restored};
+    case SDL_EVENT_WINDOW_MAXIMIZED:
+        return Event{EventType::Maximized};
     default:
         if (event.type == tasksPostedEvent && tasksPostedEvent != 0)
         {

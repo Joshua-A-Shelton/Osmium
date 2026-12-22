@@ -960,13 +960,18 @@ Document window                        ... when it's split
   `"system"`) applies at once. With the system's, the menu, or a document
   window's tabs, get a row of their own below it.
 
-What SDL gives us on Wayland (read in its source, not tried yet): moving,
-resizing, the window menu, and switching the system's title bar on and off.
-Two things need care:
+What SDL gives us on Wayland (tried on KWin 6.8.4): moving, resizing, the
+window menu, and switching the system's title bar on and off. Two things
+need care:
 
 - **Clicks on the part that moves the window never reach us**, so neither
-  does a double click. The likely way round: treat the title bar as an
-  ordinary area for a moment after a click.
+  does a double click. But the pointer leaves the window at the press and
+  comes back at the release. After that, the title bar is an ordinary area
+  for half a second, so the second press does arrive. A drag looks the same
+  as a click, so a press held for over a quarter of a second doesn't count
+  as one. One side effect: if the pointer stays perfectly still for more
+  than half a second after a click, the next press doesn't move the window,
+  as SDL only asks again when it moves.
 - **Resizing** has to be grabbed inside the window, a few pixels along its
   edges, as there's nothing of ours outside it.
 
@@ -1047,7 +1052,9 @@ Each step works on its own and gets its own walkthrough:
    `Workspace` (panes and tabs, one window so far) and `PaneArea` (the
    widgets).
 3. **Title bar and menu** in the main window, and the setting. Starts with
-   a test of moving, resizing and double clicks.
+   a test of moving, resizing and double clicks. **Built (2026-12-21):**
+   `Menu` (what's in it), `MenuPopup`, `TitleBar`, and the title bar part of
+   `platform::Window`. Not tried on Windows or X11.
 4. **Dragging in a window**: reordering, between panes, onto edges.
 5. **Document windows**: the renderer split, `tab.toNewWindow` and
    `tab.toNextWindow`, tabs in the title bar, drop to tear off. Starts with

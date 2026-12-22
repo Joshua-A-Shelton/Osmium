@@ -3,20 +3,24 @@
 // frame only when something on screen changed, so an idle editor uses no CPU
 // and no GPU (spec §1).
 //
-// What's in the window is a tree of widgets (src/ui): the panes, with their
-// tabs and text, and the status line. Shortcuts run commands by name
-// (editor/Commands.h): the focused widget is asked to carry one out, then
-// its parents, and what's left (files, tabs and panes) is passed on here to
-// the editor::Workspace, which owns all of those.
+// What's in the window is a tree of widgets (src/ui): the title bar with the
+// menu, the panes with their tabs and text, and the status line. Shortcuts
+// run commands by name (editor/Commands.h): the focused widget is asked to
+// carry one out, then its parents, and what's left (files, tabs and panes)
+// is passed on here to the editor::Workspace, which owns all of those.
 
+#include "core/File.h"
 #include "core/Log.h"
 #include "core/WorkerPool.h"
 #include "editor/CommandPalette.h"
 #include "editor/Commands.h"
+#include "editor/Menu.h"
+#include "editor/MenuPopup.h"
 #include "editor/PaneArea.h"
 #include "editor/StatusLine.h"
 #include "editor/TextPainter.h"
 #include "editor/TextView.h"
+#include "editor/TitleBar.h"
 #include "editor/UserFiles.h"
 #include "editor/Workspace.h"
 #include "platform/Platform.h"
@@ -64,6 +68,21 @@ struct LoopState
 
 // The caret's blink (spec §13, M2: it blinks whenever the window has focus).
 constexpr std::chrono::milliseconds blinkInterval{530};
+
+// The title bar's buttons, in the desktop's order. KDE and others keep it
+// in GTK's settings; without those it's the usual one.
+editor::ButtonLayout desktopButtons()
+{
+    std::string settings;
+    if (std::filesystem::path config = platform::configFolder(); !config.empty())
+    {
+        if (Result<std::vector<std::byte>> file = readFile(config.parent_path() / "gtk-3.0" / "settings.ini"))
+        {
+            settings.assign(reinterpret_cast<const char*>(file->data()), file->size());
+        }
+    }
+    return editor::readButtonLayout(settings);
+}
 
 int run(render::BlendSpace blendSpace)
 {
@@ -143,13 +162,19 @@ int run(render::BlendSpace blendSpace)
         userFiles.settings().tabWidth);
     editor::FileSession& session = workspace.files();
 
-    // The window: the panes, and the status line along the bottom.
+    // The window: the title bar, the panes, and the status line along the
+    // bottom.
+    auto frameWidget = std::make_unique<editor::WindowFrame>(theme);
+    editor::WindowFrame& windowFrame = *frameWidget;
     auto column = std::make_unique<ui::Box>(ui::Direction::Column);
+    editor::TitleBar& titleBar = column->add(std::make_unique<editor::TitleBar>(painter, theme, desktopButtons()));
+    titleBar.setLength(ui::Length::natural());
     editor::PaneArea& panes =
         column->add(std::make_unique<editor::PaneArea>(painter, theme, workspace, std::string(openHint)));
     editor::StatusLine& status = column->add(std::make_unique<editor::StatusLine>(painter, theme));
     status.setLength(ui::Length::natural());
-    ui::Tree tree(std::move(column), window->displayScale());
+    windowFrame.add(std::move(column));
+    ui::Tree tree(std::move(frameWidget), window->displayScale());
     tree.setFocus(&panes.focusedView());
 
     // Brings the window up to date: panes and tabs, title and status line.
@@ -169,16 +194,19 @@ int run(render::BlendSpace blendSpace)
         {
             status.setText(tab ? tab->file.buffer.path().string() : "");
         }
+        auto setTitle = [&](const std::string& title) {
+            window->setTitle(title);
+            titleBar.setTitle(title);
+        };
         if (!tab)
         {
-            window->setTitle("Osmium");
+            setTitle("Osmium");
             status.setDetail("");
             return;
         }
         const editor::Buffer& buffer = tab->file.buffer;
         // Title: a dot while there are unsaved changes.
-        window->setTitle(std::format("{}{} - Osmium", buffer.modified() ? "● " : "",
-                                     buffer.path().filename().string()));
+        setTitle(std::format("{}{} - Osmium", buffer.modified() ? "● " : "", buffer.path().filename().string()));
         // Detail: cursors, the primary caret's line and column, line endings.
         const editor::Cursor& caret = tab->state.primaryCursor();
         std::string detail;
@@ -263,6 +291,13 @@ int run(render::BlendSpace blendSpace)
             });
     };
 
+    // The window was maximized or restored, or has another title bar.
+    auto updateFrame = [&] {
+        bool maximized = window->isMaximized();
+        titleBar.setMaximized(maximized);
+        windowFrame.setVisible(userFiles.settings().ownTitleBar && !maximized);
+    };
+
     // Brings everything in line with the settings and the theme.
     auto applySettings = [&] {
         const editor::Settings& settings = userFiles.settings();
@@ -272,6 +307,9 @@ int run(render::BlendSpace blendSpace)
         style.tabWidth = settings.tabWidth;
         session.setTabWidth(settings.tabWidth);
         panes.setStyle(style);
+        window->setOwnTitleBar(settings.ownTitleBar);
+        titleBar.setOwn(settings.ownTitleBar);
+        updateFrame();
         restartBlink();
         refreshChrome();
         updateInputArea();
@@ -324,6 +362,7 @@ int run(render::BlendSpace blendSpace)
     // focus was, and that's where the chosen command goes.
     std::vector<std::string> recentCommands; // run from it, the latest first
     std::function<void(std::string_view)> runCommand;
+    editor::MenuPopup* menu = nullptr; // while one is open
     auto showPalette = [&] {
         if (palette)
         {
@@ -353,6 +392,55 @@ int run(render::BlendSpace blendSpace)
             workspace.finishSwitch(); // there's no Ctrl to release
         });
     };
+
+    // The menu. Its popup, too, goes by where the focus was.
+    editor::MenuBar& menuBar = titleBar.menuBar();
+    auto closeMenu = [&] {
+        if (menu)
+        {
+            tree.closeOverlay(*std::exchange(menu, nullptr));
+            menuBar.setOpen(std::nullopt);
+            restartBlink();
+        }
+    };
+    std::function<void(size_t)> openMenu = [&](size_t index) {
+        closeMenu();
+        tree.updateLayout(); // it decides whether the menu bar is folded
+        std::vector<editor::MenuRow> rows =
+            menuBar.isFolded() ? editor::foldedMenuRows(userFiles.keymap(), tree.keyContexts())
+                               : editor::menuRows(editor::menus()[index], userFiles.keymap(), tree.keyContexts());
+        menu = &tree.showOverlay(
+            std::make_unique<editor::MenuPopup>(painter, theme, std::move(rows), menuBar.titleRect(index)));
+        tree.setFocus(menu);
+        menuBar.setOpen(index);
+        menu->setOnClose([&](std::string command) {
+            closeMenu();
+            if (!command.empty())
+            {
+                runCommand(command);
+                workspace.finishSwitch(); // there's no Ctrl to release
+            }
+        });
+        menu->setOnSideways([&, index](int direction) {
+            size_t count = menuBar.count();
+            openMenu((index + count + static_cast<size_t>(direction)) % count);
+            menu->selectFirst();
+        });
+    };
+    menuBar.setOnOpen(openMenu);
+
+    auto quit = [&] { session.whenAllHandled([&] { state.running = false; }); };
+    titleBar.setOnButton([&](editor::WindowButton button) {
+        switch (button)
+        {
+        case editor::WindowButton::Minimize: window->minimize(); break;
+        case editor::WindowButton::Maximize: window->toggleMaximized(); break;
+        case editor::WindowButton::Close: quit(); break;
+        }
+    });
+    titleBar.setOnSystemMenu([&](float x, float y) { window->showSystemMenu(x, y); });
+    // While a popup is up, a click on the title bar only closes it.
+    window->setMoveArea([&](float x, float y) { return !tree.hasOverlays() && titleBar.isMoveArea(x, y); });
 
     // The commands no widget carries out.
     struct AppCommand
@@ -388,8 +476,21 @@ int run(render::BlendSpace blendSpace)
         {"settings.edit", [&] { edit(userFiles.settingsFile()); }},
         {"theme.edit", [&] { edit(userFiles.themeFile()); }},
         {"palette.show", showPalette},
+        {"menu.open",
+         [&] {
+             if (!palette)
+             {
+                 openMenu(0);
+                 menu->selectFirst();
+             }
+         }},
+        {"window.close", quit},
     };
     runCommand = [&](std::string_view name) {
+        if (!name.starts_with("menu."))
+        {
+            closeMenu(); // a shortcut for something else
+        }
         if (tree.runCommand(name))
         {
             return;
@@ -451,9 +552,12 @@ int run(render::BlendSpace blendSpace)
         switch (event.type)
         {
         case EventType::Quit:
-            session.whenAllHandled([&] { state.running = false; });
+            quit();
             break;
         case EventType::Resized:
+            closeMenu(); // its title may have moved
+            tree.requestRedraw();
+            break;
         case EventType::Exposed:
             tree.requestRedraw();
             break;
@@ -462,7 +566,11 @@ int run(render::BlendSpace blendSpace)
             break;
         case EventType::Restored:
             state.minimized = false;
+            updateFrame();
             tree.requestRedraw();
+            break;
+        case EventType::Maximized:
+            updateFrame();
             break;
         case EventType::SystemThemeChanged:
         {
@@ -476,10 +584,13 @@ int run(render::BlendSpace blendSpace)
             break;
         case EventType::FocusGained:
             focused = true;
+            titleBar.setWindowFocused(true);
             restartBlink();
             break;
         case EventType::FocusLost:
             focused = false;
+            titleBar.setWindowFocused(false);
+            closeMenu();
             cancelSequence();
             ignoreText = false;
             workspace.finishSwitch(); // Ctrl's release will go to another window

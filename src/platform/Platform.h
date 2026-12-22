@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -80,6 +81,23 @@ public:
     float displayScale() const;
     void setTitle(const std::string& title);
 
+    // --- The title bar ---
+    // Whether the app draws the title bar itself: then the system draws
+    // none, nor a border, and the window can be resized by its edges, from
+    // a few pixels inside.
+    void setOwnTitleBar(bool own);
+    // For a title bar of the app's own: says whether a point (in physical
+    // pixels) is in the part that moves the window. The system handles
+    // clicks there, so they don't arrive as events, except these: a double
+    // click (as one MouseDown with 2 clicks) and the right button.
+    void setMoveArea(std::function<bool(float x, float y)> contains);
+    void minimize();
+    void toggleMaximized();
+    bool isMaximized() const;
+    // The system's menu for the window (move, resize, close, ...), with its
+    // corner at this point.
+    void showSystemMenu(float x, float y);
+
     // Typed text arrives as TextInput events once this is called (input
     // methods and dead keys need it switched on).
     void startTextInput();
@@ -89,8 +107,12 @@ public:
 
 private:
     explicit Window(SDL_Window* sdlWindow);
+    void destroy();
 
     SDL_Window* window = nullptr;
+    struct TitleBarState;
+    std::unique_ptr<TitleBarState> titleBar; // SDL calls back with it, so it stays in one place
+    friend struct TitleBarEvents;
 };
 
 // Sleeps until an event arrives and returns it. This is what makes an idle

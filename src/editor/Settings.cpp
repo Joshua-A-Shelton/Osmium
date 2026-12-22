@@ -68,6 +68,18 @@ constexpr Setting settingList[] = {
          s.caretBlink = v.boolean() ? *v.boolean() : s.caretBlink;
          return v.boolean() != nullptr;
      }},
+    {"window.titleBar", "\"osmium\"",
+     "Who draws the title bar: \"osmium\" (with the menu in it), or \"system\"\n"
+     "for the desktop's own (with the menu below it).",
+     "\"osmium\" or \"system\"",
+     [](const Json& v, Settings& s) {
+         if (!v.string() || (*v.string() != "osmium" && *v.string() != "system"))
+         {
+             return false;
+         }
+         s.ownTitleBar = *v.string() == "osmium";
+         return true;
+     }},
 };
 
 } // namespace

@@ -20,6 +20,7 @@ add_executable(osmium_tests
     editor/PaneLayoutTests.cpp
     editor/WorkspaceTests.cpp
     editor/FileSessionTests.cpp
+    editor/MenuTests.cpp
     editor/PaletteListTests.cpp
     editor/SettingsTests.cpp
     ui/LayoutTests.cpp

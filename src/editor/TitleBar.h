@@ -1,0 +1,174 @@
+#pragma once
+
+// The bar along the top of the main window (spec §10.5): the menu, the
+// title, and the buttons that minimize, maximize and close the window. When
+// the system draws the title bar instead, it's a row with just the menu.
+//
+// It only reports what was clicked. Moving the window is the system's: the
+// platform layer asks isMoveArea() which part of the bar does that.
+
+#include "core/Error.h"
+#include "editor/Menu.h"
+#include "editor/TextPainter.h"
+#include "editor/Theme.h"
+#include "render/Quad.h"
+#include "ui/Widget.h"
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace osmium::editor {
+
+// Sizes; the colors are the Theme's.
+struct TitleBarStyle
+{
+    float fontSize = 13.0f;    // in logical units: multiplied by the display scale
+    float lineSpacing = 2.4f;  // the bar's height, as a multiple of the font size
+    float buttonWidth = 42.0f; // in logical units
+};
+
+// The menus' titles. If there isn't room for all of them, one button that
+// stands for them all.
+class MenuBar : public ui::Widget
+{
+public:
+    MenuBar(TextPainter& painter, const Theme& theme, TitleBarStyle style);
+
+    // Called when a title is pressed, or when the pointer moves to another
+    // one while a menu is open.
+    void setOnOpen(std::function<void(size_t menu)> callback)
+    {
+        onOpen = std::move(callback);
+    }
+    void setOpen(std::optional<size_t> menu); // the one that's open, or none
+    // How many titles are shown: 1 if it's folded.
+    size_t count() const;
+    bool isFolded() const
+    {
+        return folded;
+    }
+    ui::Rect titleRect(size_t menu) const;
+
+    float width(bool isFolded) const;
+    Result<void> draw(render::DrawList& list) override;
+    bool handleEvent(const platform::Event& event) override;
+    void pointerLeft() override;
+
+protected:
+    void layout() override;
+
+private:
+    LineMetrics metrics() const;
+    std::string_view titleOf(size_t menu) const;
+    std::optional<size_t> titleAt(float x, float y) const;
+    void setHover(std::optional<size_t> menu);
+
+    TextPainter& painter;
+    const Theme& theme;
+    TitleBarStyle style;
+    std::function<void(size_t)> onOpen;
+    std::optional<size_t> open;
+    std::optional<size_t> hover;
+    bool folded = false;
+};
+
+class WindowButtons : public ui::Widget
+{
+public:
+    WindowButtons(TextPainter& painter, const Theme& theme, TitleBarStyle style, std::vector<WindowButton> buttons);
+
+    void setOnPress(std::function<void(WindowButton button)> callback)
+    {
+        onPress = std::move(callback);
+    }
+    void setMaximized(bool maximized); // then the button restores the window
+    ui::Rect buttonRect(size_t index) const;
+
+    ui::Size naturalSize() const override;
+    Result<void> draw(render::DrawList& list) override;
+    bool handleEvent(const platform::Event& event) override;
+    void pointerLeft() override;
+
+private:
+    std::optional<size_t> buttonAt(float x, float y) const;
+    void setHover(std::optional<size_t> index);
+
+    TextPainter& painter;
+    const Theme& theme;
+    TitleBarStyle style;
+    std::vector<WindowButton> buttons;
+    std::function<void(WindowButton)> onPress;
+    std::optional<size_t> hover;
+    std::optional<size_t> pressed; // acts when released where pressed
+    bool maximized = false;
+};
+
+class TitleBar : public ui::Widget
+{
+public:
+    TitleBar(TextPainter& painter, const Theme& theme, const ButtonLayout& buttons, TitleBarStyle style = {});
+
+    MenuBar& menuBar()
+    {
+        return *menu;
+    }
+    // Whether it's the window's title bar, or just the menu's row.
+    void setOwn(bool own);
+    void setTitle(std::string title);
+    void setMaximized(bool maximized);
+    void setWindowFocused(bool focused); // the title is dimmed without
+    void setOnButton(std::function<void(WindowButton button)> callback); // a double click counts as Maximize
+    void setOnSystemMenu(std::function<void(float x, float y)> callback)
+    {
+        onSystemMenu = std::move(callback);
+    }
+
+    bool isMoveArea(float x, float y) const;
+
+    ui::Size naturalSize() const override;
+    Result<void> draw(render::DrawList& list) override;
+    bool handleEvent(const platform::Event& event) override;
+
+protected:
+    void layout() override;
+    void displayScaleChanged() override;
+
+private:
+    LineMetrics metrics() const;
+
+    TextPainter& painter;
+    const Theme& theme;
+    TitleBarStyle style;
+    WindowButtons* left;
+    MenuBar* menu;
+    WindowButtons* right;
+    std::function<void(WindowButton)> onButton;
+    std::function<void(float, float)> onSystemMenu;
+    std::string title;
+    bool own = true;
+    bool windowFocused = true;
+};
+
+// A line around the whole window, for when the system draws no border.
+class WindowFrame : public ui::Widget
+{
+public:
+    explicit WindowFrame(const Theme& colors) : theme(colors)
+    {
+    }
+    void setVisible(bool visible);
+    Result<void> draw(render::DrawList& list) override;
+
+protected:
+    void layout() override;
+
+private:
+    float thickness() const;
+
+    const Theme& theme;
+    bool isVisible = false;
+};
+
+} // namespace osmium::editor

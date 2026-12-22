@@ -74,6 +74,10 @@ public:
     // itself while handling an event: it's destroyed only at the next
     // draw(). Does nothing if it's not shown.
     void closeOverlay(Widget& widget);
+    bool hasOverlays() const
+    {
+        return !overlays.empty();
+    }
 
     // --- Events ---
     // Routes an input event; false if no widget handled it (or it isn't

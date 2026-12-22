@@ -460,6 +460,7 @@ int main(int argc, char** argv)
                     needsRedraw = true;
                     break;
                 case platform::EventType::Minimized:
+                case platform::EventType::Maximized:
                 case platform::EventType::KeyUp:
                 case platform::EventType::Wheel:
                 case platform::EventType::SystemThemeChanged:

@@ -30,8 +30,16 @@ constexpr Command commandList[] = {
     {"keys.edit", "Edit Keyboard Shortcuts"},
     {"settings.edit", "Edit Settings"},
     {"theme.edit", "Edit Theme"},
+    {"window.close", "Close Window"},
 
-    // The palette's own; it doesn't list these.
+    // The menu's and the palette's own; the palette doesn't list these.
+    {"menu.open", "Open Menu"},
+    {"menu.run", "Run Selected"},
+    {"menu.close", "Close"},
+    {"menu.up", "Up", repeats},
+    {"menu.down", "Down", repeats},
+    {"menu.left", "Previous Menu", repeats},
+    {"menu.right", "Next Menu", repeats},
     {"palette.show", "Show Commands"},
     {"palette.run", "Run Selected"},
     {"palette.close", "Close"},
@@ -113,6 +121,8 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+,", "settings.edit"},
     {"Ctrl+K Ctrl+T", "theme.edit"},
     {"Ctrl+Shift+P", "palette.show"},
+    {"F10", "menu.open"},
+    {"Ctrl+Shift+W", "window.close"},
 };
 
 // Editing within a line: in a file's text and in one-line fields alike.
@@ -175,6 +185,15 @@ constexpr DefaultKey keysInPalette[] = {
     {"PageDown", "palette.pageDown"},
 };
 
+constexpr DefaultKey keysInMenu[] = {
+    {"Enter", "menu.run"},
+    {"Escape", "menu.close"},
+    {"Up", "menu.up"},
+    {"Down", "menu.down"},
+    {"Left", "menu.left"},
+    {"Right", "menu.right"},
+};
+
 } // namespace
 
 std::span<const Command> commands()
@@ -190,7 +209,7 @@ const Command* findCommand(std::string_view name)
 
 bool isKeyContext(std::string_view name)
 {
-    return name == editorContext || name == fieldContext || name == paletteContext;
+    return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext;
 }
 
 ui::Keymap defaultKeymap()
@@ -210,6 +229,7 @@ ui::Keymap defaultKeymap()
     addAll(keysInEditor, editorContext);
     addAll(keysInText, fieldContext);
     addAll(keysInPalette, paletteContext);
+    addAll(keysInMenu, menuContext);
     return keymap;
 }
 
@@ -220,8 +240,8 @@ std::string newKeyFile()
 //
 // "keys" is a shortcut, or several to press one after another. "context"
 // may limit it to one place: "editor" (a file's text), "field" (one-line
-// text fields) or "palette" (the command palette). null as the command
-// removes a built-in shortcut.
+// text fields), "palette" (the command palette) or "menu" (an open menu).
+// null as the command removes a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
     // { "keys": "Ctrl+K Ctrl+W", "command": "file.close" },
@@ -242,6 +262,7 @@ std::string newKeyFile()
     add(keysInText, " (editor, field)");
     add(keysInEditor, " (editor)");
     add(keysInPalette, " (palette)");
+    add(keysInMenu, " (menu)");
     return text;
 }
 

@@ -72,7 +72,7 @@ TEST_CASE("palette: lists every command, the recent ones first")
     size_t listed = 0;
     for (const Command& command : commands())
     {
-        listed += command.name.starts_with("palette.") ? 0 : 1;
+        listed += command.name.starts_with("palette.") || command.name.starts_with("menu.") ? 0 : 1;
     }
     CHECK(entries.size() == listed);
     for (size_t i = 3; i < entries.size(); ++i)

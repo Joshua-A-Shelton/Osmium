@@ -49,7 +49,8 @@ enum class EventType
     Resized,    // the drawable size in pixels changed
     Exposed,    // the window's contents were lost and must be drawn again
     Minimized,  // hidden: don't draw until Restored
-    Restored,
+    Restored,   // shown again, or back from being maximized
+    Maximized,
     KeyDown,    // key, modifiers, repeat
     KeyUp,      // key, modifiers
     MouseMoved, // x, y

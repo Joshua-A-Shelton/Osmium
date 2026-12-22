@@ -11,7 +11,8 @@
 //   wherever the pointer goes, so drags can leave the widget.
 //
 // While something is dragged (Drag.h), the Tree keeps the mouse and the
-// keyboard to itself: widgets are only asked where it could land.
+// keyboard to itself: widgets are only asked where it could land. A drag can
+// go on in other windows; then the app passes it from Tree to Tree.
 //
 // Above the root's widgets there can be overlays: popups such as the
 // command palette. Each is a small tree of its own: events go up to it and
@@ -19,6 +20,11 @@
 
 #include "ui/Drag.h"
 #include "ui/Widget.h"
+
+#include <functional>
+#include <memory>
+#include <utility>
+#include <vector>
 
 namespace osmium::ui {
 
@@ -105,9 +111,36 @@ public:
     // released, or without a drop: by Escape or cancelDrag().
     bool isDragging() const
     {
-        return drag != nullptr;
+        return shownDrag() != nullptr;
     }
     void cancelDrag();
+    // Called when something is dropped outside the window.
+    void setOnDropOutside(std::function<void(const Drag& drag)> callback)
+    {
+        onDropOutside = std::move(callback);
+    }
+    // Called with a drag that leaves the window, which is the app's from then
+    // on: it's over as far as this Tree goes. Without this, it stays here. One
+    // for which `atOnce` says so leaves as soon as it starts.
+    void setOnDragLeaves(std::function<void(std::unique_ptr<Drag> drag)> callback,
+                         std::function<bool(const Drag& drag)> atOnce)
+    {
+        onDragLeaves = std::move(callback);
+        leavesAtOnce = std::move(atOnce);
+    }
+    // For one that isn't this Tree's own: it's over this window, here. Whether
+    // it could be dropped. It must stay alive until one of the next two.
+    bool visit(const Drag& drag, float x, float y);
+    void endVisit();
+    bool dropVisitor(); // where it was last; whether something took it
+    float lastPointerX() const // as of the last mouse event
+    {
+        return pointerX;
+    }
+    float lastPointerY() const
+    {
+        return pointerY;
+    }
     // The look the pointer should have where it is now.
     platform::PointerShape pointerShape() const;
 
@@ -131,6 +164,12 @@ private:
     bool dispatchMouse(const platform::Event& event);
     void startDrag(std::unique_ptr<Drag> started);
     bool dispatchDragging(const platform::Event& event); // false if it's not the drag's
+    const Drag* shownDrag() const
+    {
+        return drag ? drag.get() : visitor;
+    }
+    void letDragLeave();
+    void tellDragMoved(); // to every widget; or that it's over
     // The widget it would land on if dropped now, and where. Asked again
     // each time, as what's under the pointer may change without it moving.
     struct Target
@@ -159,6 +198,10 @@ private:
     Widget* hovered = nullptr;  // under the pointer, as of the last mouse event
     Widget* handling = nullptr; // whose handleEvent is running; null once it's removed
     std::unique_ptr<Drag> drag; // until captureButton is released
+    const Drag* visitor = nullptr; // a drag that isn't ours; never both
+    std::function<void(std::unique_ptr<Drag>)> onDragLeaves;
+    std::function<bool(const Drag&)> leavesAtOnce;
+    std::function<void(const Drag&)> onDropOutside;
     float pointerX = -1;        // the last known pointer position
     float pointerY = -1;
 };

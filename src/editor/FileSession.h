@@ -116,6 +116,11 @@ public:
     // question is cancelled or a save fails. Asked again while the first
     // waits, the later `proceed` replaces the earlier.
     void whenHandled(uint64_t number, std::function<void()> proceed);
+    // The same for several files, asking about each in turn. `which` lists
+    // them, and is asked again after every wait, as they may have changed by
+    // then. `key` tells a repeated request from another one; it mustn't be a
+    // file's number.
+    void whenHandled(uint64_t key, std::function<std::vector<uint64_t>()> which, std::function<void()> proceed);
     // The same for every file, asking about each in turn (to quit). The
     // files stay open: cancelling leaves everything as it was.
     void whenAllHandled(std::function<void()> proceed);
@@ -131,7 +136,8 @@ private:
     // A close or quit, waiting for its files' changes to be handled.
     struct Departure
     {
-        uint64_t number; // the file, or 0 for all of them
+        uint64_t key; // the file, 0 for all of them, or the caller's for several
+        std::function<std::vector<uint64_t>()> which;
         std::function<void()> proceed;
         // Versions of files the user chose not to save. Another edit makes
         // another version, which is asked about again.

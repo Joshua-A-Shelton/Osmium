@@ -1,0 +1,711 @@
+#include "app/AppWindow.h"
+
+#include "core/File.h"
+#include "editor/Commands.h"
+#include "editor/TabDrag.h"
+#include "ui/Box.h"
+
+#include <algorithm>
+#include <format>
+
+namespace osmium::app {
+
+namespace {
+
+using namespace std::chrono_literals;
+
+constexpr std::string_view openHint = "Ctrl+O to open a file";
+
+// The caret's blink (spec §13, M2: it blinks whenever the window has focus).
+constexpr std::chrono::milliseconds blinkInterval = 530ms;
+
+// Waiting for a window to take a frame holds up everything else, so it's
+// done a little at a time, and starts only shortly before it should be ready.
+constexpr std::chrono::milliseconds longestWait = 4ms;
+constexpr std::chrono::milliseconds waitAhead = 2ms;
+// One that isn't ready for this long is probably hidden without us knowing:
+// asked less often, so the others aren't slowed down.
+constexpr std::chrono::milliseconds patience = 50ms;
+constexpr std::chrono::milliseconds retryDelay = 10ms;
+
+// How long to go on drawing after input that changed something, even if
+// nothing else does. Windows shows the first frame after a pause a refresh
+// late, so without this each key typed would be (spec §10.5).
+#if defined(_WIN32)
+constexpr std::chrono::milliseconds drawOnAfterInput = 500ms;
+#else
+constexpr std::chrono::milliseconds drawOnAfterInput = 0ms;
+#endif
+
+bool isUserInput(platform::EventType type)
+{
+    using platform::EventType;
+    switch (type)
+    {
+    case EventType::KeyDown:
+    case EventType::TextInput:
+    case EventType::MouseDown:
+    case EventType::MouseUp:
+    case EventType::MouseMoved:
+    case EventType::Wheel:
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
+// --- Making one -------------------------------------------------------------------
+
+Result<std::unique_ptr<AppWindow>> AppWindow::create(Shared& shared, uint64_t number)
+{
+    platform::WindowDesc desc = {.title = "Osmium", .ownTitleBar = shared.userFiles.settings().ownTitleBar};
+    if (number != shared.workspace.mainWindow())
+    {
+        desc.width = 960;
+        desc.height = 720;
+        desc.atPointer = std::exchange(shared.tornOff, std::nullopt) == number;
+    }
+    Result<platform::Window> window = platform::Window::create(desc);
+    if (!window)
+    {
+        return std::unexpected(window.error());
+    }
+    Result<platform::NativeWindowHandle> handle = window->nativeHandle();
+    if (!handle)
+    {
+        return std::unexpected(handle.error());
+    }
+    Result<std::unique_ptr<render::WindowRenderer>> windowRenderer =
+        render::WindowRenderer::create(shared.renderer, *handle, window->pixelSize());
+    if (!windowRenderer)
+    {
+        return std::unexpected(windowRenderer.error());
+    }
+    return std::unique_ptr<AppWindow>(new AppWindow(shared, number, std::move(*window), std::move(*windowRenderer)));
+}
+
+AppWindow::AppWindow(Shared& sharedParts, uint64_t number, platform::Window window,
+                     std::unique_ptr<render::WindowRenderer> renderer)
+    : shared(sharedParts)
+    , ownNumber(number)
+    , systemWindow(std::move(window))
+    , windowRenderer(std::move(renderer))
+    , tree(makeWidgets(), systemWindow.displayScale())
+    , focused(isMain())
+{
+    panes->setOnChanged([this] { shared.changed(); });
+    panes->setOnError(
+        [this](const Error& error) { shared.workspace.files().showMessage(sentence(error.message), true); });
+    titleBar->setMenuShown(isMain());
+    titleBar->menuBar().setOnOpen([this](size_t index) { openMenu(index); });
+    titleBar->setOnButton([this](editor::WindowButton button) {
+        switch (button)
+        {
+        case editor::WindowButton::Minimize:
+            systemWindow.minimize();
+            break;
+        case editor::WindowButton::Maximize:
+            systemWindow.toggleMaximized();
+            break;
+        case editor::WindowButton::Close:
+            runCommand("window.close");
+            break;
+        }
+    });
+    titleBar->setOnSystemMenu([this](float x, float y) { systemWindow.showSystemMenu(x, y); });
+    // While a popup is up, a click on the title bar only closes it.
+    systemWindow.setMoveArea([this](float x, float y) { return !tree.hasOverlays() && titleBar->isMoveArea(x, y); });
+    titleBar->setDropTarget(panes);
+    tree.setOnDropOutside([this](const ui::Drag& drag) {
+        if (drag.kind() == editor::TabDrag::dragKind)
+        {
+            editor::Workspace& workspace = shared.workspace;
+            workspace.moveTabToNewWindow(static_cast<const editor::TabDrag&>(drag).tab.id);
+            shared.tornOff = workspace.focusedWindow();
+        }
+    });
+    if (shared.dragLeaves)
+    {
+        // The only tab of a document window is dragged with its window.
+        tree.setOnDragLeaves([this](std::unique_ptr<ui::Drag> drag) { shared.dragLeaves(*this, std::move(drag)); },
+                             [this](const ui::Drag& drag) {
+                                 const editor::Workspace& workspace = shared.workspace;
+                                 return drag.kind() == editor::TabDrag::dragKind && !isMain() &&
+                                        workspace.layout(ownNumber).panes().size() == 1 &&
+                                        workspace.focusedPane(ownNumber).tabs.size() == 1;
+                             });
+    }
+    systemWindow.startTextInput();
+    applySettings();
+}
+
+// The title bar, the panes, and the status line along the bottom.
+std::unique_ptr<ui::Widget> AppWindow::makeWidgets()
+{
+    const editor::Theme& theme = shared.userFiles.theme();
+    auto frame = std::make_unique<editor::WindowFrame>(theme);
+    windowFrame = frame.get();
+    auto column = std::make_unique<ui::Box>(ui::Direction::Column);
+    titleBar = &column->add(std::make_unique<editor::TitleBar>(shared.painter, theme, shared.buttons));
+    titleBar->setLength(ui::Length::natural());
+    panes = &column->add(
+        std::make_unique<editor::PaneArea>(shared.painter, theme, shared.workspace, ownNumber, std::string(openHint)));
+    status = &column->add(std::make_unique<editor::StatusLine>(shared.painter, theme));
+    status->setLength(ui::Length::natural());
+    windowFrame->add(std::move(column));
+    return frame;
+}
+
+// --- Keeping up -------------------------------------------------------------------
+
+void AppWindow::refresh()
+{
+    if (closed)
+    {
+        return;
+    }
+    const editor::Workspace& workspace = shared.workspace;
+    if (!workspace.findWindow(ownNumber))
+    {
+        panes->detach();
+        closed = true;
+        return;
+    }
+    panes->sync();
+    tree.setFocusBelowOverlays(&panes->focusedView());
+
+    std::vector<std::pair<uint64_t, uint64_t>> versions;
+    for (uint64_t pane : workspace.layout(ownNumber).panes())
+    {
+        if (const editor::Tab* shown = workspace.findPane(pane)->activeTab())
+        {
+            versions.emplace_back(shown->file.number, shown->file.buffer.version());
+        }
+    }
+    if (versions != shownVersions)
+    {
+        shownVersions = std::move(versions);
+        tree.requestRedraw();
+    }
+
+    // The status line shows the active file's path, unless a message
+    // (loading, an error, "saved") is up; that's for the focused window, and
+    // lasts until the next command.
+    const editor::Tab* tab = workspace.focusedPane(ownNumber).activeTab();
+    const std::optional<editor::FileSession::Message>& message = workspace.files().message();
+    if (message && workspace.focusedWindow() == ownNumber)
+    {
+        status->setText(message->text, message->isError ? editor::StatusKind::Error : editor::StatusKind::Normal);
+    }
+    else
+    {
+        status->setText(tab ? pathText(tab->file.buffer.path()) : "");
+    }
+    auto setTitle = [&](const std::string& title) {
+        systemWindow.setTitle(title);
+        titleBar->setTitle(title);
+    };
+    if (!tab)
+    {
+        setTitle("Osmium");
+        status->setDetail("");
+        return;
+    }
+    const editor::Buffer& buffer = tab->file.buffer;
+    // Title: a dot while there are unsaved changes.
+    setTitle(std::format("{}{} - Osmium", buffer.modified() ? "● " : "", pathText(buffer.path().filename())));
+    // Detail: cursors, the primary caret's line and column, line endings.
+    const editor::Cursor& caret = tab->state.primaryCursor();
+    std::string detail;
+    if (tab->state.cursors().size() > 1)
+    {
+        detail += std::format("{} cursors   ", tab->state.cursors().size());
+    }
+    detail += std::format("Ln {}, Col {}   {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
+                          buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF");
+    status->setDetail(std::move(detail));
+}
+
+void AppWindow::applySettings()
+{
+    if (closed)
+    {
+        return;
+    }
+    const editor::Settings& settings = shared.userFiles.settings();
+    editor::TextViewStyle style;
+    style.fontSize = static_cast<float>(settings.fontSize);
+    style.lineSpacing = static_cast<float>(settings.lineHeight);
+    style.tabWidth = settings.tabWidth;
+    panes->setStyle(style);
+    systemWindow.setOwnTitleBar(settings.ownTitleBar);
+    titleBar->setOwn(settings.ownTitleBar);
+    // A document window's tabs are in its title bar. With the system's, they
+    // have a row of their own, as in the main window.
+    panes->setTitleTabs(!isMain() && settings.ownTitleBar ? &titleBar->tabBar() : nullptr, titleBar);
+    updateFrame();
+    restartBlink();
+    refresh();
+    updateInputArea();
+    tree.requestRedraw(); // the colors
+}
+
+// The window was maximized or restored, or has another title bar.
+void AppWindow::updateFrame()
+{
+    bool maximized = systemWindow.isMaximized();
+    titleBar->setMaximized(maximized);
+    windowFrame->setVisible(shared.userFiles.settings().ownTitleBar && !maximized);
+}
+
+void AppWindow::updateInputArea()
+{
+    if (closed)
+    {
+        return;
+    }
+    tree.updateLayout(); // the tab bar may have just appeared, moving the text
+    ui::Rect caret = palette ? palette->field().caretRect() : panes->focusedView().caretRect();
+    systemWindow.setTextInputArea(caret.x, caret.y, caret.width, caret.height);
+}
+
+void AppWindow::showCaret(bool on)
+{
+    caretOn = on;
+    panes->setCaretVisible(on);
+    if (palette)
+    {
+        palette->field().setCaretVisible(on);
+    }
+}
+
+void AppWindow::restartBlink()
+{
+    showCaret(true);
+    nextBlink = Clock::now() + blinkInterval;
+}
+
+// --- A tab dragged between windows ------------------------------------------------
+
+bool AppWindow::carryFrom(const AppWindow& from, float grabbedAt)
+{
+    if (&from == this)
+    {
+        return platform::startWindowDrag(systemWindow, systemWindow, tree.lastPointerX(), tree.lastPointerY());
+    }
+    // Its tab is the only one, at the left end of the top row.
+    constexpr float halfRow = 16.0f; // logical pixels
+    return platform::startWindowDrag(from.systemWindow, systemWindow, grabbedAt, halfRow * systemWindow.displayScale());
+}
+
+void AppWindow::setInvisible(bool on)
+{
+    if (on != invisible)
+    {
+        invisible = on;
+        systemWindow.setOpacity(on ? 0.0f : 1.0f);
+        tree.requestRedraw(); // which makes it take effect
+    }
+}
+
+// --- The command palette and the menu ---------------------------------------------
+
+// It lists what the shortcuts would do where the focus was, and that's where
+// the chosen command goes.
+void AppWindow::showPalette()
+{
+    if (palette)
+    {
+        return;
+    }
+    std::vector<editor::PaletteEntry> entries =
+        editor::paletteEntries(shared.recentCommands, shared.userFiles.keymap(), tree.keyContexts());
+    palette = &tree.showOverlay(
+        std::make_unique<editor::CommandPalette>(shared.painter, shared.userFiles.theme(), std::move(entries)));
+    tree.setFocus(&palette->field());
+    palette->field().setOnError(
+        [this](const Error& error) { shared.workspace.files().showMessage(sentence(error.message), true); });
+    auto fieldChanged = [this] {
+        restartBlink();
+        updateInputArea();
+    };
+    palette->setOnFieldChanged(fieldChanged);
+    fieldChanged();
+    palette->setOnClose([this](std::string command) {
+        tree.closeOverlay(*std::exchange(palette, nullptr));
+        restartBlink();
+        updateInputArea();
+        if (command.empty())
+        {
+            return;
+        }
+        std::erase(shared.recentCommands, command);
+        shared.recentCommands.insert(shared.recentCommands.begin(), command);
+        runCommand(command);
+        shared.workspace.finishSwitch(); // there's no Ctrl to release
+    });
+}
+
+// The menu's popup, too, goes by where the focus was.
+void AppWindow::openMenu(size_t index)
+{
+    closeMenu();
+    tree.updateLayout(); // it decides whether the menu bar is folded
+    editor::MenuBar& menuBar = titleBar->menuBar();
+    const ui::Keymap& keymap = shared.userFiles.keymap();
+    std::vector<editor::MenuRow> rows = menuBar.isFolded()
+                                            ? editor::foldedMenuRows(keymap, tree.keyContexts())
+                                            : editor::menuRows(editor::menus()[index], keymap, tree.keyContexts());
+    menu = &tree.showOverlay(std::make_unique<editor::MenuPopup>(shared.painter, shared.userFiles.theme(),
+                                                                 std::move(rows), menuBar.titleRect(index)));
+    tree.setFocus(menu);
+    menuBar.setOpen(index);
+    menu->setOnClose([this](std::string command) {
+        closeMenu();
+        if (!command.empty())
+        {
+            runCommand(command);
+            shared.workspace.finishSwitch(); // there's no Ctrl to release
+        }
+    });
+    menu->setOnSideways([this, index](int direction) {
+        size_t count = titleBar->menuBar().count();
+        openMenu((index + count + static_cast<size_t>(direction)) % count);
+        menu->selectFirst();
+    });
+}
+
+void AppWindow::closeMenu()
+{
+    if (menu)
+    {
+        tree.closeOverlay(*std::exchange(menu, nullptr));
+        titleBar->menuBar().setOpen(std::nullopt);
+        restartBlink();
+    }
+}
+
+// --- Events and commands ----------------------------------------------------------
+
+void AppWindow::runCommand(std::string_view name)
+{
+    if (!name.starts_with("menu."))
+    {
+        closeMenu(); // a shortcut for something else
+    }
+    if (tree.runCommand(name))
+    {
+        return;
+    }
+    if (name == "palette.show")
+    {
+        showPalette();
+    }
+    else if (name == "menu.open")
+    {
+        if (!palette && isMain())
+        {
+            openMenu(0);
+            menu->selectFirst();
+        }
+    }
+    else
+    {
+        shared.runCommand(*this, name);
+    }
+}
+
+void AppWindow::handleKeyDown(const platform::Event& event)
+{
+    using SequenceResult = ui::KeySequence::Result;
+    editor::FileSession& session = shared.workspace.files();
+    bool wasWaiting = keySequence.waiting();
+    ui::KeySequence::Outcome outcome = keySequence.press(event, shared.userFiles.keymap(), tree.keyContexts());
+    ignoreText = outcome.result != SequenceResult::None && !event.modifiers.ctrl;
+    if (wasWaiting && !keySequence.waiting())
+    {
+        session.clearMessage(); // the keys so far
+        refresh();
+    }
+    switch (outcome.result)
+    {
+    case SequenceResult::None:
+        tree.dispatch(event);
+        break;
+    case SequenceResult::Waiting:
+        session.showMessage(std::format("{} …", ui::keysText(outcome.keys)));
+        break;
+    case SequenceResult::Abandoned:
+        session.showMessage(std::format("{} isn't a shortcut", ui::keysText(outcome.keys)));
+        break;
+    case SequenceResult::Command:
+        if (const editor::Command* command = editor::findCommand(outcome.command);
+            command && (command->repeats || !event.repeat))
+        {
+            runCommand(command->name);
+        }
+        break;
+    }
+}
+
+// Gives up on a sequence that's under way, as the user went elsewhere.
+void AppWindow::cancelSequence()
+{
+    if (keySequence.waiting())
+    {
+        keySequence.reset();
+        shared.workspace.files().clearMessage(); // the keys so far
+        refresh();
+    }
+}
+
+void AppWindow::handleEvent(const platform::Event& event)
+{
+    using platform::EventType;
+    if (closed)
+    {
+        return;
+    }
+    switch (event.type)
+    {
+    case EventType::CloseRequested:
+        runCommand("window.close");
+        break;
+    case EventType::Resized:
+        closeMenu(); // its title may have moved
+        tree.requestRedraw();
+        break;
+    case EventType::Exposed:
+        hidden = false;
+        tree.requestRedraw();
+        break;
+    case EventType::Hidden:
+        hidden = true;
+        waitBegan.reset();
+        break;
+    case EventType::Minimized:
+        minimized = true;
+        waitBegan.reset();
+        break;
+    case EventType::Restored:
+        minimized = false;
+        hidden = false;
+        updateFrame();
+        tree.requestRedraw();
+        break;
+    case EventType::Maximized:
+        updateFrame();
+        break;
+    case EventType::DisplayScaleChanged:
+        tree.setDisplayScale(systemWindow.displayScale());
+        break;
+    case EventType::FocusGained:
+        focused = true;
+        titleBar->setWindowFocused(true);
+        restartBlink();
+        shared.workspace.focusWindow(ownNumber);
+        break;
+    case EventType::FocusLost:
+        focused = false;
+        tree.cancelDrag();
+        titleBar->setWindowFocused(false);
+        closeMenu();
+        cancelSequence();
+        ignoreText = false;
+        shared.workspace.finishSwitch(); // Ctrl's release will go to another window
+        restartBlink();                  // a steady caret while away: no blinking, no wake-ups
+        break;
+    case EventType::KeyDown:
+        // Commands go to the workspace's focused window. That's this one,
+        // unless the system didn't follow when the focus was to move.
+        shared.workspace.focusWindow(ownNumber);
+        // No shortcuts during a drag: they could close what's dragged.
+        tree.isDragging() ? void(tree.dispatch(event)) : handleKeyDown(event);
+        break;
+    case EventType::MouseDown:
+        shared.workspace.focusWindow(ownNumber);
+        cancelSequence();
+        [[fallthrough]];
+    case EventType::MouseUp:
+    case EventType::MouseMoved:
+        tree.dispatch(event);
+        platform::setPointerShape(tree.pointerShape());
+        break;
+    case EventType::KeyUp:
+        ignoreText = false;
+        tree.dispatch(event);
+        if (!event.modifiers.ctrl)
+        {
+            shared.workspace.finishSwitch(); // Ctrl+Tab is over once Ctrl is released
+        }
+        break;
+    case EventType::TextInput:
+        if (!ignoreText)
+        {
+            shared.workspace.focusWindow(ownNumber);
+            tree.dispatch(event);
+        }
+        break;
+    case EventType::Wheel:
+    case EventType::MouseLeft:
+        tree.dispatch(event);
+        break;
+    case EventType::DragMoved: // these are the CarriedTab's,
+    case EventType::DragDropped:
+    case EventType::DragCancelled:
+    case EventType::Quit: // and these for the whole app
+    case EventType::SystemThemeChanged:
+    case EventType::TasksPosted:
+        break;
+    }
+    if (tree.needsRedraw() && isUserInput(event.type))
+    {
+        drawOnUntil = Clock::now() + drawOnAfterInput;
+    }
+}
+
+// --- Drawing ----------------------------------------------------------------------
+
+// Whether there's any point in drawing. On Wayland it also matters for
+// speed: waiting for a hidden window takes 0.3 seconds each time.
+bool AppWindow::visible() const
+{
+    return !closed && !minimized && !hidden;
+}
+
+bool AppWindow::caretBlinks() const
+{
+    return visible() && focused && shared.userFiles.settings().caretBlink &&
+           (palette || shared.workspace.focusedPane(ownNumber).activeTab());
+}
+
+std::optional<AppWindow::Step> AppWindow::nextStep()
+{
+    std::optional<Step> next;
+    if (visible() && tree.needsRedraw())
+    {
+        next = frameStart ? Step{*frameStart, *frameStart} : Step{waitFrom, waitFrom + longestWait};
+        wantedSince = wantedSince.value_or(Clock::now());
+    }
+    if (caretBlinks() && (!next || nextBlink < next->due))
+    {
+        next = Step{nextBlink, nextBlink};
+    }
+    return next;
+}
+
+Result<void> AppWindow::step()
+{
+    Clock::time_point now = Clock::now();
+    if (caretBlinks() && now >= nextBlink)
+    {
+        showCaret(!caretOn);
+        nextBlink = now + blinkInterval;
+    }
+    if (!visible() || !tree.needsRedraw())
+    {
+        return {};
+    }
+    if (!frameStart)
+    {
+        if (now >= waitFrom)
+        {
+            waitForWindow();
+        }
+        return {};
+    }
+    return now >= *frameStart ? draw() : Result<void>();
+}
+
+void AppWindow::waitForWindow()
+{
+    // Another window may have come first, and with it the refresh this one
+    // was to wait for. It's ready at once then, and when the refresh was can
+    // only be worked out.
+    std::chrono::nanoseconds refresh = systemWindow.refreshInterval();
+    Clock::time_point asked = Clock::now();
+    std::optional<Clock::time_point> expected;
+    if (!waitBegan)
+    {
+        waitBegan = asked;
+        if (wantedSince && *wantedSince <= waitFrom)
+        {
+            waitBegan = std::min(asked, waitFrom);
+            expected = pacer.expectedReady(refresh);
+        }
+    }
+    bool ready = windowRenderer->waitForFrame(longestWait);
+    Clock::time_point now = Clock::now();
+    if (ready)
+    {
+        bool atOnce = now - asked < render::FramePacer::realWait;
+        Clock::time_point ended = atOnce && expected ? std::min(now, *expected) : now;
+        frameStart = pacer.frameStart(*waitBegan, ended, refresh);
+        waitBegan.reset();
+    }
+    else
+    {
+        waitFrom = now - *waitBegan < patience ? now : now + retryDelay;
+    }
+}
+
+Result<void> AppWindow::draw()
+{
+    // Counted from when it was to start: if another window's frame came
+    // first, this one should be started earlier next time.
+    Clock::time_point began = Clock::now();
+    if (began - *frameStart < patience)
+    {
+        began = *frameStart;
+    }
+    frameStart.reset();
+    wantedSince.reset();
+    waitFrom = began;
+
+    // A Retry means the swapchain had to be rebuilt first, so try once more
+    // right away. Only once: the window may still be changing (e.g.
+    // mid-resize), so then it's left alone for a moment.
+    constexpr int maxAttempts = 2;
+    for (int attempt = 0; attempt < maxAttempts; ++attempt)
+    {
+        platform::PixelSize size = systemWindow.pixelSize();
+        drawList.clear();
+        tree.setSize(static_cast<float>(size.width), static_cast<float>(size.height));
+        if (Result<void> drawn = tree.draw(drawList); !drawn)
+        {
+            return drawn;
+        }
+        if (Result<void> uploaded = shared.painter.upload(); !uploaded)
+        {
+            return uploaded;
+        }
+        Result<render::FrameOutcome> frame =
+            windowRenderer->drawFrame(size, shared.userFiles.theme().background, drawList);
+        if (!frame)
+        {
+            return std::unexpected(frame.error());
+        }
+        if (*frame == render::FrameOutcome::Retry)
+        {
+            tree.requestRedraw();
+            waitFrom = Clock::now() + retryDelay;
+            continue;
+        }
+        if (*frame == render::FrameOutcome::Presented)
+        {
+            pacer.frameDrawn(Clock::now() - began, std::chrono::nanoseconds(windowRenderer->lastGpuDrawTime()));
+            std::optional<Clock::time_point> expected = pacer.expectedReady(systemWindow.refreshInterval());
+            waitFrom = expected ? *expected - waitAhead : began;
+        }
+        break; // something that moves may want another frame, but in its own time
+    }
+    if (Clock::now() < drawOnUntil)
+    {
+        tree.requestRedraw();
+    }
+    return {};
+}
+
+} // namespace osmium::app

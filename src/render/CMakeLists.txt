@@ -7,6 +7,9 @@ add_library(osmium_render STATIC
     Quad.cpp
     Renderer.h
     Renderer.cpp
+    RendererInternal.h
+    WindowRenderer.h
+    WindowRenderer.cpp
     shaders/Quad.slang)
 target_link_libraries(osmium_render
     PUBLIC osmium_core osmium_platform

@@ -1,6 +1,7 @@
 #pragma once
 
-// The row of tabs above a pane's text. It only shows what it's told and
+// The row of tabs above a pane's text, or in a document window's title bar
+// (TitleBar.h). It only shows what it's told and
 // reports clicks: the tabs are the Workspace's.
 //
 // Each tab has the file's name and a × that closes it; a ● stands in the
@@ -9,7 +10,9 @@
 // kept in view. With no tabs, the bar takes no space.
 //
 // Moving a tab with the button held starts dragging it (TabDrag.h). Where
-// it can be dropped, this bar included, is the PaneArea's to say.
+// it can be dropped, this bar included, is the PaneArea's to say. While
+// it's over a bar, that one shows it at the pointer, and the other tabs
+// slide aside to leave a gap where it would go.
 
 #include "core/Error.h"
 #include "editor/TextPainter.h"
@@ -17,6 +20,7 @@
 #include "render/Quad.h"
 #include "ui/Widget.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -57,13 +61,20 @@ public:
         onClose = std::move(callback);
     }
 
-    // Where a tab, and its ×, are in the window.
-    ui::Rect tabRect(size_t index) const;
-    ui::Rect closeRect(size_t index) const;
-    // For dropping a tab here: which one it would go in front of (the
-    // number of tabs, to go last), and the line that marks that place.
-    size_t dropIndex(float x) const;
-    ui::Rect dropLine(size_t index) const;
+    // --- Dragging ---
+    struct Dragged
+    {
+        Tab tab;
+        float left = 0;    // where its left end would be, by the pointer
+        bool over = false; // this bar; if not, it's elsewhere
+        bool operator==(const Dragged&) const = default;
+    };
+    // The tab that's being dragged, from this bar or another; null when it's
+    // over, before the tabs change if it was dropped.
+    void setDragged(std::optional<Dragged> tab);
+    // If it were dropped with its left end here: which tab it would go in
+    // front of (the number of tabs, to go last).
+    size_t dropIndex(const Tab& tab, float left) const;
 
     ui::Size naturalSize() const override;
     Result<void> draw(render::DrawList& list) override;
@@ -84,9 +95,20 @@ private:
     };
 
     LineMetrics metrics() const;
-    float tabWidth(size_t index) const;
+    float tabWidth(const Tab& tab) const;
+    // Where a tab belongs in the window, whatever is being dragged, and the
+    // × of a tab that's there.
+    ui::Rect tabRect(size_t index) const;
+    ui::Rect closeRect(const ui::Rect& tab) const;
+    float insideBar(const Tab& tab, float left) const; // as close to `left` as fits
+    // Moves the tabs a little closer to where they should be now.
+    void slide();
+    Result<void> drawTab(render::DrawList& list, const Tab& tab, const ui::Rect& area, bool isActive, uint16_t clip);
     Hit hitAt(float x, float y) const;
     void setHover(Hit hit);
+    float totalWidth() const; // of all tabs
+    // The room a tab needs that's dragged here from another row, or 0.
+    float guestWidth() const;
     void clampScroll();
     void revealActive();
 
@@ -99,6 +121,11 @@ private:
     uint64_t activeId = 0;
     bool paneFocused = true;
     float scroll = 0; // how far the tabs are moved left, in pixels
+    // How far each tab is from its tabRect() for now, to the right.
+    std::vector<float> offsets;
+    std::optional<std::chrono::steady_clock::time_point> slidAt; // while any is on its way
+    std::optional<Dragged> dragged;
+    float shownWidth = 0; // the bar's, when the active tab was last scrolled into view for it
     Hit hover;
     // A tab closes when the button is released where it was pressed, so
     // it's possible to change one's mind.
@@ -110,6 +137,7 @@ private:
         uint64_t id = 0;
         float x = 0;
         float y = 0;
+        float fromLeft = 0; // of the tab
     };
     std::optional<Grab> grab;
 };

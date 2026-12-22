@@ -8,9 +8,6 @@ namespace {
 
 using std::chrono::microseconds;
 
-// A wait shorter than this found the window ready already.
-constexpr microseconds realWait{200};
-
 constexpr microseconds leastRoom{1000};
 // Added when a frame misses its refresh.
 constexpr microseconds moreRoom{1000};
@@ -27,12 +24,15 @@ FramePacer::Clock::time_point FramePacer::frameStart(Clock::time_point waitBegan
 {
     std::optional<Clock::time_point> previous = delayedFrom;
     delayedFrom.reset();
+    lastRefresh.reset();
     // Only a wait that really waited ends at a refresh. Without one, nothing
     // was drawn for a while, so there's nothing to time the frame from.
     if (refresh <= Duration::zero() || waitEnded - waitBegan < realWait)
     {
         return waitEnded;
     }
+
+    lastRefresh = waitEnded;
 
     if (previous)
     {

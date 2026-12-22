@@ -4,8 +4,8 @@
 # Two libraries, so the parts that need no GPU can be unit tested
 # (spec §12.3) without linking the renderer:
 #   osmium_document: documents, editing them (Buffer), opening and saving
-#                    them (FileSession), the panes and tabs they're in
-#                    (Workspace), settings, themes, the commands and what
+#                    them (FileSession), the windows, panes and tabs
+#                    they're in (Workspace), settings, themes, the commands and what
 #                    the palette and menus list, and how text is laid out
 #                    in columns.
 #   osmium_editor:   the views that draw them.

@@ -1,17 +1,24 @@
 #pragma once
 
-// The bar along the top of the main window (spec §10.5): the menu, the
-// title, and the buttons that minimize, maximize and close the window. When
-// the system draws the title bar instead, it's a row with just the menu.
+// The bar along the top of a window (spec §10.5): the menu (in the main
+// window), the title, and the buttons that minimize, maximize and close the
+// window. When the system draws the title bar instead, it's a row with just
+// the menu, or nothing at all.
+//
+// A document window has its tabs here instead of the title, as long as it
+// isn't split. The PaneArea fills them in, and says where on them a dragged
+// tab may land.
 //
 // It only reports what was clicked. Moving the window is the system's: the
 // platform layer asks isMoveArea() which part of the bar does that.
 
 #include "core/Error.h"
 #include "editor/Menu.h"
+#include "editor/TabBar.h"
 #include "editor/TextPainter.h"
 #include "editor/Theme.h"
 #include "render/Quad.h"
+#include "ui/Drag.h"
 #include "ui/Widget.h"
 
 #include <functional>
@@ -114,6 +121,17 @@ public:
     {
         return *menu;
     }
+    void setMenuShown(bool shown); // it is unless told otherwise
+    // The tabs, shown instead of the title if there are any.
+    TabBar& tabBar()
+    {
+        return *tabs;
+    }
+    // Asked about tabs that are dragged over the title bar, while it has any.
+    void setDropTarget(ui::Widget* target)
+    {
+        dropTarget = target;
+    }
     // Whether it's the window's title bar, or just the menu's row.
     void setOwn(bool own);
     void setTitle(std::string title);
@@ -130,6 +148,8 @@ public:
     ui::Size naturalSize() const override;
     Result<void> draw(render::DrawList& list) override;
     bool handleEvent(const platform::Event& event) override;
+    std::optional<ui::DropPlace> dropPlace(const ui::Drag& drag, float x, float y) const override;
+    void drop(const ui::Drag& drag, float x, float y) override;
 
 protected:
     void layout() override;
@@ -143,11 +163,14 @@ private:
     TitleBarStyle style;
     WindowButtons* left;
     MenuBar* menu;
+    TabBar* tabs;
+    ui::Widget* dropTarget = nullptr;
     WindowButtons* right;
     std::function<void(WindowButton)> onButton;
     std::function<void(float, float)> onSystemMenu;
     std::string title;
     bool own = true;
+    bool menuShown = true;
     bool windowFocused = true;
 };
 

@@ -56,11 +56,15 @@ struct WindowDesc
     // In logical units: on a 2x display the window is twice as many pixels.
     int width = 1280;
     int height = 800;
+    bool ownTitleBar = false; // as setOwnTitleBar(), but from the start
+    // Opens with the pointer on its title bar, for a tab that was dropped
+    // there. Not on Wayland, where only the compositor places windows.
+    bool atPointer = false;
 };
 
 class Window
 {
-    friend struct WindowAccess; // dialogs and message boxes need the SDL window
+    friend struct WindowAccess; // dialogs, message boxes and drags need the SDL window
 
 public:
     static Result<Window> create(const WindowDesc& desc);
@@ -73,6 +77,9 @@ public:
     Window& operator=(const Window&) = delete;
     ~Window();
 
+    // Which window an event is for: its Event::window. Never 0, and never
+    // used again.
+    uint32_t id() const;
     Result<NativeWindowHandle> nativeHandle() const;
     PixelSize pixelSize() const;
     // How many pixels one logical unit is on the window's display (1 on a
@@ -94,6 +101,12 @@ public:
     // clicks there, so they don't arrive as events, except these: a double
     // click (as one MouseDown with 2 clicks) and the right button.
     void setMoveArea(std::function<bool(float x, float y)> contains);
+    // 0 makes it invisible, 1 is as usual. Shows with its next frame. Does
+    // nothing if the system can't.
+    void setOpacity(float opacity);
+    // Asks for the window to be on top and have the keyboard. The system may
+    // refuse, and only mark it as wanting attention.
+    void raise();
     void minimize();
     void toggleMaximized();
     bool isMaximized() const;
@@ -133,6 +146,17 @@ std::optional<Event> pollEvent();
 // Sleeps until `time`, to well within a millisecond (an ordinary sleep can
 // be a few late).
 void sleepUntil(std::chrono::steady_clock::time_point time);
+
+// --- Dragging a window onto others ---
+// Whether startWindowDrag() can work here. On Wayland it's up to the
+// compositor.
+bool canDragWindows();
+// While the left button is held, after it was pressed in `from`: moves
+// `carried` along with the pointer, which is at (x, y) in it (in physical
+// pixels), until the button is released or Escape is pressed. `carried` may
+// be `from`, or a new window that hasn't been drawn yet. Meanwhile there are
+// Drag events instead of mouse events. False if it can't be done.
+bool startWindowDrag(const Window& from, const Window& carried, float x, float y);
 
 // Changes the mouse pointer's look while it's over the window.
 void setPointerShape(PointerShape shape);

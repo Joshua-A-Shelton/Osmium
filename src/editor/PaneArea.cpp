@@ -75,7 +75,7 @@ public:
             }
             if (event.clicks == 2)
             {
-                area.workspace.evenOut(id);
+                area.workspace.evenOut(area.window, id);
                 area.requestLayout();
                 return true;
             }
@@ -128,8 +128,9 @@ private:
     float grabbedAt = 0; // from the divider's middle, so it doesn't jump to the pointer
 };
 
-PaneArea::PaneArea(TextPainter& textPainter, const Theme& colors, Workspace& shownWorkspace, std::string emptyMessage)
-    : painter(textPainter), theme(colors), workspace(shownWorkspace), message(std::move(emptyMessage))
+PaneArea::PaneArea(TextPainter& textPainter, const Theme& colors, Workspace& shownWorkspace,
+                   uint64_t shownWindow, std::string emptyMessage)
+    : painter(textPainter), theme(colors), workspace(shownWorkspace), window(shownWindow), message(std::move(emptyMessage))
 {
     sync();
 }
@@ -138,7 +139,7 @@ PaneArea::~PaneArea() = default;
 
 void PaneArea::sync()
 {
-    PaneLayout::Places places = workspace.layout().place(bounds(), dividerThickness());
+    PaneLayout::Places places = workspace.layout(window).place(bounds(), dividerThickness());
 
     // The panes: the ones that are still there keep their widgets.
     std::vector<PaneView*> old = std::exchange(paneViews, {});
@@ -153,8 +154,7 @@ void PaneArea::sync()
         }
         rearranged = true;
         PaneView& added = add(std::make_unique<PaneView>(place.pane, painter, theme, style));
-        added.tabBar.setOnActivate([this](uint64_t tab) { workspace.activate(tab); });
-        added.tabBar.setOnClose([this](uint64_t tab) { workspace.closeTab(tab); });
+        reportTabClicks(added.tabBar);
         added.view.setMessage(message);
         added.view.setCaretVisible(caretVisible);
         added.view.setOnFocused([this, pane = place.pane] { workspace.focusPane(pane); });
@@ -185,6 +185,11 @@ void PaneArea::sync()
         rebuildDividers(places);
     }
 
+    if (titleTabs && !tabsInTitle())
+    {
+        titleTabs->setTabs({}, 0);
+    }
+
     // What each one shows. Names are told apart among all open files.
     std::vector<std::filesystem::path> paths;
     for (const auto& file : workspace.files().files())
@@ -205,10 +210,43 @@ void PaneArea::sync()
         {
             tabs.push_back({tab->number, nameOf[tab->file.number], tab->file.buffer.modified()});
         }
+        if (tabsInTitle())
+        {
+            titleTabs->setTabs(std::exchange(tabs, {}), pane.active);
+        }
         paneView->tabBar.setTabs(std::move(tabs), pane.active);
-        paneView->tabBar.setFocused(&pane == &workspace.focusedPane());
+        paneView->tabBar.setFocused(&pane == &workspace.focusedPane(window));
         Tab* active = pane.activeTab();
         paneView->view.setTextState(active ? &active->state : nullptr);
+    }
+}
+
+void PaneArea::reportTabClicks(TabBar& tabBar)
+{
+    tabBar.setOnActivate([this](uint64_t tab) { workspace.activate(tab); });
+    tabBar.setOnClose([this](uint64_t tab) { workspace.closeTab(tab); });
+}
+
+void PaneArea::setTitleTabs(TabBar* tabs, const ui::Widget* area)
+{
+    if (titleTabs && titleTabs != tabs)
+    {
+        titleTabs->setTabs({}, 0);
+    }
+    titleTabs = tabs;
+    titleArea = area;
+    if (tabs)
+    {
+        reportTabClicks(*tabs);
+    }
+    sync();
+}
+
+void PaneArea::detach()
+{
+    for (PaneView* paneView : paneViews)
+    {
+        paneView->view.setTextState(nullptr);
     }
 }
 
@@ -229,7 +267,7 @@ void PaneArea::rebuildDividers(const PaneLayout::Places& places)
 
 TextView& PaneArea::focusedView() const
 {
-    uint64_t focused = workspace.focusedPane().number;
+    uint64_t focused = workspace.focusedPane(window).number;
     return (*std::ranges::find(paneViews, focused, &PaneView::number))->view;
 }
 
@@ -240,7 +278,7 @@ float PaneArea::dividerThickness() const
 
 void PaneArea::layout()
 {
-    PaneLayout::Places places = workspace.layout().place(bounds(), dividerThickness());
+    PaneLayout::Places places = workspace.layout(window).place(bounds(), dividerThickness());
     for (PaneView* paneView : paneViews)
     {
         auto found = std::ranges::find(places.panes, paneView->number, &PaneLayout::PanePlace::pane);
@@ -274,7 +312,7 @@ void PaneArea::layout()
 
 void PaneArea::dragDivider(PaneLayout::Divider divider, float position)
 {
-    PaneLayout::Places places = workspace.layout().place(bounds(), dividerThickness());
+    PaneLayout::Places places = workspace.layout(window).place(bounds(), dividerThickness());
     auto found = std::ranges::find(places.dividers, divider, &PaneLayout::DividerPlace::divider);
     if (found == places.dividers.end())
     {
@@ -286,7 +324,7 @@ void PaneArea::dragDivider(PaneLayout::Divider divider, float position)
     float before = std::clamp(position - dividerThickness() / 2.0f - found->start, least, length - least);
     if (length > 0)
     {
-        workspace.moveDivider(divider, static_cast<double>(before) / static_cast<double>(length));
+        workspace.moveDivider(window, divider, static_cast<double>(before) / static_cast<double>(length));
         requestLayout();
     }
 }
@@ -299,7 +337,16 @@ std::optional<PaneArea::Landing> PaneArea::landing(const ui::Drag& drag, float x
     {
         return std::nullopt;
     }
-    uint64_t tab = static_cast<const TabDrag&>(drag).tab;
+    const TabDrag& tabDrag = static_cast<const TabDrag&>(drag);
+    uint64_t tab = tabDrag.tab.id;
+    auto onTabs = [&](uint64_t pane, const TabBar& tabBar) {
+        size_t index = tabBar.dropIndex(tabDrag.tab, x - tabDrag.grabbedAt);
+        return Landing{pane, std::nullopt, index, {.rect = tabBar.bounds(), .shownByWidget = true}, &tabBar};
+    };
+    if (tabsInTitle() && titleArea->bounds().contains(x, y))
+    {
+        return onTabs(paneViews.front()->number, *titleTabs);
+    }
     // Not simply the widget under the pointer: that may be a divider, which
     // lies over the edges of the panes beside it.
     auto found = std::ranges::find_if(paneViews, [&](const PaneView* v) { return v->bounds().contains(x, y); });
@@ -311,8 +358,7 @@ std::optional<PaneArea::Landing> PaneArea::landing(const ui::Drag& drag, float x
     const Pane& pane = *workspace.findPane(paneView.number);
     if (paneView.tabBar.bounds().contains(x, y))
     {
-        size_t index = paneView.tabBar.dropIndex(x);
-        return Landing{pane.number, std::nullopt, index, {paneView.tabBar.dropLine(index), true}};
+        return onTabs(pane.number, paneView.tabBar);
     }
     // Places where nothing would change aren't offered.
     bool isHere = pane.find(tab) != nullptr;
@@ -332,11 +378,34 @@ std::optional<ui::DropPlace> PaneArea::dropPlace(const ui::Drag& drag, float x, 
     return to ? std::optional(to->place) : std::nullopt;
 }
 
+void PaneArea::dragMoved(const ui::Drag* drag, float x, float y)
+{
+    bool isTab = drag && drag->kind() == TabDrag::dragKind;
+    std::optional<Landing> to = isTab ? landing(*drag, x, y) : std::nullopt;
+    auto tell = [&](TabBar& tabBar) {
+        if (!isTab)
+        {
+            tabBar.setDragged(std::nullopt);
+            return;
+        }
+        const TabDrag& tabDrag = static_cast<const TabDrag&>(*drag);
+        tabBar.setDragged(TabBar::Dragged{tabDrag.tab, x - tabDrag.grabbedAt, to && to->tabBar == &tabBar});
+    };
+    for (PaneView* paneView : paneViews)
+    {
+        tell(paneView->tabBar);
+    }
+    if (titleTabs)
+    {
+        tell(*titleTabs);
+    }
+}
+
 void PaneArea::drop(const ui::Drag& drag, float x, float y)
 {
     if (std::optional<Landing> to = landing(drag, x, y))
     {
-        uint64_t tab = static_cast<const TabDrag&>(drag).tab;
+        uint64_t tab = static_cast<const TabDrag&>(drag).tab.id;
         to->side ? workspace.moveTabBeside(tab, to->pane, *to->side) : workspace.moveTabTo(tab, to->pane, to->index);
     }
 }

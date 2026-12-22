@@ -25,6 +25,9 @@ public:
     using Clock = std::chrono::steady_clock;
     using Duration = Clock::duration;
 
+    // A wait shorter than this found the window ready already.
+    static constexpr std::chrono::microseconds realWait{200};
+
     // To be called once the window can take a new frame: the wait for it
     // began and ended at these times. Returns when to start the frame.
     // `refresh` is the time between two refreshes, zero if it isn't known.
@@ -32,6 +35,13 @@ public:
 
     // What a frame cost: on the CPU until it was handed over, then on the GPU.
     void frameDrawn(Duration cpu, Duration gpu);
+
+    // When the window can be expected to take its next frame: until then,
+    // there's no point in waiting for it. Nothing if it can't be told.
+    std::optional<Clock::time_point> expectedReady(Duration refresh) const
+    {
+        return lastRefresh ? std::optional(*lastRefresh + refresh) : std::nullopt;
+    }
 
     // How long before the refresh a frame is started.
     Duration margin() const
@@ -44,6 +54,7 @@ private:
     Duration room = std::chrono::microseconds{1500};
     // The refresh that the last delayed frame was timed from.
     std::optional<Clock::time_point> delayedFrom;
+    std::optional<Clock::time_point> lastRefresh; // that the last wait ended at
     uint32_t inTime = 0; // frames since `room` last changed
 };
 

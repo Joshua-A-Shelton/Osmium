@@ -15,6 +15,7 @@
 #include "editor/AtlasTextures.h"
 #include "platform/Platform.h"
 #include "render/Renderer.h"
+#include "render/WindowRenderer.h"
 #include "text/Font.h"
 #include "text/GlyphCache.h"
 
@@ -291,14 +292,18 @@ int main(int argc, char** argv)
         Result<platform::NativeWindowHandle> handle =
             window ? window->nativeHandle() : std::unexpected(window.error());
         Result<std::unique_ptr<render::Renderer>> created =
-            handle ? render::Renderer::create(*handle, window->pixelSize()) : std::unexpected(handle.error());
-        if (!font || !created)
+            handle ? render::Renderer::create() : std::unexpected(handle.error());
+        Result<std::unique_ptr<render::WindowRenderer>> createdWindow =
+            created ? render::WindowRenderer::create(**created, *handle, window->pixelSize())
+                    : std::unexpected(created.error());
+        if (!font || !createdWindow)
         {
-            logError("{}", !font ? font.error().message : created.error().message);
+            logError("{}", !font ? font.error().message : createdWindow.error().message);
             platform::shutdown();
             return EXIT_FAILURE;
         }
         render::Renderer& renderer = **created;
+        render::WindowRenderer& windowRenderer = **createdWindow;
 
         TextLab lab(*font, renderer);
         renderer.setDistanceFieldRange(lab.msdf.range());
@@ -346,9 +351,9 @@ int main(int argc, char** argv)
                 magnifier = render::Magnifier{sx, sy, source, source, clampTo(vx, size.width - std::min(shown, size.width)),
                                               clampTo(vy, size.height - std::min(shown, size.height)), settings.zoom};
             }
-            renderer.setMagnifier(magnifier);
-            (void)renderer.waitForFrame(); // nothing here needs the newest input
-            return renderer.drawFrame(size, background, list);
+            windowRenderer.setMagnifier(magnifier);
+            (void)windowRenderer.waitForFrame(std::chrono::seconds{1}); // nothing here needs the newest input
+            return windowRenderer.drawFrame(size, background, list);
         };
 
         // GPU time per frame for one scene: the average over many frames,
@@ -365,9 +370,9 @@ int main(int argc, char** argv)
                 {
                     return std::unexpected(frame.error());
                 }
-                if (i >= settle + 2 && renderer.lastGpuDrawTime() > 0)
+                if (i >= settle + 2 && windowRenderer.lastGpuDrawTime() > 0)
                 {
-                    total += renderer.lastGpuDrawTime();
+                    total += windowRenderer.lastGpuDrawTime();
                     ++counted;
                 }
             }
@@ -452,6 +457,7 @@ int main(int argc, char** argv)
             auto handleEvent = [&](const platform::Event& event) {
                 switch (event.type)
                 {
+                case platform::EventType::CloseRequested:
                 case platform::EventType::Quit:
                     running = false;
                     break;
@@ -474,6 +480,9 @@ int main(int argc, char** argv)
                 case platform::EventType::MouseUp:
                 case platform::EventType::FocusGained:
                 case platform::EventType::FocusLost:
+                case platform::EventType::DragMoved:
+                case platform::EventType::DragDropped:
+                case platform::EventType::DragCancelled:
                     break;
                 case platform::EventType::MouseMoved:
                     mouse = std::pair(event.x, event.y);

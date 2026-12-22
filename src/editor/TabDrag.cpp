@@ -17,9 +17,9 @@ constexpr float areaOpacity = 0.25f;     // of the mark over an area: the text s
 
 } // namespace
 
-TabDrag::TabDrag(uint64_t number, std::string tabTitle, TextPainter& textPainter, const Theme& colors,
+TabDrag::TabDrag(TabBar::Tab dragged, float grabbed, TextPainter& textPainter, const Theme& colors,
                  const LineMetrics& lineMetrics, float displayScale)
-    : tab(number), title(std::move(tabTitle)), painter(textPainter), theme(colors), metrics(lineMetrics),
+    : tab(std::move(dragged)), grabbedAt(grabbed), painter(textPainter), theme(colors), metrics(lineMetrics),
       scale(displayScale)
 {
 }
@@ -27,16 +27,20 @@ TabDrag::TabDrag(uint64_t number, std::string tabTitle, TextPainter& textPainter
 Result<void> TabDrag::draw(render::DrawList& list, float x, float y, const ui::Rect& window,
                            const std::optional<ui::DropPlace>& place) const
 {
+    if (place && place->shownByWidget)
+    {
+        return {}; // by the TabBar
+    }
     if (place)
     {
         render::Color color = theme.accent;
-        color.a *= place->isLine ? 1.0f : areaOpacity;
+        color.a *= areaOpacity;
         list.addRect(place->rect.x, place->rect.y, place->rect.width, place->rect.height, color);
     }
 
     float border = std::max(1.0f, std::round(scale));
     uint8_t radius = static_cast<uint8_t>(std::round(4.0f * scale));
-    float width = std::round((static_cast<float>(columnsOf(title, titleTabWidth)) + 2.0f * padding) * metrics.advance);
+    float width = std::round((static_cast<float>(columnsOf(tab.title, titleTabWidth)) + 2.0f * padding) * metrics.advance);
     // Beside the pointer, but always inside the window.
     auto inside = [&](float at, float length, float start, float end) {
         return std::round(std::max(start, std::min(at + pointerDistance * scale, end - length - border)));
@@ -46,7 +50,7 @@ Result<void> TabDrag::draw(render::DrawList& list, float x, float y, const ui::R
     list.addRect(left - border, top - border, width + 2.0f * border, metrics.lineHeight + 2.0f * border, theme.border,
                  static_cast<uint8_t>(radius + border));
     list.addRect(left, top, width, metrics.lineHeight, theme.popup, radius);
-    return painter.drawLine(list, title, metrics, titleTabWidth, std::round(left + padding * metrics.advance),
+    return painter.drawLine(list, tab.title, metrics, titleTabWidth, std::round(left + padding * metrics.advance),
                             top + metrics.baseline, left, left + width, theme.text, 0);
 }
 

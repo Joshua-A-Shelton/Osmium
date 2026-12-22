@@ -1,6 +1,6 @@
 #pragma once
 
-// Shows a Workspace's panes (spec §10.5): each with its tabs and text, and
+// Shows the panes of one of a Workspace's windows (spec §10.5): each with its tabs and text, and
 // between them dividers, which can be dragged. It draws what the Workspace
 // says and turns clicks into calls on it.
 //
@@ -33,11 +33,18 @@ class PaneArea : public ui::Widget
 {
 public:
     // `message` is shown while nothing is open.
-    PaneArea(TextPainter& painter, const Theme& theme, Workspace& workspace, std::string message);
+    PaneArea(TextPainter& painter, const Theme& theme, Workspace& workspace, uint64_t window, std::string message);
     ~PaneArea() override;
 
     void sync();
-    // The focused pane's text: what should have the keyboard.
+    // The window is gone from the workspace: lets go of its tabs. After this
+    // it can only be destroyed.
+    void detach();
+    // Shows the tabs there instead of above the text, as long as there's just
+    // one pane; or never (null). `area` is what counts as being on them when
+    // a tab is dropped.
+    void setTitleTabs(TabBar* tabs, const ui::Widget* area);
+    // The text of the window's focused pane: what should have the keyboard.
     TextView& focusedView() const;
 
     // For every pane's view, those made later included.
@@ -48,6 +55,7 @@ public:
 
     Result<void> draw(render::DrawList& list) override;
     std::optional<ui::DropPlace> dropPlace(const ui::Drag& drag, float x, float y) const override;
+    void dragMoved(const ui::Drag* drag, float x, float y) override; // shows it on the tabs
     void drop(const ui::Drag& drag, float x, float y) override;
 
 protected:
@@ -64,9 +72,15 @@ private:
         std::optional<Side> side; // a new pane there; if none, among its tabs:
         size_t index = 0;
         ui::DropPlace place;
+        const TabBar* tabBar = nullptr; // if it's on the tabs
     };
     std::optional<Landing> landing(const ui::Drag& drag, float x, float y) const;
 
+    bool tabsInTitle() const
+    {
+        return titleTabs && paneViews.size() == 1;
+    }
+    void reportTabClicks(TabBar& tabBar);
     float dividerThickness() const;
     void rebuildDividers(const PaneLayout::Places& places);
     void dragDivider(PaneLayout::Divider divider, float position);
@@ -74,6 +88,7 @@ private:
     TextPainter& painter;
     const Theme& theme;
     Workspace& workspace;
+    const uint64_t window; // which of the workspace's
     std::string message;
     TextViewStyle style;
     bool caretVisible = true;
@@ -82,6 +97,8 @@ private:
 
     std::vector<PaneView*> paneViews; // in the order of PaneLayout::panes()
     std::vector<Divider*> dividers;   // on top of the panes
+    TabBar* titleTabs = nullptr;
+    const ui::Widget* titleArea = nullptr;
     // Taken out by sync(), which one of their own events may have led to:
     // destroyed only at the next draw().
     std::vector<std::unique_ptr<ui::Widget>> removed;

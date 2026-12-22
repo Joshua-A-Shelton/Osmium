@@ -51,7 +51,7 @@ struct Rect
 struct DropPlace
 {
     Rect rect;
-    bool isLine = false; // between two things, rather than an area it would fill
+    bool shownByWidget = false; // which makes room for it (see dragMoved), so nothing is to be marked
 };
 
 // How long a widget is along its Box's direction. (Across it, children
@@ -180,6 +180,13 @@ public:
                                                [[maybe_unused]] float y) const
     {
         return std::nullopt;
+    }
+    // Something is being dragged, and the pointer is here now, wherever in
+    // the window or outside it that is. Every widget is told, as the one it
+    // came from may look different meanwhile. Null when it's over, just
+    // before drop() if it was dropped. Mustn't add or remove widgets.
+    virtual void dragMoved([[maybe_unused]] const Drag* drag, [[maybe_unused]] float x, [[maybe_unused]] float y)
+    {
     }
     // It has been dropped here, where dropPlace() said it could be.
     virtual void drop([[maybe_unused]] const Drag& drag, [[maybe_unused]] float x, [[maybe_unused]] float y)

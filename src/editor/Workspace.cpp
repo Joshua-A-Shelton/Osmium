@@ -1,6 +1,8 @@
 #include "editor/Workspace.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <iterator>
 #include <utility>
 
 namespace osmium::editor {
@@ -35,12 +37,11 @@ Workspace::Workspace(Host workspaceHost, size_t tabWidth)
               .saved = [this](const std::filesystem::path& path) { host.saved(path); },
               .changed = [this] { host.changed(); },
           },
-          tabWidth),
-      paneLayout(++lastNumber)
+          tabWidth)
 {
-    paneList.push_back(std::make_unique<Pane>());
-    paneList.back()->number = lastNumber;
-    recentPanes = {lastNumber};
+    uint64_t pane = ++lastNumber;
+    windowList.push_back(std::make_unique<DocumentArea>(++lastNumber, PaneLayout(pane)));
+    addPaneWithNumber(pane);
 }
 
 void Workspace::notify()
@@ -51,6 +52,93 @@ void Workspace::notify()
     {
         toldActive = number;
         host.activeChanged();
+    }
+}
+
+// --- Windows --------------------------------------------------------------------
+
+const DocumentArea* Workspace::findWindow(uint64_t number) const
+{
+    auto found = std::ranges::find_if(windowList, [&](const auto& w) { return w->number == number; });
+    return found != windowList.end() ? found->get() : nullptr;
+}
+
+DocumentArea& Workspace::windowOf(uint64_t pane) const
+{
+    return **std::ranges::find_if(windowList,
+                                  [&](const auto& w) { return std::ranges::contains(w->layout.panes(), pane); });
+}
+
+uint64_t Workspace::focusedWindow() const
+{
+    return windowOf(recentPanes.front()).number;
+}
+
+void Workspace::focusWindow(uint64_t number)
+{
+    if (findWindow(number))
+    {
+        focusPane(focusedPane(number).number);
+    }
+}
+
+std::vector<uint64_t> Workspace::filesOnlyIn(uint64_t window) const
+{
+    std::vector<uint64_t> here;
+    std::vector<uint64_t> elsewhere;
+    for (const std::unique_ptr<Pane>& pane : paneList)
+    {
+        std::vector<uint64_t>& files = windowOf(pane->number).number == window ? here : elsewhere;
+        for (const std::unique_ptr<Tab>& tab : pane->tabs)
+        {
+            if (!std::ranges::contains(files, tab->file.number))
+            {
+                files.push_back(tab->file.number);
+            }
+        }
+    }
+    std::erase_if(here, [&](uint64_t file) { return std::ranges::contains(elsewhere, file); });
+    return here;
+}
+
+void Workspace::closeWindow(uint64_t number)
+{
+    if (!findWindow(number) || number == mainWindow())
+    {
+        return;
+    }
+    constexpr uint64_t notAFile = uint64_t{1} << 63; // files are numbered on their own
+    session.whenHandled(
+        number | notAFile, [this, number] { return filesOnlyIn(number); },
+        [this, number] {
+            const DocumentArea* window = findWindow(number);
+            if (!window)
+            {
+                return; // its last tab was closed or moved meanwhile
+            }
+            std::vector<uint64_t> tabs;
+            for (uint64_t pane : window->layout.panes())
+            {
+                std::ranges::transform(findPane(pane)->tabs, std::back_inserter(tabs),
+                                       [](const auto& t) { return t->number; });
+            }
+            for (uint64_t tab : tabs)
+            {
+                removeTab(tab);
+            }
+        });
+}
+
+void Workspace::mergeIntoMain(uint64_t number)
+{
+    if (number == mainWindow())
+    {
+        return;
+    }
+    while (findWindow(number))
+    {
+        uint64_t tab = focusedPane(number).tabs.front()->number;
+        moveTabTo(tab, focusedPane(mainWindow()).number, SIZE_MAX);
     }
 }
 
@@ -73,6 +161,13 @@ Pane& Workspace::focusedPane() const
     return *findPane(recentPanes.front());
 }
 
+Pane& Workspace::focusedPane(uint64_t window) const
+{
+    std::vector<uint64_t> inWindow = layout(window).panes();
+    return *findPane(
+        *std::ranges::find_if(recentPanes, [&](uint64_t pane) { return std::ranges::contains(inWindow, pane); }));
+}
+
 void Workspace::setFocused(uint64_t pane)
 {
     if (pane != recentPanes.front())
@@ -93,7 +188,8 @@ void Workspace::focusPane(uint64_t number)
 
 Pane* Workspace::neighbor(Side side) const
 {
-    std::vector<uint64_t> touching = paneLayout.neighbors(recentPanes.front(), side);
+    uint64_t focused = recentPanes.front();
+    std::vector<uint64_t> touching = windowOf(focused).layout.neighbors(focused, side);
     auto found = std::ranges::find_if(recentPanes, [&](uint64_t p) { return std::ranges::contains(touching, p); });
     return found != recentPanes.end() ? findPane(*found) : nullptr;
 }
@@ -109,7 +205,12 @@ void Workspace::focusSide(Side side)
 Pane& Workspace::addPane(uint64_t beside, Side side)
 {
     uint64_t number = ++lastNumber;
-    paneLayout.split(beside, side, number);
+    windowOf(beside).layout.split(beside, side, number);
+    return addPaneWithNumber(number);
+}
+
+Pane& Workspace::addPaneWithNumber(uint64_t number)
+{
     recentPanes.push_back(number);
     paneList.push_back(std::make_unique<Pane>());
     paneList.back()->number = number;
@@ -127,14 +228,16 @@ void Workspace::split(Side side)
     }
 }
 
-void Workspace::moveDivider(PaneLayout::Divider divider, double fraction)
+void Workspace::moveDivider(uint64_t window, PaneLayout::Divider divider, double fraction)
 {
-    paneLayout.moveDivider(divider, fraction);
+    auto found = std::ranges::find_if(windowList, [&](const auto& w) { return w->number == window; });
+    (*found)->layout.moveDivider(divider, fraction);
 }
 
-void Workspace::evenOut(PaneLayout::Divider divider)
+void Workspace::evenOut(uint64_t window, PaneLayout::Divider divider)
 {
-    paneLayout.evenOut(divider);
+    auto found = std::ranges::find_if(windowList, [&](const auto& w) { return w->number == window; });
+    (*found)->layout.evenOut(divider);
 }
 
 // --- Tabs -----------------------------------------------------------------------
@@ -189,10 +292,19 @@ std::unique_ptr<Tab> Workspace::takeOut(Pane& pane, uint64_t tab)
     {
         pane.active = pane.recent.empty() ? 0 : pane.recent.front();
     }
-    if (pane.tabs.empty() && paneList.size() > 1)
+    uint64_t number = pane.number;
+    DocumentArea& window = windowOf(number);
+    bool alone = window.layout.panes().size() == 1;
+    if (pane.tabs.empty() && !(alone && window.number == mainWindow()))
     {
-        uint64_t number = pane.number;
-        paneLayout.remove(number);
+        if (alone)
+        {
+            std::erase_if(windowList, [&](const auto& w) { return w.get() == &window; });
+        }
+        else
+        {
+            window.layout.remove(number);
+        }
         std::erase(recentPanes, number); // if it had the focus, the one before gets it
         std::erase_if(paneList, [&](const auto& p) { return p->number == number; });
     }
@@ -214,6 +326,41 @@ void Workspace::moveTab(Side side)
     }
     uint64_t tab = from.active;
     append(*to, takeOut(from, tab));
+    activate(tab);
+}
+
+void Workspace::moveTabToNewWindow(uint64_t tab)
+{
+    Pane* from = paneOf(tab);
+    if (!from)
+    {
+        return; // closed in the meantime
+    }
+    const DocumentArea& window = windowOf(from->number);
+    if (window.number != mainWindow() && from->tabs.size() == 1 && window.layout.panes().size() == 1)
+    {
+        return; // the new window would look just like this one
+    }
+    finishSwitch();
+    uint64_t pane = ++lastNumber;
+    windowList.push_back(std::make_unique<DocumentArea>(++lastNumber, PaneLayout(pane)));
+    append(addPaneWithNumber(pane), takeOut(*from, tab));
+    activate(tab);
+}
+
+void Workspace::moveTabToNextWindow()
+{
+    finishSwitch();
+    Pane& from = focusedPane();
+    if (!from.activeTab() || windowList.size() < 2)
+    {
+        return;
+    }
+    uint64_t window = focusedWindow();
+    auto at = std::ranges::find_if(windowList, [&](const auto& w) { return w->number == window; });
+    const DocumentArea& next = at + 1 != windowList.end() ? **(at + 1) : *windowList.front();
+    uint64_t tab = from.active;
+    append(focusedPane(next.number), takeOut(from, tab));
     activate(tab);
 }
 
@@ -248,6 +395,11 @@ void Workspace::moveTabBeside(uint64_t tab, uint64_t pane, Side side)
     if (!from || !findPane(pane) || (from->number == pane && from->tabs.size() == 1))
     {
         return; // the last: a new pane for the only tab would look just like this one
+    }
+    if (findPane(pane)->tabs.empty())
+    {
+        moveTabTo(tab, pane, 0); // the empty main window: nothing to be beside
+        return;
     }
     finishSwitch();
     Pane& to = addPane(pane, side);

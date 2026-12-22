@@ -42,6 +42,15 @@ Widget* deepestAt(Widget& widget, float x, float y)
     return &widget;
 }
 
+void tellDragMovedBelow(Widget& widget, const Drag* drag, float x, float y)
+{
+    widget.dragMoved(drag, x, y);
+    for (const std::unique_ptr<Widget>& child : widget.children())
+    {
+        tellDragMovedBelow(*child, drag, x, y);
+    }
+}
+
 bool isInside(const Widget* widget, const Widget& top)
 {
     while (widget && widget != &top)
@@ -115,9 +124,9 @@ Result<void> Tree::draw(render::DrawList& list)
     {
         drawn = drawWidget(*overlays[i].widget, list);
     }
-    if (drawn && drag)
+    if (drawn && shownDrag())
     {
-        drawn = drag->draw(list, pointerX, pointerY, {0, 0, width, height}, dropTarget().place);
+        drawn = shownDrag()->draw(list, pointerX, pointerY, {0, 0, width, height}, dropTarget().place);
     }
     return drawn;
 }
@@ -289,7 +298,31 @@ void Tree::startDrag(std::unique_ptr<Drag> started)
         drag = std::move(started);
         captured = nullptr;
         setHovered(nullptr);
+        if (onDragLeaves && leavesAtOnce(*drag))
+        {
+            letDragLeave();
+        }
+        else
+        {
+            tellDragMoved();
+        }
         requestRedraw();
+    }
+}
+
+void Tree::letDragLeave()
+{
+    std::unique_ptr<Drag> leaving = std::move(drag);
+    tellDragMoved();
+    onDragLeaves(std::move(leaving));
+}
+
+void Tree::tellDragMoved()
+{
+    tellDragMovedBelow(*rootWidget, shownDrag(), pointerX, pointerY);
+    for (const Overlay& overlay : overlays)
+    {
+        tellDragMovedBelow(*overlay.widget, shownDrag(), pointerX, pointerY);
     }
 }
 
@@ -298,6 +331,7 @@ void Tree::cancelDrag()
     if (drag)
     {
         drag.reset();
+        tellDragMoved();
         requestRedraw();
     }
 }
@@ -306,12 +340,51 @@ Tree::Target Tree::dropTarget() const
 {
     for (Widget* widget = widgetAt(pointerX, pointerY); widget; widget = widget->parent())
     {
-        if (std::optional<DropPlace> place = widget->dropPlace(*drag, pointerX, pointerY))
+        if (std::optional<DropPlace> place = widget->dropPlace(*shownDrag(), pointerX, pointerY))
         {
             return {widget, place};
         }
     }
     return {};
+}
+
+bool Tree::visit(const Drag& from, float x, float y)
+{
+    cancelDrag();
+    updateLayout();
+    visitor = &from;
+    pointerX = x;
+    pointerY = y;
+    tellDragMoved();
+    requestRedraw();
+    return dropTarget().widget != nullptr;
+}
+
+void Tree::endVisit()
+{
+    if (visitor)
+    {
+        visitor = nullptr;
+        tellDragMoved();
+        requestRedraw();
+    }
+}
+
+bool Tree::dropVisitor()
+{
+    if (!visitor)
+    {
+        return false;
+    }
+    updateLayout();
+    Target target = dropTarget();
+    const Drag& dropped = *visitor;
+    endVisit();
+    if (target.widget)
+    {
+        target.widget->drop(dropped, pointerX, pointerY);
+    }
+    return target.widget != nullptr;
 }
 
 bool Tree::dispatchDragging(const platform::Event& event)
@@ -322,6 +395,14 @@ bool Tree::dispatchDragging(const platform::Event& event)
     case EventType::MouseMoved:
         pointerX = event.x;
         pointerY = event.y;
+        if (onDragLeaves && !Rect{0, 0, width, height}.contains(pointerX, pointerY))
+        {
+            letDragLeave();
+        }
+        else
+        {
+            tellDragMoved();
+        }
         requestRedraw();
         return true;
     case EventType::MouseUp:
@@ -332,10 +413,15 @@ bool Tree::dispatchDragging(const platform::Event& event)
             Target target = dropTarget();
             // Over before the drop, which may change anything.
             std::unique_ptr<Drag> dropped = std::move(drag);
+            tellDragMoved();
             requestRedraw();
             if (target.widget)
             {
                 target.widget->drop(*dropped, pointerX, pointerY);
+            }
+            else if (onDropOutside && !Rect{0, 0, width, height}.contains(pointerX, pointerY))
+            {
+                onDropOutside(*dropped);
             }
         }
         return true;
@@ -439,7 +525,7 @@ std::vector<std::string_view> Tree::keyContexts() const
 
 platform::PointerShape Tree::pointerShape() const
 {
-    if (drag)
+    if (shownDrag())
     {
         return platform::PointerShape::Arrow;
     }

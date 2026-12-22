@@ -1,5 +1,10 @@
 # app: the osmium executable; startup and the main loop (spec §6.3).
-add_executable(osmium main.cpp)
+add_executable(osmium
+    AppWindow.h
+    AppWindow.cpp
+    CarriedTab.h
+    CarriedTab.cpp
+    main.cpp)
 target_link_libraries(osmium PRIVATE osmium_core osmium_platform osmium_render osmium_ui osmium_editor)
 # The bundled font is read from the source tree until packaging installs
 # assets next to the executable.

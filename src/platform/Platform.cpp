@@ -3,9 +3,14 @@
 #include <SDL3/SDL.h>
 
 #include "core/Log.h"
+#include "platform/DesktopDrag.h"
+#if defined(OSMIUM_WAYLAND_DRAG)
+#include "platform/WaylandDrag.h"
+#endif
 
 #include <algorithm>
 #include <cstdlib>
+#include <deque>
 #include <format>
 #include <mutex>
 #include <string_view>
@@ -183,9 +188,13 @@ Result<void> initialize()
     // By default SDL turns it into a quit event, and the unsaved-changes
     // question that brings up would leave the process waiting for an answer.
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-    // Closing the last window already sends a close request. By default SDL
-    // adds a quit event, which would ask about unsaved changes twice.
+    // Closing the main window quits. By default SDL adds a quit event of its
+    // own to the last window's, which would ask about unsaved changes twice.
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
+    // The click that brings a window to the front is an ordinary one too. By
+    // default SDL keeps it to itself, and then a tab in a window behind
+    // couldn't be dragged at the first try.
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     // An empty locale variable means "not set", but SDL takes it as the name
     // of a locale, finds no Compose file for it, and dead keys stop working.
     // Removed from SDL's own copy of the environment, not the process's.
@@ -211,27 +220,72 @@ Result<void> initialize()
     {
         SDL_AddEventWatch(TitleBarEvents::watch, nullptr);
     }
+#if defined(OSMIUM_WAYLAND_DRAG)
+    wayland::start();
+#endif
     return {};
 }
 
 void shutdown()
 {
+#if defined(OSMIUM_WAYLAND_DRAG)
+    wayland::stop();
+#endif
     SDL_Quit();
 }
 
 // --- Window -----------------------------------------------------------------
+
+namespace {
+
+// All of it on the screen, if it fits there.
+void moveToPointer(SDL_Window* window, int width, int height)
+{
+    constexpr int fromLeft = 60; // where in the window the pointer is then
+    constexpr int fromTop = 15;
+    float x = 0;
+    float y = 0;
+    SDL_GetGlobalMouseState(&x, &y);
+    SDL_Point pointer = {static_cast<int>(x), static_cast<int>(y)};
+    SDL_Point corner = {pointer.x - fromLeft, pointer.y - fromTop};
+    SDL_Rect screen = {};
+    if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForPoint(&pointer), &screen))
+    {
+        corner.x = std::max(screen.x, std::min(corner.x, screen.x + screen.w - width));
+        corner.y = std::max(screen.y, std::min(corner.y, screen.y + screen.h - height));
+    }
+    SDL_SetWindowPosition(window, corner.x, corner.y);
+}
+
+} // namespace
 
 Result<Window> Window::create(const WindowDesc& desc)
 {
     // HIGH_PIXEL_DENSITY: on high-DPI displays, give us the full pixel
     // resolution instead of a scaled-up low-resolution surface.
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (desc.ownTitleBar)
+    {
+        flags |= SDL_WINDOW_BORDERLESS;
+    }
+    bool atPointer = desc.atPointer && std::string_view(SDL_GetCurrentVideoDriver()) != "wayland";
+    if (atPointer)
+    {
+        flags |= SDL_WINDOW_HIDDEN; // until it's in its place
+    }
     SDL_Window* window = SDL_CreateWindow(desc.title.c_str(), desc.width, desc.height, flags);
     if (!window)
     {
         return fail(ErrorCode::Platform, std::format("SDL_CreateWindow failed: {}", SDL_GetError()));
     }
-    return Window(window);
+    Window created(window);
+    created.setOwnTitleBar(desc.ownTitleBar);
+    if (atPointer)
+    {
+        moveToPointer(window, desc.width, desc.height);
+        SDL_ShowWindow(window);
+    }
+    return created;
 }
 
 Window::Window(SDL_Window* sdlWindow)
@@ -312,6 +366,11 @@ Result<NativeWindowHandle> Window::nativeHandle() const
     return handle;
 }
 
+uint32_t Window::id() const
+{
+    return SDL_GetWindowID(window);
+}
+
 void Window::setTitle(const std::string& title)
 {
     SDL_SetWindowTitle(window, title.c_str());
@@ -334,6 +393,16 @@ void Window::setOwnTitleBar(bool own)
 void Window::setMoveArea(std::function<bool(float x, float y)> contains)
 {
     titleBar->moveArea = std::move(contains);
+}
+
+void Window::setOpacity(float opacity)
+{
+    SDL_SetWindowOpacity(window, opacity);
+}
+
+void Window::raise()
+{
+    SDL_RaiseWindow(window);
 }
 
 void Window::minimize()
@@ -410,6 +479,82 @@ PixelSize Window::pixelSize() const
     int height = 0;
     SDL_GetWindowSizeInPixels(window, &width, &height);
     return {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+}
+
+// --- Dragging a window onto others ------------------------------------------
+
+namespace {
+
+std::deque<Event> dragEvents; // not handed out yet
+
+// Nothing wakes SDL for a drag, so while there is one, it's looked at this
+// often.
+constexpr std::chrono::milliseconds dragInterval{4};
+
+bool isDraggingWindow()
+{
+#if defined(OSMIUM_WAYLAND_DRAG)
+    if (wayland::isDragging())
+    {
+        return true;
+    }
+#endif
+    return desktop::isDragging();
+}
+
+void updateDrag()
+{
+#if defined(OSMIUM_WAYLAND_DRAG)
+    wayland::dispatch(dragEvents);
+#endif
+    desktop::update(dragEvents);
+}
+
+// To be called when SDL has nothing more.
+std::optional<Event> nextDragEvent()
+{
+    updateDrag();
+    if (dragEvents.empty())
+    {
+        return std::nullopt;
+    }
+    Event event = std::move(dragEvents.front());
+    dragEvents.pop_front();
+    return event;
+}
+
+} // namespace
+
+bool canDragWindows()
+{
+    if (std::string_view(SDL_GetCurrentVideoDriver()) != "wayland")
+    {
+        return true;
+    }
+#if defined(OSMIUM_WAYLAND_DRAG)
+    return wayland::canDrag();
+#else
+    return false;
+#endif
+}
+
+bool startWindowDrag(const Window& from, const Window& carried, float x, float y)
+{
+    SDL_Window* window = WindowAccess::sdl(carried);
+    float density = std::max(SDL_GetWindowPixelDensity(window), 0.01f);
+    int grabX = static_cast<int>(x / density);
+    int grabY = static_cast<int>(y / density);
+    if (std::string_view(SDL_GetCurrentVideoDriver()) != "wayland")
+    {
+        return desktop::startDrag(window, grabX, grabY);
+    }
+#if defined(OSMIUM_WAYLAND_DRAG)
+    updateDrag(); // the press it starts from may not have been seen yet
+    return wayland::startDrag(WindowAccess::sdl(from), window, grabX, grabY);
+#else
+    static_cast<void>(from);
+    return false;
+#endif
 }
 
 // --- Events -----------------------------------------------------------------
@@ -491,7 +636,7 @@ float pixelDensity(SDL_WindowID id)
     return density > 0.0f ? density : 1.0f;
 }
 
-std::optional<Event> translate(const SDL_Event& event)
+std::optional<Event> translateKind(const SDL_Event& event)
 {
     switch (event.type)
     {
@@ -556,8 +701,9 @@ std::optional<Event> translate(const SDL_Event& event)
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
         return Event{EventType::DisplayScaleChanged};
     case SDL_EVENT_QUIT:
-    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         return Event{EventType::Quit};
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        return Event{EventType::CloseRequested};
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         return Event{EventType::Resized};
     case SDL_EVENT_WINDOW_EXPOSED:
@@ -579,10 +725,49 @@ std::optional<Event> translate(const SDL_Event& event)
     }
 }
 
+bool isMouseEvent(EventType type)
+{
+    return type == EventType::MouseMoved || type == EventType::MouseDown || type == EventType::MouseUp;
+}
+
+std::optional<Event> translate(const SDL_Event& event)
+{
+    std::optional<Event> result = translateKind(event);
+    if (result && isDraggingWindow())
+    {
+        if (isMouseEvent(result->type))
+        {
+            return std::nullopt;
+        }
+        if (result->type == EventType::KeyDown && result->key == Key::Escape)
+        {
+            desktop::cancel(dragEvents); // on Wayland the compositor sees to it
+            return std::nullopt;
+        }
+    }
+    if (result && result->type == EventType::FocusGained)
+    {
+        desktop::windowUsed(event.window.windowID);
+    }
+    if (result)
+    {
+        SDL_Window* window = SDL_GetWindowFromEvent(&event);
+        result->window = window ? SDL_GetWindowID(window) : 0;
+    }
+    return result;
+}
+
 } // namespace
 
 Event waitEvent()
 {
+    while (isDraggingWindow() || !dragEvents.empty())
+    {
+        if (std::optional<Event> next = waitEventFor(std::chrono::seconds(1)))
+        {
+            return *next;
+        }
+    }
     SDL_Event event;
     while (SDL_WaitEvent(&event))
     {
@@ -602,15 +787,23 @@ std::optional<Event> waitEventFor(std::chrono::milliseconds timeout)
     while (true)
     {
         auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-        SDL_Event event;
         // Rounded up, so a wait never ends a little early and spins.
-        if (!SDL_WaitEventTimeout(&event, static_cast<Sint32>(std::max<int64_t>(0, left.count() + 1))))
+        left = std::max(left + std::chrono::milliseconds(1), std::chrono::milliseconds(0));
+        if (isDraggingWindow())
         {
-            return std::nullopt; // timed out
+            left = std::min(left, dragInterval);
         }
-        if (std::optional<Event> translated = translate(event))
+        SDL_Event event;
+        if (SDL_WaitEventTimeout(&event, static_cast<Sint32>(left.count())))
         {
-            return translated;
+            if (std::optional<Event> translated = translate(event))
+            {
+                return translated;
+            }
+        }
+        if (std::optional<Event> dragged = nextDragEvent())
+        {
+            return dragged;
         }
         if (std::chrono::steady_clock::now() >= deadline)
         {
@@ -638,7 +831,7 @@ std::optional<Event> pollEvent()
             return translated;
         }
     }
-    return std::nullopt;
+    return nextDragEvent();
 }
 
 // --- Main-thread tasks and dialogs -----------------------------------------

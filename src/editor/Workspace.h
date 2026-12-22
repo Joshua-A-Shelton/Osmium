@@ -1,11 +1,16 @@
 #pragma once
 
-// What's open and where (spec §10.5): the files, and the panes with their
-// tabs. A file may be open in several tabs, each with its own TextState;
-// it's closed when its last tab goes.
+// What's open and where (spec §10.5): the files, the windows, and the panes
+// in them with their tabs. A file may be open in several tabs, each with its
+// own TextState; it's closed when its last tab goes.
 //
-// One pane has the focus, and commands go to its active tab. With no files
-// open there's one pane, without tabs.
+// The first window is the main one: it's always there, and with no files
+// open it has one pane, without tabs. The others are document windows, which
+// go when their last tab does. A pane doesn't know which window it's in.
+//
+// One pane has the focus, and commands go to its active tab. The window it's
+// in is the focused one, here at least: the system may take a moment to
+// follow, or refuse.
 //
 // Loading, saving and asking about unsaved changes are the FileSession's.
 // There are no widgets here: PaneArea shows the panes.
@@ -44,6 +49,13 @@ struct Pane
     }
 };
 
+// A window, as far as the model goes: how its area is divided among panes.
+struct DocumentArea
+{
+    uint64_t number = 0; // never used again for another window, pane or tab
+    PaneLayout layout;
+};
+
 class Workspace
 {
 public:
@@ -57,8 +69,8 @@ public:
         // Another tab is the active one of the focused pane, or none is.
         // Called after `changed`.
         std::function<void()> activeChanged;
-        // The panes, tabs, files or the message changed. Whatever shows a
-        // tab that isn't there any more must let go of it now.
+        // The windows, panes, tabs, files or the message changed. Whatever
+        // shows a tab that isn't there any more must let go of it now.
         std::function<void()> changed;
     };
 
@@ -76,31 +88,53 @@ public:
         return session;
     }
 
+    // --- Windows ---
+    std::span<const std::unique_ptr<DocumentArea>> windows() const // the main one first
+    {
+        return windowList;
+    }
+    uint64_t mainWindow() const
+    {
+        return windowList.front()->number;
+    }
+    const DocumentArea* findWindow(uint64_t number) const; // null if it's gone
+    uint64_t focusedWindow() const;
+    // Gives the focus to the pane that had it last in that window.
+    void focusWindow(uint64_t number);
+    // Closes a document window with all its tabs, once the changes in files
+    // that are open nowhere else are saved or discarded. Not the main one.
+    void closeWindow(uint64_t number);
+    // Puts a document window's tabs in the main one instead, for when it
+    // can't be shown.
+    void mergeIntoMain(uint64_t number);
+
     // --- Panes ---
     std::span<const std::unique_ptr<Pane>> panes() const // in no particular order
     {
         return paneList;
     }
-    const PaneLayout& layout() const
+    const PaneLayout& layout(uint64_t window) const // of a window that's there
     {
-        return paneLayout;
+        return findWindow(window)->layout;
     }
     Pane* findPane(uint64_t number) const;
     Pane& focusedPane() const;
+    // The one that has the focus in that window, or would.
+    Pane& focusedPane(uint64_t window) const;
     // The focused pane's active tab: null if nothing is open.
     Tab* activeTab() const
     {
         return focusedPane().activeTab();
     }
     void focusPane(uint64_t number);
-    // To the pane on that side; if several touch this one, the one that had
+    // To the pane on that side, in the same window; if several touch this one, the one that had
     // the focus last.
     void focusSide(Side side);
     // A new pane on that side of the focused one, with the same file at the
     // same place. It gets the focus.
     void split(Side side);
-    void moveDivider(PaneLayout::Divider divider, double fraction);
-    void evenOut(PaneLayout::Divider divider);
+    void moveDivider(uint64_t window, PaneLayout::Divider divider, double fraction);
+    void evenOut(uint64_t window, PaneLayout::Divider divider);
 
     // --- Tabs ---
     // Makes a tab active, and focuses its pane.
@@ -118,6 +152,11 @@ public:
     void moveTabTo(uint64_t tab, uint64_t pane, size_t index);
     // Moves any tab to a new pane, on that side of this one.
     void moveTabBeside(uint64_t tab, uint64_t pane, Side side);
+    // Moves a tab to a document window of its own. Does nothing if it's alone
+    // in one already.
+    void moveTabToNewWindow(uint64_t tab);
+    // Moves the active tab to the next window, last in its focused pane.
+    void moveTabToNextWindow();
     // Closes a tab. If it's the last one on its file, the file is closed
     // too: only once its changes are saved or discarded.
     void closeTab(uint64_t tab);
@@ -126,9 +165,12 @@ private:
     void fileOpened(uint64_t file); // gets its first tab
     void showFile(uint64_t file);   // in the tab most recently used for it
     Pane* paneOf(uint64_t tab) const;
+    DocumentArea& windowOf(uint64_t pane) const;
+    std::vector<uint64_t> filesOnlyIn(uint64_t window) const;
+    Pane& addPaneWithNumber(uint64_t number); // that a layout has already
     Pane* neighbor(Side side) const; // of the focused pane, or null
     Pane& addPane(uint64_t beside, Side side); // without the focus
-    std::unique_ptr<Tab> takeOut(Pane& pane, uint64_t tab); // and closes the pane if that was the last
+    std::unique_ptr<Tab> takeOut(Pane& pane, uint64_t tab); // and closes the pane, or window, if that was the last
     static void append(Pane& pane, std::unique_ptr<Tab> tab); // not active, unless it's the only one
     void setFocused(uint64_t pane);
     void removeTab(uint64_t tab);
@@ -140,7 +182,7 @@ private:
     uint64_t lastNumber = 0;
     std::vector<std::unique_ptr<Pane>> paneList;
     std::vector<uint64_t> recentPanes; // every pane, the focused one first
-    PaneLayout paneLayout;
+    std::vector<std::unique_ptr<DocumentArea>> windowList;
     uint64_t toldActive = 0; // the active tab, as the host knows it
 };
 

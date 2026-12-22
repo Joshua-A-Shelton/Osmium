@@ -221,6 +221,7 @@ struct DragProbe : Probe
 {
     using Probe::Probe;
     bool takesDrops = false;
+    std::vector<int> dragAt; // where the drag was; -1 for its end
 
     bool handleEvent(const Event& event) override
     {
@@ -235,8 +236,13 @@ struct DragProbe : Probe
     {
         return takesDrops ? std::optional(DropPlace{bounds()}) : std::nullopt;
     }
+    void dragMoved(const Drag* drag, float x, float) override
+    {
+        dragAt.push_back(drag ? static_cast<int>(x) : -1);
+    }
     void drop(const Drag& drag, float x, float) override
     {
+        CHECK(dragAt.back() == -1); // it was over before the drop
         log.push_back(name + " got " + std::string(drag.kind()) + " at " + std::to_string(static_cast<int>(x)));
     }
 };
@@ -247,11 +253,14 @@ TEST_CASE("events: dragging something onto another widget")
 {
     std::vector<std::string> log;
     auto row = std::make_unique<Box>(Direction::Row);
-    row->add(std::make_unique<DragProbe>("left", log));
+    DragProbe& left = row->add(std::make_unique<DragProbe>("left", log));
     DragProbe& right = row->add(std::make_unique<DragProbe>("right", log));
     right.takesDrops = true;
     Tree tree(std::move(row));
     tree.setSize(200, 100);
+
+    int outside = 0;
+    tree.setOnDropOutside([&](const Drag&) { ++outside; });
 
     tree.dispatch(mouse(EventType::MouseMoved, 5, 10)); // no button held: not a drag
     CHECK(!tree.isDragging());
@@ -266,6 +275,9 @@ TEST_CASE("events: dragging something onto another widget")
     CHECK(tree.dispatch(Event{EventType::KeyDown}));
     CHECK(log.empty());
     REQUIRE(tree.isDragging());
+    // But all of them hear where the drag is.
+    CHECK(left.dragAt == std::vector{20, 150});
+    CHECK(right.dragAt == left.dragAt);
 
     SUBCASE("dropped")
     {
@@ -276,11 +288,13 @@ TEST_CASE("events: dragging something onto another widget")
     {
         tree.dispatch(mouse(EventType::MouseUp, 30, 10));
         CHECK(log.empty());
+        CHECK(outside == 0);
     }
     SUBCASE("outside the window")
     {
         tree.dispatch(mouse(EventType::MouseUp, 900, -40));
         CHECK(log.empty());
+        CHECK(outside == 1);
     }
     SUBCASE("Escape")
     {
@@ -292,4 +306,67 @@ TEST_CASE("events: dragging something onto another widget")
         CHECK(log == Names{"right"}); // an ordinary release
     }
     CHECK(!tree.isDragging());
+    CHECK(left.dragAt.back() == -1);
+    CHECK(std::ranges::count(left.dragAt, -1) == 1);
+}
+
+TEST_CASE("events: a drag that leaves its window goes on in another")
+{
+    std::vector<std::string> log;
+    auto fromRoot = std::make_unique<DragProbe>("from", log);
+    DragProbe& from = *fromRoot;
+    Tree first(std::move(fromRoot));
+    first.setSize(100, 100);
+    auto toRoot = std::make_unique<DragProbe>("to", log);
+    DragProbe& to = *toRoot;
+    Tree second(std::move(toRoot));
+    second.setSize(100, 100);
+
+    std::unique_ptr<Drag> carried;
+    first.setOnDragLeaves([&](std::unique_ptr<Drag> drag) { carried = std::move(drag); },
+                          [](const Drag&) { return false; });
+    first.dispatch(mouse(EventType::MouseDown, 10, 10));
+    first.dispatch(mouse(EventType::MouseMoved, 20, 10));
+    CHECK(!carried);
+    first.dispatch(mouse(EventType::MouseMoved, 20, 130));
+    REQUIRE(carried);
+    CHECK(!first.isDragging());
+    CHECK(from.dragAt == std::vector{20, -1});
+    log.clear();
+
+    CHECK(!second.visit(*carried, 30, 10)); // it says it can't be dropped
+    CHECK(second.isDragging());
+    to.takesDrops = true;
+    CHECK(second.visit(*carried, 40, 10));
+    CHECK(to.dragAt == std::vector{30, 40});
+    SUBCASE("dropped")
+    {
+        CHECK(second.dropVisitor());
+        CHECK(log == Names{"to got test at 40"});
+    }
+    SUBCASE("gone on elsewhere")
+    {
+        second.endVisit();
+        CHECK(!second.dropVisitor());
+        CHECK(log.empty());
+    }
+    CHECK(!second.isDragging());
+    CHECK(to.dragAt == std::vector{30, 40, -1});
+}
+
+TEST_CASE("events: a drag that leaves its window as soon as it starts")
+{
+    std::vector<std::string> log;
+    auto root = std::make_unique<DragProbe>("from", log);
+    DragProbe& from = *root;
+    Tree tree(std::move(root));
+    tree.setSize(100, 100);
+    std::unique_ptr<Drag> carried;
+    tree.setOnDragLeaves([&](std::unique_ptr<Drag> drag) { carried = std::move(drag); },
+                         [](const Drag&) { return true; });
+    tree.dispatch(mouse(EventType::MouseDown, 10, 10));
+    tree.dispatch(mouse(EventType::MouseMoved, 20, 10));
+    CHECK(carried);
+    CHECK(!tree.isDragging());
+    CHECK(from.dragAt == std::vector{-1});
 }

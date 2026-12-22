@@ -19,7 +19,7 @@ constexpr std::string_view editMenu[] = {
 };
 constexpr std::string_view viewMenu[] = {
     "palette.show", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
-    "tab.moveUp", "tab.moveDown",
+    "tab.moveUp", "tab.moveDown", "", "tab.toNewWindow", "tab.toNextWindow",
 };
 constexpr std::string_view goMenu[] = {
     "file.nextRecent", "file.previousRecent", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",

@@ -45,7 +45,8 @@ struct Modifiers
 // the ones that aren't listed here.
 enum class EventType
 {
-    Quit,       // the user closed the window or the app was asked to quit
+    Quit,       // the app was asked to quit
+    CloseRequested, // the user wants to close the window
     Resized,    // the drawable size in pixels changed
     Exposed,    // the window's contents were lost and must be drawn again
     Hidden, // can't be seen (Wayland, X11); Exposed when it can again
@@ -65,11 +66,16 @@ enum class EventType
     MouseUp,     // button, x, y, modifiers
     FocusGained, // the window now receives keyboard input
     FocusLost,
+    // While a window is dragged (startWindowDrag), instead of mouse events:
+    DragMoved,     // x, y; the window it's over, never the dragged one. 0 if it's over none of ours
+    DragDropped,   // the button was released, over the window of the last DragMoved
+    DragCancelled, // it's over, by Escape
 };
 
 struct Event
 {
     EventType type;
+    uint32_t window = 0; // the window it's for (Window::id()); 0 if it's for the whole app
     Key key = Key::Unknown;
     Modifiers modifiers; // key, wheel and mouse button events
     bool repeat = false; // KeyDown sent again because the key is held

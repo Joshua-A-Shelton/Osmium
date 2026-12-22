@@ -115,6 +115,7 @@ it ourselves when it's a contained problem that's also worth learning
 | .NET runtime and SDK | MIT | Runs the plugin host (§9.3); the SDK builds it. Not linked into the editor | **Approved (2026-12-19)** |
 | doctest | MIT | Tests only, never shipped | **Approved (2026-12-19)** |
 | Slang | Apache-2.0 with LLVM exception | Build-time shader compiler (as in Slag), never shipped | **Approved (2026-12-19)** |
+| libwayland-client, its headers and `wayland-scanner`; the `xdg-toplevel-drag-v1` protocol file (in `third_party/wayland/`) | MIT | Dragging tabs between windows on Wayland (§10.5). Linux only. The library is loaded at run time; the rest is for building, and without it Osmium builds without this | **Approved (2026-12-22)** |
 | JetBrains Mono | SIL OFL | The bundled default editor font, in `assets/fonts/` with its license | **Approved (2026-12-19)** |
 
 **Fonts. Decided (2026-12-19):** Osmium bundles one OFL-licensed coding
@@ -831,9 +832,8 @@ HarfBuzz reserved for when ligatures or complex scripts are wanted.
 ### 10.5 Windows, panes and tabs
 
 **Decided (2026-12-21).** The whole design below is approved, and built in
-the order at its end. Two things in it still need the owner: the Wayland
-dependency for live tearing, and whether to do the optional last step. In
-short:
+the order at its end. One thing in it still needs the owner: whether to do
+the optional last step. In short:
 
 - Tabs can be **torn off** into windows of their own and dropped back, as
   in a web browser.
@@ -861,8 +861,10 @@ short:
   | An edge of a pane | Splits the pane on that side, with the tab in the new half |
   | Outside every Osmium window | Becomes a new window |
 
-  The place it would land is shown during the drag: a line between two
-  tabs, or a shaded area. "An edge" is the nearest quarter of the text
+  Over a row of tabs, the tab follows the pointer along the row and the
+  others slide aside to leave a gap where it would go (**asked for by the
+  owner, 2026-12-22**; before, a line marked the place). Elsewhere its name
+  follows the pointer, and the area it would fill is shaded. "An edge" is the nearest quarter of the text
   area. Where dropping it would change nothing (the middle of its own pane,
   or an edge there if it's the only tab), nothing is shown. Escape cancels
   the drag.
@@ -997,9 +999,9 @@ desktop's border and glow, there's the system's title bar.
 
 #### What changes underneath
 
-- **Rendering.** `Renderer` owns both the GPU device and the one swapchain
-  today. It splits in two: one shared part (device, pipelines, textures) and
-  one part for each window (swapchain, frame buffers). The glyph cache stays
+- **Rendering. Built (2026-12-22).** In two parts: `Renderer` is shared
+  (device, pipelines, textures), and each window has a `WindowRenderer`
+  (swapchain, frame buffers, waiting for frames). The glyph cache stays
   shared, so a glyph is made once however many windows show it. Each window
   is redrawn only when it changed. At 1280x800, a window's two swapchain
   images take about 8 MB of GPU memory.
@@ -1035,12 +1037,13 @@ desktop's border and glow, there's the system's title bar.
   which adds one refresh: 32 rather than 16 on Windows, 14 rather than 7 at
   144 Hz.
 
-  **Decided and built (2026-12-22):** wait first (`Renderer::waitForFrame`),
-  then take in the newest input, then draw. On Windows, wait for the
-  "ready" signal only. A wait lasts 50 ms at most, then events are handled
-  and it's tried again; after a second a frame is drawn regardless. A window
-  known to be hidden isn't drawn. Osmium itself, one window, before and
-  after, with input arriving all the time:
+  **Decided and built (2026-12-22):** wait first
+  (`WindowRenderer::waitForFrame`), then take in the newest input, then draw.
+  On Windows, wait for the "ready" signal only. A wait lasts 50 ms at most (4
+  since there can be several windows), then events are handled and it's tried
+  again; after a second a frame is drawn regardless. A window known to be
+  hidden isn't drawn. Osmium itself, one window, before and after, with input
+  arriving all the time:
 
   | | Before | After |
   |---|---|---|
@@ -1080,8 +1083,20 @@ desktop's border and glow, there's the system's title bar.
   | Linux, 144 Hz, scrolling | 11 | 7 | 3 ms |
   | Windows, 60 Hz, scrolling | 25 | 13 | 5 to 6 ms |
   | Windows, 60 Hz, typing | 30 | 14 | 6 ms |
-- **Events** get the number of the window they're for. "The user closed this
-  window" and "the app is to quit" become two events.
+- **Several windows: decided and built (2026-12-22).**
+  - **Each window on its own clock**, so a 144 Hz and a 60 Hz screen each get
+    their own rate. There's still one thread and one loop: it serves whatever
+    is due first. A frame that's nearly due goes before a wait for another
+    window, and a wait lasts 4 ms at most. Two windows that both draw all the
+    time keep the rate that one has (KWin without a screen: about 134 of 144,
+    55 of 60), also when one is minimized.
+  - **A class for each window**, `AppWindow` in `src/app/`: the system's
+    window, the widgets, palette, menu, caret and frame timing. `main.cpp`
+    keeps what's shared: files, settings, commands and the loop.
+  - **Messages** ("Saving…", errors) show in the focused window's status
+    line. The others keep showing their own file's path.
+- **Events** have the number of the window they're for. "The user closed this
+  window" and "the app is to quit" are two events.
 - **Widgets.** One `ui::Tree` per window, as already planned. The toolkit
   gains a divider, a title bar, menus, and drag-and-drop: a drag has a
   payload, and widgets say where it could land.
@@ -1092,28 +1107,48 @@ Inside one window a drag is ordinary mouse events. Between windows it
 depends on the system:
 
 - **Windows and X11:** the app can ask where the pointer is on the desktop
-  and move its own windows, so Osmium can do all of it. (From SDL's
-  documentation; not tried.)
+  and move its own windows, so Osmium does all of it with SDL
+  (`DesktopDrag`). Windows says which window is on top at a point. On X11
+  the one of ours that was used last is taken to be, even if another
+  program's window covers it.
 - **Wayland:** an app doesn't know where its windows are, can't place them,
   and isn't told what's under the pointer outside them. The way to do it is
   a system drag-and-drop with the `xdg_toplevel_drag_v1` protocol, which
-  carries a window along with the pointer. KWin 6.8.4 offers it. **SDL
-  3.4.18 has neither**: it can't start a drag and doesn't include the
-  protocol. Osmium would make those Wayland calls itself, beside SDL, on
-  the connection SDL provides. That needs the Wayland client library's
-  headers and code generated from the protocol file: **a dependency for the
-  owner to decide**.
+  carries a window along with the pointer. SDL 3.4.18 can't start one, so
+  Osmium makes those calls itself (`WaylandDrag`), on SDL's connection but
+  with an event queue of its own. **Dependency approved by the owner
+  (2026-12-22)**, see §4.
 
-In two steps:
+  SDL refuses every drag that isn't files or text, and the compositor goes
+  by an app's last answer. So Osmium answers after SDL's turn, twice, as
+  its own turn sometimes comes first. SDL needs no patch (tried on KWin
+  6.8.4).
 
-1. **Drop to tear off.** A small picture of the tab follows the pointer
-   inside the window. Letting go outside makes a new window. On Wayland the
-   compositor chooses where it appears, and a tab can't be dropped on
-   another window; `tab.toNextWindow` is the way back.
-2. **Live tearing.** The new window appears under the pointer during the
-   drag, and can be dropped on any other window's tabs. On Wayland, a small
-   test program comes first, to find out whether our calls and SDL's get
-   along. A compositor without the protocol keeps step 1.
+**Built (2026-12-22)**, and tried on Wayland (KWin), X11 (XWayland) and
+Windows:
+
+- When the pointer leaves the window, the tab gets a window of its own at
+  once, which the system carries along (`CarriedTab` in `src/app/`). If a
+  document window has only one tab, dragging that moves the window.
+- Over another Osmium window that would take the tab, the carried window
+  turns invisible, and the other one shows where the tab would go: a gap
+  among its tabs, or a shaded area.
+- Dropped anywhere else, the window stays where it is. Escape puts the tab
+  back in its old place, if that pane is still there.
+- A compositor without the protocol: letting go outside makes a new window,
+  and `tab.toNextWindow` is the way back.
+- A click that brings a window to the front now also does what a click does
+  there (SDL used to swallow it). Otherwise a tab in a window behind
+  couldn't be dragged at the first try.
+- On Wayland the carried window is a child of the one its tab came from, for
+  as long as the drag lasts. KWin raises whatever window a drag rests on for
+  a second or is dropped on, which would leave another program's window
+  covering Osmium's; at the end it raises the carried window, and its parent
+  with it.
+- Known: until then, resting a tab on another program's window for a second
+  does bring that one to the front, as with any drag in KDE.
+- Known: under XWayland, after Escape during a drag, the next press of the
+  button is lost.
 
 #### Order of work
 
@@ -1123,8 +1158,7 @@ Each step works on its own and gets its own walkthrough:
    **Built (2026-12-21).**
 2. **Panes**: the workspace model, splitting, tabs for each pane, dividers.
    **Built (2026-12-21):** `PaneLayout` (how the space is divided),
-   `Workspace` (panes and tabs, one window so far) and `PaneArea` (the
-   widgets).
+   `Workspace` (panes and tabs) and `PaneArea` (the widgets).
 3. **Title bar and menu** in the main window, and the setting. Starts with
    a test of moving, resizing and double clicks. **Built (2026-12-21):**
    `Menu` (what's in it), `MenuPopup`, `TitleBar`, and the title bar part of
@@ -1132,12 +1166,13 @@ Each step works on its own and gets its own walkthrough:
    double clicks aren't tried yet; nor is anything on X11.
 4. **Dragging in a window**: reordering, between panes, onto edges.
    **Built (2026-12-22):** `ui::Drag` (the toolkit's part), `TabDrag` (what
-   follows the pointer) and `PaneArea` (where a tab may land). A drop
-   outside the window does nothing yet; that's step 5.
+   follows the pointer) and `PaneArea` (where a tab may land).
 5. **Document windows**: the renderer split, `tab.toNewWindow` and
-   `tab.toNextWindow`, tabs in the title bar, drop to tear off. Starts with
-   the hidden-window test (done, see above).
-6. **Live tearing** between windows. Starts with the Wayland test.
+   `tab.toNextWindow`, tabs in the title bar, drop to tear off. **Built
+   (2026-12-22)**, and tried on Wayland, X11 (XWayland) and Windows. A
+   dropped tab's window opens under the pointer, except on Wayland. A new
+   window is 960x720.
+6. **Live tearing** between windows. **Built (2026-12-22).**
 7. **The desktop's buttons and colors** (optional).
 
 Not in this design: restoring windows and panes at the next start, tearing
@@ -1264,7 +1299,7 @@ memory and 293 MB of the graphics card's through the driver. Blocks that start a
 it's mainly for games, which the large blocks suit.
 **To come back to:** Osmium can avoid the large blocks by itself, by
 reserving a few small memory blocks and placing its buffers and textures in
-them (`slag::Placement::placed`); all of them are made in `Renderer.cpp`.
+them (`slag::Placement::placed`); all of them are made in `src/render`.
 Not tried yet. Also there: Slag's extra compute and copy queues, which
 Osmium doesn't use, cost about 20 MB on Windows.
 
@@ -1333,6 +1368,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Themes: colors by role, on a built-in base; follow the system's light or dark by default; user settings now, the workspace layer in M4 | §10.2 | 2026-12-21 |
 | Tabs can be torn off into windows of their own and dropped back; a file can be open in several tabs, each with its own carets | §10.5 | 2026-12-21 |
 | One main window (menu, project browser, panels) and document windows (tabs and panes); closing the main one quits | §10.5 | 2026-12-21 |
+| Tabs drag between windows live; libwayland-client and `xdg-toplevel-drag` for that on Wayland | §4, §10.5 | 2026-12-22 |
 | Our own title bar, holding the menu or a document window's tabs; a setting for the system's | §10.5 | 2026-12-21 |
 | Panes, windows and title bars: the design in §10.5, in M3; undo is per file; opening an open file shows its tab | §10.5 | 2026-12-21 |
 
@@ -1354,5 +1390,4 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | 16 | Switch the Slag pin from `metal` to `master` once merged | §12.2 | Check at each milestone |
 | 17 | Which GPU on multi-GPU machines: Slag's default `HighPerformance` (used in M0) or `LowPower` (integrated GPU, less power; but the monitor may hang off the discrete GPU) | §10.3 | Keep default; revisit if power matters |
 | 19 | D3D12 Agility SDK (Microsoft license, pulled in by Slag on Windows): accept for Osmium's Windows builds | §4 | Decide before M11 |
-| 21 | Live tab tearing on Wayland: our own Wayland calls beside SDL (needs the client library's headers and generated protocol code) | §10.5 | Decide after a small test, step 6 |
 | 23 | Title bar buttons and colors taken from the desktop's theme | §10.5 | Possible on KDE; an optional last step |

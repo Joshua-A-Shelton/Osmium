@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace osmium::editor;
@@ -16,15 +17,20 @@ using osmium::editor::testing::Fixture;
 namespace {
 
 // Every pane's tabs, from left to right and top to bottom, the focused one
-// in brackets: "ab [c]".
+// in brackets, and a line between windows: "ab [c] | d".
 std::string show(const Workspace& workspace)
 {
     std::string out;
-    for (uint64_t number : workspace.layout().panes())
+    for (const auto& window : workspace.windows())
     {
-        const Pane& pane = *workspace.findPane(number);
-        std::string tabs = Fixture::tabsOf(pane);
-        out += (out.empty() ? "" : " ") + (&pane == &workspace.focusedPane() ? "[" + tabs + "]" : tabs);
+        out += &window != &workspace.windows().front() ? " | " : "";
+        bool first = true;
+        for (uint64_t number : window->layout.panes())
+        {
+            const Pane& pane = *workspace.findPane(number);
+            std::string tabs = Fixture::tabsOf(pane);
+            out += (std::exchange(first, false) ? "" : " ") + (&pane == &workspace.focusedPane() ? "[" + tabs + "]" : tabs);
+        }
     }
     return out;
 }
@@ -245,6 +251,121 @@ TEST_CASE("workspace: quitting shows each file it asks about, whichever pane it'
     CHECK(show(f.workspace) == "a [b]");
 }
 
+TEST_CASE("workspace: a tab moves to a new window with its state, and back")
+{
+    Fixture f;
+    f.workspace.moveTabToNewWindow(f.workspace.focusedPane().active); // nothing open: nothing to move
+    CHECK(f.workspace.windows().size() == 1);
+    f.load("ab");
+    f.type("1");
+    Tab* tab = f.workspace.activeTab();
+    f.workspace.moveTabToNextWindow(); // there's no other
+    CHECK(show(f.workspace) == "[ab]");
+    f.workspace.moveTabToNewWindow(f.workspace.focusedPane().active);
+    CHECK(show(f.workspace) == "a | [b]");
+    CHECK(f.workspace.activeTab() == tab);
+    CHECK(f.text() == "1B");
+    CHECK(f.workspace.focusedWindow() != f.workspace.mainWindow());
+    f.workspace.moveTabToNewWindow(f.workspace.focusedPane().active); // alone in one already
+    CHECK(show(f.workspace) == "a | [b]");
+    f.load("c"); // where the focus is
+    CHECK(show(f.workspace) == "a | [bc]");
+    f.load("a"); // open in the other window
+    CHECK(show(f.workspace) == "[a] | bc");
+    // The main window stays when its last tab goes, a document window doesn't.
+    f.workspace.moveTabToNextWindow();
+    CHECK(show(f.workspace) == " | [bca]");
+    f.workspace.moveTabToNextWindow();
+    f.workspace.focusWindow(f.workspace.windows()[1]->number);
+    CHECK(f.text() == "C");
+    f.workspace.moveTabToNextWindow();
+    CHECK(show(f.workspace) == "[ac] | b");
+    f.workspace.focusWindow(f.workspace.windows()[1]->number);
+    f.workspace.moveTabToNextWindow();
+    CHECK(show(f.workspace) == "[acb]");
+    CHECK(f.workspace.activeTab() == tab);
+    CHECK(f.asked == 0);
+}
+
+TEST_CASE("workspace: panes stay within their window")
+{
+    Fixture f;
+    f.load("ab");
+    f.workspace.moveTabToNewWindow(f.workspace.focusedPane().active);
+    f.workspace.focusSide(Side::Left); // no pane there in this window
+    CHECK(show(f.workspace) == "a | [b]");
+    f.workspace.split(Side::Right);
+    CHECK(show(f.workspace) == "a | b [b]");
+    f.workspace.focusSide(Side::Left);
+    CHECK(show(f.workspace) == "a | [b] b");
+    // Each window remembers which of its panes had the focus.
+    uint64_t second = f.workspace.focusedWindow();
+    f.workspace.focusWindow(f.workspace.mainWindow());
+    CHECK(show(f.workspace) == "[a] | b b");
+    f.workspace.focusWindow(second);
+    CHECK(show(f.workspace) == "a | [b] b");
+}
+
+TEST_CASE("workspace: closing a window asks about files that are open nowhere else")
+{
+    Fixture f;
+    f.load("ab");
+    f.type("1");
+    f.workspace.split(Side::Right);
+    f.workspace.moveTabToNewWindow(f.workspace.focusedPane().active); // b, in both
+    f.load("c");
+    f.type("2");
+    CHECK(show(f.workspace) == "ab | [bc]");
+    uint64_t window = f.workspace.focusedWindow();
+    SUBCASE("cancel")
+    {
+        f.answers = {UnsavedChoice::Cancel};
+        f.workspace.closeWindow(window);
+        CHECK(show(f.workspace) == "ab | [bc]");
+    }
+    SUBCASE("discard")
+    {
+        f.answers = {UnsavedChoice::Discard};
+        f.workspace.closeWindow(window);
+        CHECK(show(f.workspace) == "[ab]");
+        CHECK(f.session.files().size() == 2);
+        CHECK(f.onDisk("c") == "C");
+    }
+    SUBCASE("save")
+    {
+        f.answers = {UnsavedChoice::Save};
+        f.workspace.closeWindow(window);
+        CHECK(show(f.workspace) == "ab | [bc]"); // until it's saved
+        f.runAll();
+        CHECK(show(f.workspace) == "[ab]");
+        CHECK(f.onDisk("c") == "2C");
+    }
+    SUBCASE("save, and the other tab on b is closed meanwhile")
+    {
+        f.answers = {UnsavedChoice::Save, UnsavedChoice::Cancel};
+        f.workspace.closeWindow(window);
+        f.workspace.focusWindow(f.workspace.mainWindow());
+        f.workspace.closeTab(f.tab(1));
+        f.runAll(); // now b's changes would be lost too
+        CHECK(f.asked == 2);
+        CHECK(show(f.workspace) == "a | [bc]");
+        return;
+    }
+    CHECK(f.asked == 1);
+}
+
+TEST_CASE("workspace: a window that can't be shown gives its tabs to the main one")
+{
+    Fixture f;
+    f.load("abc");
+    f.workspace.moveTabToNewWindow(f.workspace.focusedPane().active);
+    f.workspace.split(Side::Down);
+    f.workspace.mergeIntoMain(f.workspace.focusedWindow());
+    CHECK(show(f.workspace) == "[abcc]");
+    f.workspace.closeWindow(f.workspace.mainWindow()); // that's quitting, not this
+    CHECK(show(f.workspace) == "[abcc]");
+}
+
 TEST_CASE("workspace: random opening, splitting, moving and closing")
 {
     Fixture f;
@@ -254,7 +375,7 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         const Side sides[] = {Side::Left, Side::Right, Side::Up, Side::Down};
         Side side = sides[random() % 4];
         Workspace& w = f.workspace;
-        switch (random() % 11)
+        switch (random() % 15)
         {
         case 0:
         case 1: f.load(std::string(1, "abc"[random() % 3])); break;
@@ -281,6 +402,20 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
             }
             break;
         }
+        case 9:
+            if (w.windows().size() < 5)
+            {
+                w.moveTabToNewWindow(w.focusedPane().active);
+            }
+            break;
+        case 10: w.moveTabToNextWindow(); break;
+        case 11: w.focusWindow(w.windows()[random() % w.windows().size()]->number); break;
+        case 12:
+            if (random() % 4 == 0)
+            {
+                w.closeWindow(w.windows()[random() % w.windows().size()]->number);
+            }
+            break;
         default:
         {
             const Pane& pane = *w.panes()[random() % w.panes().size()];
@@ -291,15 +426,24 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         }
         }
 
-        // The layout and the panes agree; no pane is empty unless it's the
-        // only one; and exactly the files with tabs are open.
-        std::vector<uint64_t> placed = w.layout().panes();
+        // The layouts and the panes agree; no pane is empty unless it's the
+        // only one in the main window; and exactly the files with tabs are
+        // open.
+        std::vector<uint64_t> placed;
+        for (const auto& window : w.windows())
+        {
+            for (uint64_t pane : window->layout.panes())
+            {
+                placed.push_back(pane);
+            }
+        }
         REQUIRE(placed.size() == w.panes().size());
         std::vector<uint64_t> shown;
         for (const auto& pane : w.panes())
         {
             REQUIRE(std::ranges::contains(placed, pane->number));
-            REQUIRE((!pane->tabs.empty() || w.panes().size() == 1));
+            REQUIRE((!pane->tabs.empty() ||
+                     w.layout(w.mainWindow()).panes() == std::vector<uint64_t>{pane->number}));
             REQUIRE((pane->activeTab() != nullptr) == !pane->tabs.empty());
             REQUIRE(pane->recent.size() == pane->tabs.size());
             for (const auto& tab : pane->tabs)

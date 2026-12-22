@@ -207,7 +207,7 @@ void FileSession::saveFinished(const Result<void>& written)
     else
     {
         // Not saved: don't go on to close it, or to quit.
-        std::erase_if(departures, [&](const Departure& d) { return d.number == done.number || d.number == 0; });
+        std::erase_if(departures, [&](const Departure& d) { return std::ranges::contains(d.which(), done.number); });
         logError("{}", written.error().message);
         showMessage(sentence(written.error().message), true);
     }
@@ -224,18 +224,32 @@ void FileSession::close(uint64_t number)
 
 void FileSession::whenHandled(uint64_t number, std::function<void()> proceed)
 {
-    depart({number, std::move(proceed), {}});
+    depart({number, [number] { return std::vector<uint64_t>{number}; }, std::move(proceed), {}});
+}
+
+void FileSession::whenHandled(uint64_t key, std::function<std::vector<uint64_t>()> which,
+                              std::function<void()> proceed)
+{
+    depart({key, std::move(which), std::move(proceed), {}});
 }
 
 void FileSession::whenAllHandled(std::function<void()> proceed)
 {
-    depart({0, std::move(proceed), {}});
+    auto all = [this] {
+        std::vector<uint64_t> numbers;
+        for (const std::unique_ptr<File>& file : fileList)
+        {
+            numbers.push_back(file->number);
+        }
+        return numbers;
+    };
+    depart({0, all, std::move(proceed), {}});
 }
 
 void FileSession::depart(Departure departure)
 {
     // Asked for twice while the first waits for a save: one is enough.
-    auto waiting = std::ranges::find(departures, departure.number, &Departure::number);
+    auto waiting = std::ranges::find(departures, departure.key, &Departure::key);
     if (waiting != departures.end())
     {
         waiting->proceed = std::move(departure.proceed);
@@ -264,9 +278,10 @@ void FileSession::continueDepartures()
 FileSession::Handled FileSession::handleChanges(Departure& departure)
 {
     bool waiting = false;
-    for (const std::unique_ptr<File>& file : fileList)
+    for (uint64_t number : departure.which())
     {
-        if (departure.number != 0 && departure.number != file->number)
+        File* file = find(number);
+        if (!file)
         {
             continue;
         }

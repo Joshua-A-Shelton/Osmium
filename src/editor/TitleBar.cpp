@@ -292,6 +292,7 @@ TitleBar::TitleBar(TextPainter& textPainter, const Theme& colors, const ButtonLa
     : painter(textPainter), theme(colors), style(barStyle),
       left(&add(std::make_unique<WindowButtons>(textPainter, colors, barStyle, buttons.left))),
       menu(&add(std::make_unique<MenuBar>(textPainter, colors, barStyle))),
+      tabs(&add(std::make_unique<TabBar>(textPainter, colors))),
       right(&add(std::make_unique<WindowButtons>(textPainter, colors, barStyle, buttons.right)))
 {
     for (WindowButtons* each : {left, right})
@@ -317,7 +318,7 @@ void TitleBar::displayScaleChanged()
 
 ui::Size TitleBar::naturalSize() const
 {
-    return {0, metrics().lineHeight};
+    return {0, own || menuShown ? metrics().lineHeight : 0};
 }
 
 void TitleBar::layout()
@@ -328,9 +329,11 @@ void TitleBar::layout()
     float room = bar.width - leftWidth - rightWidth;
     // Some of the bar is kept free to move the window by.
     float free = own ? std::round(40.0f * displayScale()) : 0;
-    float menuWidth = std::min(room, menu->width(room < menu->width(false) + free));
+    float menuWidth = menuShown ? std::min(room, menu->width(room < menu->width(false) + free)) : 0;
     place(*left, {bar.x, bar.y, leftWidth, bar.height});
     place(*menu, {bar.x + leftWidth, bar.y, menuWidth, bar.height});
+    float tabsWidth = std::clamp(tabs->naturalSize().width, 0.0f, std::max(0.0f, room - menuWidth - free));
+    place(*tabs, {bar.x + leftWidth + menuWidth, bar.y, tabsWidth, bar.height});
     place(*right, {bar.x + bar.width - rightWidth, bar.y, rightWidth, bar.height});
 }
 
@@ -339,6 +342,15 @@ void TitleBar::setOwn(bool isOwn)
     if (isOwn != own)
     {
         own = isOwn;
+        requestLayout();
+    }
+}
+
+void TitleBar::setMenuShown(bool shown)
+{
+    if (shown != menuShown)
+    {
+        menuShown = shown;
         requestLayout();
     }
 }
@@ -372,7 +384,7 @@ void TitleBar::setOnButton(std::function<void(WindowButton)> callback)
 bool TitleBar::isMoveArea(float x, float y) const
 {
     return own && bounds().contains(x, y) && !left->bounds().contains(x, y) && !menu->bounds().contains(x, y) &&
-           !right->bounds().contains(x, y);
+           !tabs->bounds().contains(x, y) && !right->bounds().contains(x, y);
 }
 
 bool TitleBar::handleEvent(const platform::Event& event)
@@ -393,11 +405,21 @@ bool TitleBar::handleEvent(const platform::Event& event)
     return true;
 }
 
+std::optional<ui::DropPlace> TitleBar::dropPlace(const ui::Drag& drag, float x, float y) const
+{
+    return dropTarget && tabs->bounds().width > 0 ? dropTarget->dropPlace(drag, x, y) : std::nullopt;
+}
+
+void TitleBar::drop(const ui::Drag& drag, float x, float y)
+{
+    dropTarget->drop(drag, x, y); // which has said it could be
+}
+
 Result<void> TitleBar::draw(render::DrawList& list)
 {
     const ui::Rect& bar = bounds();
     list.addRect(bar.x, bar.y, bar.width, bar.height, theme.panel);
-    if (!own)
+    if (!own || tabs->bounds().width > 0)
     {
         return {};
     }

@@ -1,5 +1,7 @@
 #include "editor/Workspace.h"
 
+#include "core/File.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -542,12 +544,24 @@ void Workspace::closeTab(uint64_t tab)
 
 void Workspace::closeAllFiles()
 {
+    removeTabsOf([](const FileSession::File&) { return true; });
+}
+
+void Workspace::closeDeleted(const std::filesystem::path& path)
+{
+    removeTabsOf([&](const FileSession::File& file) {
+        return isWithin(file.buffer.path(), path) && !file.buffer.modified();
+    });
+}
+
+void Workspace::removeTabsOf(const std::function<bool(const FileSession::File&)>& which)
+{
     std::vector<uint64_t> tabs;
     for (const std::unique_ptr<Pane>& pane : paneList)
     {
         for (const std::unique_ptr<Tab>& tab : pane->tabs)
         {
-            if (tab->view())
+            if (tab->view() && which(tab->view()->file))
             {
                 tabs.push_back(tab->number);
             }

@@ -169,7 +169,7 @@ void FileSession::queueSave(File& file, const std::filesystem::path& path)
         return;
     }
     saves.push_back(std::move(request));
-    if (saves.size() == 1)
+    if (saves.size() == 1 && !changing)
     {
         writeNextSave();
     }
@@ -264,6 +264,7 @@ void FileSession::saveFinished(const Result<SaveResult>& written)
         logError("{}", written.error().message);
         showMessage(sentence(written.error().message), true);
     }
+    startNextChange();
     if (File* file = find(done.number))
     {
         check(*file); // that was put off meanwhile
@@ -298,6 +299,7 @@ void FileSession::saveConflicts(SaveRequest request)
         writeNextSave();
     }
     showMessage(std::format("Not saved: {} was changed by another program", name), true);
+    startNextChange();
     if (file)
     {
         check(*file); // without edits, this takes over what's there
@@ -348,9 +350,9 @@ void FileSession::check(File& file)
         file.checkAgain = true;
         return;
     }
-    if (lastSaveOf(file.number))
+    if (changing || lastSaveOf(file.number))
     {
-        return; // once it's saved
+        return; // once that's done
     }
     file.checking = true;
     host.runInBackground(
@@ -396,9 +398,9 @@ void FileSession::checked(uint64_t number, uint64_t version, const CheckResult& 
     }
     file->checking = false;
     bool again = std::exchange(file->checkAgain, false);
-    if (file->onDisk.version != version || lastSaveOf(number))
+    if (file->onDisk.version != version || changing || lastSaveOf(number))
     {
-        check(*file); // it was saved meanwhile, or is about to be
+        check(*file); // it was saved or renamed meanwhile, or is about to be
         return;
     }
     using Kind = CheckResult::Kind;
@@ -450,6 +452,65 @@ void FileSession::checked(uint64_t number, uint64_t version, const CheckResult& 
     {
         check(*file);
     }
+}
+
+// --- Changes of our own ---------------------------------------------------------
+
+void FileSession::changeOnDisk(Job job)
+{
+    changes.push_back(std::move(job));
+    startNextChange();
+}
+
+void FileSession::startNextChange()
+{
+    if (changing || changes.empty() || !saves.empty())
+    {
+        return;
+    }
+    changing = true;
+    host.runInBackground([this, job = std::move(changes.front())]() -> std::function<void()> {
+        return [this, finish = job()] {
+            finish();
+            changing = false;
+            if (!saves.empty())
+            {
+                writeNextSave();
+            }
+            startNextChange();
+            for (const std::unique_ptr<File>& file : fileList)
+            {
+                check(*file); // that was put off, for any of them
+            }
+        };
+    });
+    changes.pop_front();
+}
+
+void FileSession::renamed(const std::filesystem::path& from, const std::filesystem::path& to)
+{
+    auto moved = [&](const std::filesystem::path& path) {
+        return path == from ? to : to / path.lexically_relative(from);
+    };
+    for (const std::unique_ptr<File>& file : fileList)
+    {
+        if (isWithin(file->buffer.path(), from))
+        {
+            file->buffer.setPath(moved(file->buffer.path()));
+            std::error_code error;
+            file->onDisk.realPath = std::filesystem::canonical(file->buffer.path(), error);
+            ++file->onDisk.version; // what's being looked at now is the old path
+        }
+    }
+    for (SaveRequest& save : saves)
+    {
+        if (isWithin(save.snapshot.path, from))
+        {
+            save.snapshot.path = moved(save.snapshot.path);
+        }
+    }
+    host.watch();
+    host.changed();
 }
 
 // --- Closing and quitting -----------------------------------------------------

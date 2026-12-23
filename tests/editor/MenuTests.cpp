@@ -51,6 +51,17 @@ TEST_CASE("menu: rows have the commands' titles; folded, all are there under hea
     CHECK(all[0].title == "File");
 }
 
+TEST_CASE("menu: the opened folder can't be renamed or deleted from the file tree's")
+{
+    for (bool topmost : {true, false})
+    {
+        const Menu& menu = fileTreeMenu(topmost);
+        CHECK(std::ranges::contains(menu.commands, "files.rename") == !topmost);
+        CHECK(std::ranges::contains(menu.commands, "files.delete") == !topmost);
+        CHECK(menuRows(menu, defaultKeymap(), {}).size() == menu.commands.size()); // all are commands
+    }
+}
+
 TEST_CASE("menu: moving through it skips lines and headings, and wraps")
 {
     std::vector<MenuRow> rows = {{Kind::Heading, "", "H", ""}, {Kind::Command, "a", "A", ""},

@@ -51,4 +51,18 @@ std::optional<FileStamp> fileStamp(const std::filesystem::path& path);
 // place, where it may be cut short).
 Result<void> writeFile(const std::filesystem::path& path, std::span<const std::string_view> pieces);
 
+// These three never overwrite anything: they fail if something is there.
+Result<void> createFile(const std::filesystem::path& path); // an empty one
+Result<void> createFolder(const std::filesystem::path& path);
+// Renames a file or folder, or moves it within a drive.
+Result<void> renamePath(const std::filesystem::path& from, const std::filesystem::path& to);
+
+// Deletes a file, or a folder with all that's in it, for good. Of a link,
+// only the link itself.
+Result<void> deletePath(const std::filesystem::path& path);
+
+// Whether `path` is `folder` itself, or in it at any depth, going by the
+// text of the paths.
+bool isWithin(const std::filesystem::path& path, const std::filesystem::path& folder);
+
 } // namespace osmium

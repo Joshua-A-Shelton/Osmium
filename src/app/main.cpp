@@ -22,6 +22,7 @@
 #include "platform/Platform.h"
 #include "project/FolderWatcher.h"
 #include "project/Project.h"
+#include "project/Trash.h"
 #include "render/Renderer.h"
 #include "text/Font.h"
 
@@ -124,6 +125,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::function<void(const std::filesystem::path&)> reloadUserFile; // these are set below
     std::function<void()> changed;
     std::function<void()> watchFolders;
+    std::function<void()> stopNaming;
     auto refreshWindows = [&] {
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
@@ -160,7 +162,11 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                 },
             .saved = [&](const std::filesystem::path& path) { reloadUserFile(path); },
             .watch = [&] { watchFolders(); },
-            .activeChanged = [&] { changed(); },
+            .activeChanged =
+                [&] {
+                    stopNaming(); // it was in the panel that was active, if any
+                    changed();
+                },
             .changed = refreshWindows,
         },
         userFiles.settings().tabWidth);
@@ -182,13 +188,35 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     // The folder that's open, and the panel that shows it.
     using editor::PanelKind;
     editor::PanelWidgets panels;
+    editor::FileTreeView* fileTree = nullptr;
     project::Project project({
         .runInBackground = runInBackground,
-        .changed = [&] { panels.widget(PanelKind::Files).requestRedraw(); },
+        .changed = [&] { fileTree->projectChanged(); },
         .failed = [&](const std::string& message) { session.showMessage(sentence(message), true); },
         .watch = [&] { watchFolders(); },
+        .changeOnDisk = [&](project::Project::Job job) { session.changeOnDisk(std::move(job)); },
+        .created = [&](const std::filesystem::path& file) { session.open(file); },
+        .renamed =
+            [&](const std::filesystem::path& from, const std::filesystem::path& to) { session.renamed(from, to); },
+        .deleted =
+            [&](const std::filesystem::path& path, bool forGood) {
+                workspace.closeDeleted(path);
+                std::string name = pathText(path.filename());
+                session.showMessage(forGood ? std::format("Deleted {}", name)
+                                            : std::format("Moved {} to the {}", name, project::trashName));
+            },
+        .askDelete =
+            [&](const std::filesystem::path& path) {
+                std::array<std::string, 2> buttons = {"Delete for Good", "Cancel"};
+                return platform::showMessageBox(focusedWindow().window(), "Delete",
+                                                std::format("There's no {} for {}. Delete it for good?",
+                                                            project::trashName, pathText(path.filename())),
+                                                buttons, 1, 1) == 0;
+            },
         .userIgnoreFile = platform::gitIgnoreFile(),
     });
+
+    stopNaming = [&] { project.stopNaming(); };
 
     // Changes on disk, in the expanded folders and those of open files. The
     // watcher reports on its own thread. Without one, everything else works.
@@ -253,6 +281,15 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             session.clearMessage();
             refreshWindows();
         });
+        files->setOnMenu([&](const editor::Menu& menu, float x, float y) { focusedWindow().openContextMenu(menu, x, y); });
+        files->setOnFieldShown([&] {
+            refreshWindows(); // which gives it the focus, or gives that back
+            focusedWindow().restartBlink();
+            focusedWindow().updateInputArea();
+        });
+        files->setOnFieldEdited(changed);
+        files->setOnError([&](const Error& error) { session.showMessage(sentence(error.message), true); });
+        fileTree = files.get();
         panels.add(PanelKind::Files, std::move(files));
     }
 
@@ -360,12 +397,34 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         std::string_view name;
         std::function<void(AppWindow& from)> run;
     };
+    // Commands of the file tree, given while something else has the focus.
+    auto inFileTree = [&](std::string_view name) {
+        return [&, name](AppWindow&) {
+            if (!project.tree())
+            {
+                session.showMessage("Open a folder first: Ctrl+K Ctrl+O", true);
+                return;
+            }
+            workspace.focusPanel(PanelKind::Files);
+            if (name == "files.delete")
+            {
+                // Not at once: what's selected may not have been in sight.
+                session.showMessage("Select what to delete, and press Delete");
+                return;
+            }
+            fileTree->runCommand(name);
+        };
+    };
     using editor::Side;
     const AppCommand appCommands[] = {
         {"file.open", openDialog},
         {"project.open", folderDialog},
         {"files.toggle", [&](AppWindow&) { workspace.togglePanel(PanelKind::Files); }},
         {"files.focus", [&](AppWindow&) { workspace.focusPanel(PanelKind::Files); }},
+        {"files.newFile", inFileTree("files.newFile")},
+        {"files.newFolder", inFileTree("files.newFolder")},
+        {"files.rename", inFileTree("files.rename")},
+        {"files.delete", inFileTree("files.delete")},
         {"file.save",
          [&](AppWindow&) {
              if (const editor::Tab* tab = workspace.fileTab())
@@ -491,6 +550,20 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         }
     };
 
+    // A click anywhere else uses the name that's being typed in the file tree.
+    // Before the event does anything, as another tab would end the naming.
+    // Clicks in the tree are its own to handle.
+    auto leaveNaming = [&](const platform::Event& event, const AppWindow& window) {
+        using platform::EventType;
+        bool elsewhere = &window != &focusedWindow(); // the tree is in the focused one, while a name is typed
+        if ((event.type == EventType::FocusGained && elsewhere) ||
+            (event.type == EventType::MouseDown &&
+             (elsewhere || !fileTree->bounds().contains(event.x, event.y))))
+        {
+            fileTree->leaveNaming();
+        }
+    };
+
     auto handleEvent = [&](const platform::Event& event) {
         using platform::EventType;
         switch (event.type)
@@ -523,6 +596,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             else if (window && !(carriedTab.isActive() &&
                                  (event.type == EventType::KeyDown || event.type == EventType::TextInput)))
             {
+                leaveNaming(event, *window);
                 window->handleEvent(event);
             }
             break;

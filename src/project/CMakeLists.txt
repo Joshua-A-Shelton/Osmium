@@ -1,6 +1,6 @@
 # project: the folder that's open (spec §10.6): its file tree,
-# .gitignore, and later searching; and noticing changes on disk, which has a thread. No widgets, so
-# all of it is unit tested.
+# .gitignore, noticing changes on disk (which has a thread), the system's
+# trash, and later searching. No widgets, so all of it is unit tested.
 add_library(osmium_project STATIC
     FileTree.h
     FileTree.cpp
@@ -9,10 +9,12 @@ add_library(osmium_project STATIC
     Ignore.h
     Ignore.cpp
     Project.h
-    Project.cpp)
+    Project.cpp
+    Trash.h)
 if(WIN32)
-    target_sources(osmium_project PRIVATE FolderWatcherWindows.cpp)
+    target_sources(osmium_project PRIVATE FolderWatcherWindows.cpp TrashWindows.cpp)
+    target_link_libraries(osmium_project PRIVATE ole32 shell32 uuid) # parts of Windows, for its Recycle Bin
 else()
-    target_sources(osmium_project PRIVATE FolderWatcherLinux.cpp)
+    target_sources(osmium_project PRIVATE FolderWatcherLinux.cpp TrashLinux.cpp)
 endif()
 target_link_libraries(osmium_project PUBLIC osmium_core)

@@ -68,6 +68,11 @@ public:
         return keptView ? nullptr : &view;
     }
 
+    std::optional<PanelKind> shownPanel() const
+    {
+        return panel;
+    }
+
     const uint64_t number;
     TabBar& tabBar;
     TextView& view;
@@ -347,7 +352,14 @@ PaneArea::PaneView& PaneArea::focusedPaneView() const
 
 ui::Widget& PaneArea::focusedContent() const
 {
-    return focusedPaneView().content();
+    TextField* field = focusedField();
+    return field ? *field : focusedPaneView().content();
+}
+
+TextField* PaneArea::focusedField() const
+{
+    std::optional<PanelKind> panel = focusedPaneView().shownPanel();
+    return panel ? panels.widget(*panel).openField() : nullptr;
 }
 
 TextView* PaneArea::focusedText() const
@@ -518,6 +530,10 @@ void PaneArea::setCaretVisible(bool visible)
     for (PaneView* paneView : paneViews)
     {
         paneView->view.setCaretVisible(visible);
+    }
+    if (TextField* field = focusedField())
+    {
+        field->setCaretVisible(visible);
     }
 }
 

@@ -289,12 +289,18 @@ void AppWindow::updateInputArea()
     }
     tree.updateLayout(); // the tab bar may have just appeared, moving the text
     const editor::TextView* text = panes->focusedText();
-    if (!palette && !text)
+    const editor::TextField* field = focusedField();
+    if (!field && !text)
     {
         return; // a panel, without a caret
     }
-    ui::Rect caret = palette ? palette->field().caretRect() : text->caretRect();
+    ui::Rect caret = field ? field->caretRect() : text->caretRect();
     systemWindow.setTextInputArea(caret.x, caret.y, caret.width, caret.height);
+}
+
+editor::TextField* AppWindow::focusedField() const
+{
+    return palette ? &palette->field() : panes->focusedField();
 }
 
 void AppWindow::showCaret(bool on)
@@ -384,10 +390,26 @@ void AppWindow::openMenu(size_t index)
     std::vector<editor::MenuRow> rows = menuBar.isFolded()
                                             ? editor::foldedMenuRows(keymap, tree.keyContexts())
                                             : editor::menuRows(editor::menus()[index], keymap, tree.keyContexts());
-    menu = &tree.showOverlay(std::make_unique<editor::MenuPopup>(shared.painter, shared.userFiles.theme(),
-                                                                 std::move(rows), menuBar.titleRect(index)));
-    tree.setFocus(menu);
+    showMenu(std::move(rows), menuBar.titleRect(index));
     menuBar.setOpen(index);
+    menu->setOnSideways([this, index](int direction) {
+        size_t count = titleBar->menuBar().count();
+        openMenu((index + count + static_cast<size_t>(direction)) % count);
+        menu->selectFirst();
+    });
+}
+
+void AppWindow::openContextMenu(const editor::Menu& contents, float x, float y)
+{
+    closeMenu();
+    showMenu(editor::menuRows(contents, shared.userFiles.keymap(), tree.keyContexts()), {x, y, 0, 0});
+}
+
+void AppWindow::showMenu(std::vector<editor::MenuRow> rows, const ui::Rect& anchor)
+{
+    menu = &tree.showOverlay(
+        std::make_unique<editor::MenuPopup>(shared.painter, shared.userFiles.theme(), std::move(rows), anchor));
+    tree.setFocus(menu);
     menu->setOnClose([this](std::string command) {
         closeMenu();
         if (!command.empty())
@@ -395,11 +417,6 @@ void AppWindow::openMenu(size_t index)
             runCommand(command);
             shared.workspace.finishSwitch(); // there's no Ctrl to release
         }
-    });
-    menu->setOnSideways([this, index](int direction) {
-        size_t count = titleBar->menuBar().count();
-        openMenu((index + count + static_cast<size_t>(direction)) % count);
-        menu->selectFirst();
     });
 }
 
@@ -608,7 +625,7 @@ bool AppWindow::caretBlinks() const
         return false;
     }
     const editor::Tab* active = shared.workspace.focusedPane(ownNumber).activeTab();
-    return palette || (active && active->view());
+    return focusedField() || (active && active->view());
 }
 
 std::optional<AppWindow::Step> AppWindow::nextStep()

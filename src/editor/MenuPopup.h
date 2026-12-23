@@ -1,7 +1,8 @@
 #pragma once
 
-// An open menu: an overlay (ui::Tree) below its title. What's in it is
-// Menu.h's. If the window is too low for all of it, it scrolls.
+// An open menu: an overlay (ui::Tree) below its title, or where the pointer
+// is, for a right click's. What's in it is Menu.h's. It goes above that place
+// if there's more room, and if it still doesn't fit, it scrolls.
 
 #include "core/Error.h"
 #include "editor/Commands.h"
@@ -31,7 +32,7 @@ struct MenuPopupStyle
 class MenuPopup : public ui::Widget
 {
 public:
-    // `anchor` is its title in the menu bar.
+    // `anchor` is its title in the menu bar, or without a size, a point.
     MenuPopup(TextPainter& painter, const Theme& theme, std::vector<MenuRow> rows, const ui::Rect& anchor,
               MenuPopupStyle style = {});
 

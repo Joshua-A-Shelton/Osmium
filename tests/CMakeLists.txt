@@ -27,6 +27,7 @@ add_executable(osmium_tests
     project/FolderWatcherTests.cpp
     project/IgnoreTests.cpp
     project/ProjectTests.cpp
+    project/TrashTests.cpp
     ui/LayoutTests.cpp
     ui/EventTests.cpp
     ui/OverlayTests.cpp

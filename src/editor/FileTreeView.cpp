@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace osmium::editor {
 
@@ -34,7 +35,7 @@ void FileTreeView::displayScaleChanged()
 
 std::string_view FileTreeView::keyContext() const
 {
-    return treeContext;
+    return field ? namingContext : treeContext;
 }
 
 void FileTreeView::focusGained()
@@ -97,6 +98,80 @@ void FileTreeView::revealSelected()
     requestRedraw();
 }
 
+void FileTreeView::layout()
+{
+    const project::FileTree* files = project.tree();
+    if (files && files->reveal)
+    {
+        project.tree()->reveal = false;
+        revealSelected();
+    }
+    if (!field)
+    {
+        return;
+    }
+    auto row = std::ranges::find(files->rows(), fieldFor, &project::FileTree::Row::node);
+    ui::Rect area = rowRect(static_cast<size_t>(row - files->rows().begin()));
+    // Its text begins where the name does. If the row is only partly in view
+    // it's hidden, as it would cover what's around the panel.
+    float advance = metrics().advance;
+    float left = arrowX(*row) + (arrowWidth - 1.0f) * advance;
+    bool inView = area.y >= bounds().y && area.y + area.height <= bounds().y + bounds().height;
+    float width = std::max(0.0f, area.x + area.width - left - std::round(advance / 2.0f));
+    place(*field, inView ? ui::Rect{left, area.y, width, area.height} : ui::Rect{});
+}
+
+// --- Naming -----------------------------------------------------------------------
+
+void FileTreeView::projectChanged()
+{
+    requestLayout();
+    const project::FileTree::Node* named = project.tree() ? project.tree()->named() : nullptr;
+    if (named == fieldFor)
+    {
+        return;
+    }
+    if (field)
+    {
+        remove(*std::exchange(field, nullptr));
+    }
+    fieldFor = named;
+    if (named)
+    {
+        std::string name = pathText(named->name);
+        TextFieldStyle fieldStyle = {.fontSize = style.fontSize, .lineSpacing = style.lineSpacing};
+        field = &add(std::make_unique<TextField>(painter, theme, named->isFolder ? "New folder" : "New file", fieldStyle,
+                                                 name));
+        // Mostly the extension stays as it is.
+        size_t stem = named->isFolder ? name.size() : pathText(named->name.stem()).size();
+        field->select(0, stem);
+        field->setOnChanged([this] {
+            if (onFieldEdited)
+            {
+                onFieldEdited();
+            }
+        });
+        field->setOnError([this](const Error& error) {
+            if (onError)
+            {
+                onError(error);
+            }
+        });
+    }
+    if (onFieldShown)
+    {
+        onFieldShown();
+    }
+}
+
+void FileTreeView::leaveNaming()
+{
+    if (field)
+    {
+        project.leaveNaming(field->text());
+    }
+}
+
 // --- Input ------------------------------------------------------------------------
 
 void FileTreeView::open(size_t row)
@@ -115,6 +190,18 @@ void FileTreeView::open(size_t row)
 
 bool FileTreeView::runCommand(std::string_view name)
 {
+    if (name == "naming.accept" || name == "naming.cancel")
+    {
+        if (field)
+        {
+            name == "naming.accept" ? project.finishNaming(field->text()) : project.stopNaming();
+        }
+        return true;
+    }
+    if (name.starts_with("files.") && project.tree())
+    {
+        return changeFiles(name);
+    }
     if (!name.starts_with("tree."))
     {
         return false;
@@ -166,6 +253,28 @@ bool FileTreeView::runCommand(std::string_view name)
     return true;
 }
 
+bool FileTreeView::changeFiles(std::string_view name)
+{
+    bool isNew = name == "files.newFile" || name == "files.newFolder";
+    if (!isNew && name != "files.rename" && name != "files.delete")
+    {
+        return false; // the app's
+    }
+    if (onUsed)
+    {
+        onUsed();
+    }
+    if (isNew)
+    {
+        project.nameNew(name == "files.newFolder");
+    }
+    else
+    {
+        name == "files.rename" ? project.renameSelected() : project.trashSelected();
+    }
+    return true;
+}
+
 void FileTreeView::setHover(std::optional<size_t> row)
 {
     if (row != hover)
@@ -187,11 +296,31 @@ bool FileTreeView::handleEvent(const platform::Event& event)
     {
     case EventType::MouseDown:
     {
+        if (field && field->bounds().contains(event.x, event.y))
+        {
+            return true; // another button than the field has a use for
+        }
         if (onUsed)
         {
             onUsed();
         }
         std::optional<size_t> row = rowAt(event.x, event.y);
+        if (field)
+        {
+            // Without the new one's, the rows are others.
+            const project::FileTree::Node* node = row ? project.tree()->rows()[*row].node : nullptr;
+            leaveNaming();
+            auto found = std::ranges::find(project.tree()->rows(), node, &project::FileTree::Row::node);
+            row = found != project.tree()->rows().end()
+                      ? std::optional(static_cast<size_t>(found - project.tree()->rows().begin()))
+                      : std::nullopt;
+        }
+        bool isRight = event.button == platform::MouseButton::Right;
+        menuPressed = isRight && project.tree();
+        if (isRight && !row && project.tree())
+        {
+            row = 0; // below the last row: the opened folder
+        }
         if (!row || event.button == platform::MouseButton::Middle)
         {
             return true;
@@ -209,6 +338,11 @@ bool FileTreeView::handleEvent(const platform::Event& event)
         return true;
     }
     case EventType::MouseUp:
+        // Only now, as the press gives this the focus, which the menu takes.
+        if (event.button == platform::MouseButton::Right && std::exchange(menuPressed, false) && onMenu && project.tree())
+        {
+            onMenu(fileTreeMenu(project.tree()->selected() == 0), event.x, event.y);
+        }
         return true;
     case EventType::MouseMoved:
         setHover(rowAt(event.x, event.y));
@@ -221,7 +355,7 @@ bool FileTreeView::handleEvent(const platform::Event& event)
             project.tree()->scroll = scroll() + static_cast<double>(event.wheelY) * 3.0;
             project.tree()->scroll = scroll();
             setHover(std::nullopt); // another row is under the pointer now
-            requestRedraw();
+            requestLayout();        // the name field moves along
         }
         return true;
     default:
@@ -256,6 +390,10 @@ Result<void> FileTreeView::drawRow(render::DrawList& list, size_t row, uint16_t 
         {
             return drawn;
         }
+    }
+    if (field && shown.node == fieldFor)
+    {
+        return {}; // its name is the field's
     }
     std::string name = pathText(shown.node->name);
     if (!shown.node->parent && shown.node->name.has_filename()) // the top one's is its whole path

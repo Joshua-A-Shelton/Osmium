@@ -6,9 +6,16 @@
 //
 // A click selects, a double click opens a file or expands a folder, and one
 // click on a folder's arrow does too. The keys are commands ("tree.up").
+//
+// While a row is having its name typed, there's a TextField in it. Enter
+// uses the name, and so does a click elsewhere; Escape or another tab leaves
+// it as it was.
 
 #include "core/Error.h"
+#include "editor/PanelWidgets.h"
+#include "editor/TextField.h"
 #include "editor/TextPainter.h"
+#include "editor/Menu.h"
 #include "editor/Theme.h"
 #include "project/Project.h"
 #include "ui/Widget.h"
@@ -29,7 +36,7 @@ struct FileTreeStyle
     float lineSpacing = 1.7f; // a row's height, as a multiple of the font size
 };
 
-class FileTreeView : public ui::Widget
+class FileTreeView : public Panel
 {
 public:
     FileTreeView(TextPainter& painter, const Theme& theme, project::Project& project, FileTreeStyle style = {});
@@ -54,6 +61,37 @@ public:
         onUsed = std::move(callback);
     }
 
+    // Called after a right click, which has selected what the menu is for.
+    void setOnMenu(std::function<void(const Menu& menu, float x, float y)> callback)
+    {
+        onMenu = std::move(callback);
+    }
+    // Called when the name field appeared or is gone: the focus is to follow.
+    void setOnFieldShown(std::function<void()> callback)
+    {
+        onFieldShown = std::move(callback);
+    }
+    // Called after its text or caret changed.
+    void setOnFieldEdited(std::function<void()> callback)
+    {
+        onFieldEdited = std::move(callback);
+    }
+    void setOnError(std::function<void(const Error&)> callback)
+    {
+        onError = std::move(callback);
+    }
+
+    // The project says that something changed.
+    void projectChanged();
+
+    // The user clicked elsewhere: uses the name that's being typed, if any.
+    void leaveNaming();
+
+    TextField* openField() const override
+    {
+        return field;
+    }
+
     Result<void> draw(render::DrawList& list) override;
     bool handleEvent(const platform::Event& event) override;
     bool runCommand(std::string_view name) override;
@@ -66,6 +104,7 @@ public:
     void focusGained() override;
 
 protected:
+    void layout() override;
     void displayScaleChanged() override;
 
 private:
@@ -77,6 +116,7 @@ private:
     float arrowX(const project::FileTree::Row& row) const; // where it's drawn; the name follows
     void revealSelected();
     void open(size_t row); // a file; a folder is expanded or collapsed
+    bool changeFiles(std::string_view command); // creating, renaming, deleting
     void setHover(std::optional<size_t> row);
     Result<void> drawRow(render::DrawList& list, size_t row, uint16_t clip);
 
@@ -88,7 +128,14 @@ private:
     std::function<void()> onFocused;
     std::function<void()> onLeave;
     std::function<void()> onUsed;
+    std::function<void(const Menu&, float, float)> onMenu;
+    std::function<void()> onFieldShown;
+    std::function<void()> onFieldEdited;
+    std::function<void(const Error&)> onError;
     std::optional<size_t> hover; // the row under the pointer
+    bool menuPressed = false;    // the right button: it opens the menu when released
+    TextField* field = nullptr;  // a child, while a name is typed:
+    const project::FileTree::Node* fieldFor = nullptr;
 };
 
 } // namespace osmium::editor

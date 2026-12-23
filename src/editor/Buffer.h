@@ -182,6 +182,11 @@ public:
     // The snapshot is on disk: the buffer is unmodified if it hasn't been
     // edited since, and its path is the one saved to (Save As).
     void markSaved(const SaveSnapshot& snapshot);
+    // The file, or a folder it's in, has been renamed.
+    void setPath(const std::filesystem::path& path)
+    {
+        filePath = path;
+    }
 
     // For tests.
     size_t undoGroupCount() const

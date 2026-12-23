@@ -114,6 +114,10 @@ void FileTree::addRows(Node& node, size_t depth)
     rowList.push_back({&node, depth});
     if (node.expanded)
     {
+        if (newNode && newNode->parent == &node)
+        {
+            rowList.push_back({newNode.get(), depth + 1});
+        }
         for (const std::unique_ptr<Node>& child : node.children)
         {
             addRows(*child, depth + 1);
@@ -142,6 +146,75 @@ void FileTree::setRows(Node* selectedNode)
             break;
         }
     }
+    if (!std::ranges::contains(rowList, namedNode, &Row::node))
+    {
+        namedNode = nullptr;
+        newNode.reset();
+    }
+}
+
+// --- Naming -----------------------------------------------------------------------
+
+void FileTree::nameNew(Node& folder, bool isFolder)
+{
+    endNaming();
+    newNode = std::make_unique<Node>();
+    newNode->parent = &folder;
+    newNode->isFolder = isFolder;
+    namedNode = newNode.get();
+    setRows(namedNode);
+    reveal = true;
+}
+
+void FileTree::rename(Node& node)
+{
+    endNaming();
+    namedNode = &node;
+    setRows(namedNode);
+    reveal = true;
+}
+
+void FileTree::endNaming()
+{
+    Node* selectedNode = rowList[selectedRow].node;
+    if (isNamingNew())
+    {
+        selectedNode = selectedNode == namedNode ? namedNode->parent : selectedNode;
+        newNode.reset();
+    }
+    namedNode = nullptr;
+    setRows(selectedNode);
+}
+
+void FileTree::nameGiven(const std::filesystem::path& name)
+{
+    Node* node = namedNode;
+    if (!node)
+    {
+        return;
+    }
+    if (isNamingNew())
+    {
+        std::vector<std::unique_ptr<Node>>& siblings = node->parent->children;
+        auto known = std::ranges::find(siblings, name, [](const auto& c) -> const auto& { return c->name; });
+        if (known != siblings.end()) // the folder has been read since
+        {
+            node = known->get();
+            newNode.reset();
+        }
+        else
+        {
+            node->name = name;
+            siblings.insert(siblings.begin(), std::move(newNode));
+        }
+    }
+    else
+    {
+        node->name = name;
+    }
+    namedNode = nullptr;
+    setRows(node);
+    reveal = true;
 }
 
 void FileTree::select(size_t row)
@@ -182,7 +255,10 @@ void FileTree::collapse(Node& node)
 
 bool FileTree::setContents(Node& node, const Contents& contents)
 {
-    bool changed = !node.isRead || contents.entries.size() != node.children.size();
+    // The names and their order. (One just created or renamed here has yet to
+    // go where it belongs.)
+    bool changed = !node.isRead || !std::ranges::equal(node.children, contents.entries,
+                                                       [](const auto& c, const Entry& e) { return c->name == e.name; });
     node.isRead = true;
     node.ignores = contents.ignores;
 

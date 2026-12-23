@@ -65,9 +65,16 @@ ui::Rect MenuPopup::overlayRect(const ui::Rect& window) const
     }
     float columns = static_cast<float>(titles + keys) + (keys > 0 ? keysGap : 0) + 2.0f * rowPadding;
     float width = std::min(std::round(columns * metrics().advance) + 2.0f * padding(), window.width);
+    float wanted = contentHeight() + 2.0f * padding();
     float top = anchor.y + anchor.height;
     float room = std::max(0.0f, window.y + window.height - top - padding());
-    float height = std::min(contentHeight() + 2.0f * padding(), room);
+    float height = std::min(wanted, room);
+    float roomAbove = anchor.y - window.y - padding();
+    if (wanted > room && roomAbove > room)
+    {
+        height = std::min(wanted, roomAbove);
+        top = anchor.y - height;
+    }
     float x = std::clamp(anchor.x, window.x, window.x + window.width - width);
     return {std::round(x), std::round(top), width, std::floor(height)};
 }

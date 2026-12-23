@@ -26,6 +26,10 @@ struct Menu
 // The main menu, from left to right.
 std::span<const Menu> menus();
 
+// What a right click in the file tree opens: for the topmost folder, or for
+// what's in it.
+const Menu& fileTreeMenu(bool topmost);
+
 struct MenuRow
 {
     enum class Kind

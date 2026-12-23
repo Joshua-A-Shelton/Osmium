@@ -201,6 +201,9 @@ public:
     void closeTab(uint64_t tab);
     // Closes all files, without asking. Panels stay.
     void closeAllFiles();
+    // A file or folder was deleted here: closes the files there that have
+    // nothing unsaved. The others are the only copy now.
+    void closeDeleted(const std::filesystem::path& path);
 
     // --- Panels ---
     Tab* findPanel(PanelKind panel) const; // null while it's hidden
@@ -232,6 +235,7 @@ private:
     Pane& mainFilePane() const; // the main window's most recently used one
     void setFocused(uint64_t pane);
     void removeTab(uint64_t tab);
+    void removeTabsOf(const std::function<bool(const FileSession::File&)>& which);
     // Tells the host, once everything is in its new state.
     void notify();
 

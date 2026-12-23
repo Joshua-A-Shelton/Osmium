@@ -10,6 +10,12 @@ namespace {
 
 constexpr bool repeats = true;
 
+#if defined(_WIN32)
+constexpr std::string_view deleteTitle = "Move to Recycle Bin";
+#else
+constexpr std::string_view deleteTitle = "Move to Trash";
+#endif
+
 constexpr Command commandList[] = {
     {"file.open", "Open File"},
     {"project.open", "Open Folder"},
@@ -32,6 +38,10 @@ constexpr Command commandList[] = {
     {"tab.toNextWindow", "Move Tab to Next Window"},
     {"files.toggle", "Show or Hide Files"},
     {"files.focus", "Go to Files"},
+    {"files.newFile", "New File"},
+    {"files.newFolder", "New Folder"},
+    {"files.rename", "Rename"},
+    {"files.delete", deleteTitle},
     {"keys.edit", "Edit Keyboard Shortcuts"},
     {"settings.edit", "Edit Settings"},
     {"theme.edit", "Edit Theme"},
@@ -63,6 +73,8 @@ constexpr Command commandList[] = {
     {"tree.collapse", "Collapse Folder", repeats},
     {"tree.open", "Open Selected"},
     {"tree.leave", "Back to Text"},
+    {"naming.accept", "Use This Name"},
+    {"naming.cancel", "Cancel"},
 
     {"edit.undo", "Undo", repeats},
     {"edit.redo", "Redo", repeats},
@@ -226,6 +238,15 @@ constexpr DefaultKey keysInTree[] = {
     {"Left", "tree.collapse"},
     {"Enter", "tree.open"},
     {"Escape", "tree.leave"},
+    {"Ctrl+N", "files.newFile"},
+    {"Ctrl+Shift+N", "files.newFolder"},
+    {"F2", "files.rename"},
+    {"Delete", "files.delete"},
+};
+
+constexpr DefaultKey keysInNaming[] = {
+    {"Enter", "naming.accept"},
+    {"Escape", "naming.cancel"},
 };
 
 } // namespace
@@ -244,7 +265,7 @@ const Command* findCommand(std::string_view name)
 bool isKeyContext(std::string_view name)
 {
     return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext ||
-           name == treeContext;
+           name == treeContext || name == namingContext;
 }
 
 ui::Keymap defaultKeymap()
@@ -266,6 +287,7 @@ ui::Keymap defaultKeymap()
     addAll(keysInPalette, paletteContext);
     addAll(keysInMenu, menuContext);
     addAll(keysInTree, treeContext);
+    addAll(keysInNaming, namingContext);
     return keymap;
 }
 
@@ -276,8 +298,9 @@ std::string newKeyFile()
 //
 // "keys" is a shortcut, or several to press one after another. "context"
 // may limit it to one place: "editor" (a file's text), "field" (one-line
-// text fields), "palette" (the command palette), "menu" (an open menu) or
-// "tree" (the file tree). null as the command removes a built-in shortcut.
+// text fields), "palette" (the command palette), "menu" (an open menu),
+// "tree" (the file tree) or "naming" (while a name is typed there). null as
+// the command removes a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
     // { "keys": "Ctrl+K Ctrl+W", "command": "file.close" },
@@ -300,6 +323,7 @@ std::string newKeyFile()
     add(keysInPalette, " (palette)");
     add(keysInMenu, " (menu)");
     add(keysInTree, " (tree)");
+    add(keysInNaming, " (naming)");
     return text;
 }
 

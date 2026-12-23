@@ -25,8 +25,14 @@ std::string onOneLine(std::string text)
 
 } // namespace
 
-TextField::TextField(TextPainter& textPainter, const Theme& colors, std::string hintText, TextFieldStyle fieldStyle)
-    : painter(textPainter), theme(colors), style(fieldStyle), hint(std::move(hintText)), buffer(Document{}), state(buffer)
+TextField::TextField(TextPainter& textPainter, const Theme& colors, std::string hintText, TextFieldStyle fieldStyle,
+                     std::string_view text)
+    : painter(textPainter)
+    , theme(colors)
+    , style(fieldStyle)
+    , hint(std::move(hintText))
+    , buffer(Document{.path = {}, .text = buffer::Rope(text), .stamp = {}, .realPath = {}})
+    , state(buffer)
 {
 }
 

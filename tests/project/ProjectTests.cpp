@@ -20,6 +20,8 @@ struct Fixture
     std::filesystem::path folder = std::filesystem::temp_directory_path() / "osmium-project-test";
     std::deque<Project::Job> jobs;
     std::string failures;
+    std::string told; // about our own changes
+    bool deleteForGood = false; // the answer
     Project project;
 
     Fixture()
@@ -28,6 +30,13 @@ struct Fixture
               .changed = [] {},
               .failed = [this](const std::string& message) { failures += message; },
               .watch = [] {},
+              .changeOnDisk = [this](Project::Job job) { jobs.push_back(std::move(job)); },
+              .created = [this](const std::filesystem::path& file) { told += "+" + file.filename().string(); },
+              .renamed = [this](const std::filesystem::path& from, const std::filesystem::path& to) {
+                  told += from.filename().string() + ">" + to.filename().string();
+              },
+              .deleted = [this](const std::filesystem::path& path, bool) { told += "-" + path.filename().string(); },
+              .askDelete = [this](const std::filesystem::path&) { return deleteForGood; },
               .userIgnoreFile = folder / ".git" / "for-tests",
           })
     {
@@ -47,13 +56,17 @@ struct Fixture
         std::filesystem::remove_all(folder, ignored);
     }
 
+    void runJob()
+    {
+        Project::Job job = std::move(jobs.front());
+        jobs.pop_front();
+        job()();
+    }
     void runAll()
     {
         while (!jobs.empty())
         {
-            Project::Job job = std::move(jobs.front());
-            jobs.pop_front();
-            job()();
+            runJob();
         }
     }
     // The rows below the root, indented, ignored ones with "~", the selected
@@ -326,5 +339,230 @@ TEST_CASE("project: changes on disk show up, and the rest stays as it is")
         f.project.expandSelected();
         f.runAll();
         CHECK(f.show().contains("src/* -app/ --new --x.h -main.cpp~ .gitignore A.txt b.txt"));
+    }
+}
+
+TEST_CASE("project: creating a file and a folder")
+{
+    Fixture f;
+    f.project.open(f.folder);
+    f.runAll();
+    f.selectName("A.txt");
+    f.project.nameNew(false);
+    CHECK(f.show() == "* Docs/ empty/ src/ .gitignore A.txt b.txt c.txt"); // beside A.txt
+    REQUIRE(f.project.tree()->named());
+    CHECK(f.project.tree()->reveal);
+
+    SUBCASE("cancelled")
+    {
+        f.project.stopNaming();
+        CHECK(f.show() == "Docs/ empty/ src/ .gitignore A.txt b.txt c.txt");
+        CHECK(f.project.tree()->selected() == 0); // the folder it was to be in
+        f.project.nameNew(false);
+        f.project.finishNaming(""); // the same
+        CHECK(!f.project.tree()->named());
+        CHECK(f.jobs.empty());
+    }
+    SUBCASE("a file")
+    {
+        f.project.finishNaming("bb.txt");
+        CHECK(f.project.tree()->named()); // not done yet
+        f.project.finishNaming("bb.txt"); // Enter twice
+        CHECK(f.jobs.size() == 1);
+        f.runAll();
+        CHECK(f.show() == "Docs/ empty/ src/ .gitignore A.txt b.txt bb.txt* c.txt");
+        CHECK(f.told == "+bb.txt");
+        CHECK(f.failures.empty());
+    }
+    SUBCASE("the watcher is faster")
+    {
+        f.project.finishNaming("bb.txt");
+        Project::Job job = std::move(f.jobs.front());
+        f.jobs.pop_front();
+        std::function<void()> finish = job();
+        f.project.foldersChanged(std::vector<FolderChange>{{f.folder, true, false}});
+        f.runAll();
+        CHECK(f.show() == "* Docs/ empty/ src/ .gitignore A.txt b.txt bb.txt c.txt");
+        finish();
+        f.runAll();
+        CHECK(f.show() == "Docs/ empty/ src/ .gitignore A.txt b.txt bb.txt* c.txt");
+    }
+    SUBCASE("a name that's taken, then another")
+    {
+        f.project.finishNaming("b.txt");
+        f.runAll();
+        CHECK(f.failures == "'b.txt' already exists");
+        REQUIRE(f.project.tree()->named());
+        f.project.finishNaming("a/b");
+        CHECK(f.failures.ends_with("a name can't have '/' in it"));
+        CHECK(f.jobs.empty());
+        f.project.finishNaming("d.txt");
+        f.runAll();
+        CHECK(f.show() == "Docs/ empty/ src/ .gitignore A.txt b.txt c.txt d.txt*");
+    }
+    SUBCASE("cancelled when it's done already")
+    {
+        f.project.finishNaming("bb.txt");
+        f.project.stopNaming();
+        f.selectName("src");
+        f.project.nameNew(true); // and on to another
+        f.jobs.pop_back();       // reading src
+        f.runJob();
+        CHECK(f.project.tree()->named());
+        CHECK(f.told == "+bb.txt");
+    }
+    SUBCASE("a click elsewhere uses the name")
+    {
+        f.project.leaveNaming("bb.txt");
+        CHECK(!f.project.tree()->named()); // at once
+        f.selectName("c.txt");
+        f.runAll();
+        CHECK(f.show() == "Docs/ empty/ src/ .gitignore A.txt b.txt bb.txt c.txt*");
+        CHECK(f.told.empty()); // it isn't opened
+        CHECK(f.failures.empty());
+    }
+    SUBCASE("a click elsewhere, without a name or with one that can't be used")
+    {
+        f.project.leaveNaming("");
+        CHECK(!f.project.tree()->named());
+        CHECK(f.jobs.empty());
+        f.project.leaveNaming("x"); // nothing is being named
+        CHECK(f.jobs.empty());
+        for (const char* name : {"b.txt", "a/b"})
+        {
+            f.project.nameNew(false);
+            f.project.leaveNaming(name);
+            CHECK(!f.project.tree()->named());
+            f.runAll();
+        }
+        CHECK(f.failures == "'b.txt' already existsa name can't have '/' in it");
+        CHECK(f.show() == "Docs/ empty/ src/ .gitignore A.txt b.txt c.txt");
+    }
+    SUBCASE("a click elsewhere right after Enter")
+    {
+        f.project.finishNaming("bb.txt");
+        f.project.leaveNaming("bb.txt");
+        CHECK(f.jobs.size() == 1);
+        f.runAll();
+        CHECK(f.told == "+bb.txt");
+        CHECK(f.failures.empty());
+    }
+    SUBCASE("deleting it, before it's there, leaves its folder alone")
+    {
+        f.project.stopNaming();
+        f.selectName("empty");
+        f.project.nameNew(false);
+        f.runAll();
+        f.project.trashSelected();
+        CHECK(!f.project.tree()->named());
+        CHECK(f.jobs.empty());
+    }
+    SUBCASE("a folder, in one that isn't expanded")
+    {
+        f.project.stopNaming();
+        f.selectName("src");
+        f.project.nameNew(true);
+        CHECK(f.show() == "Docs/ empty/ src/ -/* .gitignore A.txt b.txt c.txt");
+        f.runAll();
+        CHECK(f.show() == "Docs/ empty/ src/ -/* -app/ -main.cpp .gitignore A.txt b.txt c.txt");
+        f.project.finishNaming("lib");
+        f.runAll();
+        CHECK(f.show() == "Docs/ empty/ src/ -app/ -lib/* -main.cpp .gitignore A.txt b.txt c.txt");
+        CHECK(f.told.empty()); // nothing to open
+        CHECK(std::filesystem::is_directory(f.folder / "src" / "lib"));
+    }
+    SUBCASE("the folder it's to be in is deleted meanwhile")
+    {
+        f.project.stopNaming();
+        f.selectName("empty");
+        f.project.nameNew(false);
+        f.runAll();
+        std::filesystem::remove_all(f.folder / "empty");
+        f.project.foldersChanged(std::vector<FolderChange>{{f.folder, true, false}});
+        f.runAll();
+        CHECK(!f.project.tree()->named());
+        CHECK(f.show() == "Docs/ src/* .gitignore A.txt b.txt c.txt");
+    }
+}
+
+TEST_CASE("project: renaming keeps what's in a folder")
+{
+    Fixture f;
+    f.project.open(f.folder);
+    f.runAll();
+    f.project.renameSelected();
+    CHECK(f.failures == "the opened folder can't be renamed here");
+    f.failures.clear();
+    f.selectName("src");
+    f.project.expandSelected();
+    f.runAll();
+    f.selectName("app");
+    f.project.expandSelected();
+    bool reading = false;
+    SUBCASE("")
+    {
+        f.runAll();
+    }
+    SUBCASE("while something in it is being read")
+    {
+        reading = true;
+    }
+    f.selectName("src");
+    f.project.renameSelected();
+    f.project.finishNaming("Bin");
+    if (reading)
+    {
+        std::swap(f.jobs[0], f.jobs[1]); // the read comes too late
+    }
+    f.runAll();
+    CHECK(f.show() == "Bin/* -app/ --x.h -main.cpp Docs/ empty/ .gitignore A.txt b.txt c.txt");
+    CHECK(f.told == "src>Bin");
+    CHECK(f.failures.empty());
+    f.project.renameSelected();
+    f.project.finishNaming("Docs");
+    f.runAll();
+    CHECK(f.failures == "'Docs' already exists");
+    f.project.finishNaming("Bin"); // as it was
+    CHECK(f.jobs.empty());
+    CHECK(!f.project.tree()->named());
+}
+
+TEST_CASE("project: renaming a folder with a click elsewhere")
+{
+    Fixture f;
+    f.project.open(f.folder);
+    f.runAll();
+    f.selectName("src");
+    f.project.expandSelected();
+    f.runAll();
+    f.project.renameSelected();
+    f.project.leaveNaming("Bin");
+    f.selectName("b.txt");
+    f.runAll();
+    CHECK(f.show() == "Bin/ -app/ -main.cpp Docs/ empty/ .gitignore A.txt b.txt* c.txt"); // still expanded
+    CHECK(f.told == "src>Bin");
+    CHECK(f.failures.empty());
+}
+
+TEST_CASE("project: names that can't be used")
+{
+    for (const char* name : {"a", ".b", "con", "a:b", "x. ", "\xc3\xa4"})
+    {
+        CHECK(!nameProblem(name, false));
+    }
+    for (const char* name : {".", "..", "a/b", "a\nb"})
+    {
+        CHECK(nameProblem(name, false));
+        CHECK(nameProblem(name, true));
+    }
+    for (const char* name : {"con", "Nul.txt", "COM1", "lpt9.a.b", "a:b", "a\\b", "x.", "x ", "what?"})
+    {
+        CAPTURE(name);
+        CHECK(nameProblem(name, true));
+    }
+    for (const char* name : {"a", ".b", "console", "com0", "com10", "a.con", "\xc3\xa4"})
+    {
+        CAPTURE(name);
+        CHECK(!nameProblem(name, true));
     }
 }

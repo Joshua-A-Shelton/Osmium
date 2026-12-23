@@ -110,6 +110,8 @@ public:
     // --- Events and commands ---
     void handleEvent(const platform::Event& event);
     void runCommand(std::string_view name);
+    // Opens a menu there, for the widget that has the focus.
+    void openContextMenu(const editor::Menu& contents, float x, float y);
 
     // --- A tab dragged between windows (CarriedTab.h) ---
     // Has the system carry this window, from a drag of its tab that began in
@@ -154,7 +156,9 @@ private:
     void cancelSequence();
     void showPalette();
     void openMenu(size_t index);
+    void showMenu(std::vector<editor::MenuRow> rows, const ui::Rect& anchor);
     void closeMenu();
+    editor::TextField* focusedField() const; // the palette's or a panel's, or null
     void updateFrame();
     void showCaret(bool on);
     bool caretBlinks() const;

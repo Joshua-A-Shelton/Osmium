@@ -258,3 +258,33 @@ TEST_CASE("file: in a folder that takes no new files, an existing file is writte
     CHECK(endsWith(created.error().message, ": " + reason(std::errc::permission_denied)));
 }
 #endif
+
+TEST_CASE("file: creating and renaming never overwrite")
+{
+    std::filesystem::path folder = std::filesystem::temp_directory_path() / "osmium-create-test";
+    std::filesystem::remove_all(folder);
+    CHECK(osmium::createFolder(folder));
+    CHECK(osmium::createFolder(folder).error().message == "'osmium-create-test' already exists");
+    CHECK(osmium::createFile(folder / "a"));
+    CHECK(osmium::writeFile(folder / "a", std::vector<std::string_view>{"text"}));
+    CHECK(osmium::createFile(folder / "a").error().message == "'a' already exists");
+    CHECK(osmium::createFolder(folder / "a").error().message == "'a' already exists");
+    CHECK(!osmium::createFile(folder / "none" / "a"));
+    CHECK(osmium::createFile(folder / "b"));
+    CHECK(osmium::renamePath(folder / "b", folder / "a").error().message == "'a' already exists");
+    CHECK(std::filesystem::file_size(folder / "a") == 4);
+    CHECK(osmium::renamePath(folder / "a", folder / "A")); // only the case
+    CHECK(osmium::renamePath(folder / "A", folder / "c"));
+    CHECK(std::filesystem::file_size(folder / "c") == 4);
+    CHECK(!osmium::renamePath(folder / "a", folder / "d"));
+    CHECK(osmium::deletePath(folder));
+    CHECK(!std::filesystem::exists(folder));
+}
+
+TEST_CASE("file: whether a path is within a folder")
+{
+    CHECK(osmium::isWithin("/a/b/c", "/a/b"));
+    CHECK(osmium::isWithin("/a/b", "/a/b"));
+    CHECK(!osmium::isWithin("/a/bc", "/a/b"));
+    CHECK(!osmium::isWithin("/a", "/a/b"));
+}

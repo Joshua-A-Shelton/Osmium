@@ -12,7 +12,7 @@ namespace osmium::editor {
 namespace {
 
 constexpr std::string_view fileMenu[] = {
-    "file.open", "project.open", "", "file.save", "file.saveAs", "", "settings.edit", "theme.edit", "", "file.close", "window.close",
+    "file.open", "project.open", "", "files.newFile", "files.newFolder", "", "file.save", "file.saveAs", "", "settings.edit", "theme.edit", "", "file.close", "window.close",
 };
 constexpr std::string_view editMenu[] = {
     "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all",
@@ -28,6 +28,11 @@ constexpr std::string_view goMenu[] = {
 constexpr std::string_view helpMenu[] = {
     "keys.edit",
 };
+
+constexpr std::string_view topFolderCommands[] = {"files.newFile", "files.newFolder"};
+constexpr std::string_view fileTreeCommands[] = {"files.newFile", "files.newFolder", "", "files.rename", "files.delete"};
+constexpr Menu topFolderMenu = {"Files", topFolderCommands};
+constexpr Menu fileMenuInTree = {"Files", fileTreeCommands};
 
 constexpr Menu mainMenu[] = {
     {"File", fileMenu}, {"Edit", editMenu}, {"View", viewMenu}, {"Go", goMenu}, {"Help", helpMenu},
@@ -58,6 +63,11 @@ std::vector<WindowButton> readButtons(std::string_view names)
 std::span<const Menu> menus()
 {
     return mainMenu;
+}
+
+const Menu& fileTreeMenu(bool topmost)
+{
+    return topmost ? topFolderMenu : fileMenuInTree;
 }
 
 std::vector<MenuRow> menuRows(const Menu& menu, const ui::Keymap& keymap, std::span<const std::string_view> contexts)

@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace osmium::editor {
 
@@ -27,12 +28,19 @@ struct TextFieldStyle
 class TextField : public ui::Widget
 {
 public:
-    // `hint` is shown while the field is empty.
-    TextField(TextPainter& painter, const Theme& theme, std::string hint, TextFieldStyle style = {});
+    // `hint` is shown while the field is empty. `text` is what's in it at
+    // first; undo doesn't go back further.
+    TextField(TextPainter& painter, const Theme& theme, std::string hint, TextFieldStyle style = {},
+              std::string_view text = {});
 
     std::string text() const
     {
         return buffer.text().text();
+    }
+    void select(size_t start, size_t end) // the caret goes to the end
+    {
+        state.setSelection(start, end);
+        requestRedraw();
     }
     // Called after the text or the caret changed.
     void setOnChanged(std::function<void()> callback)

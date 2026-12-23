@@ -618,3 +618,67 @@ TEST_CASE("session: a file that's opened by a link")
     CHECK(f.text() == "new");
 }
 #endif
+
+TEST_CASE("session: open files follow when they or their folder are renamed")
+{
+    Fixture f;
+    std::filesystem::create_directory(f.file("in"));
+    std::ofstream(f.folder / "in" / "x", std::ios::binary) << "X";
+    f.session.open(f.folder / "in" / "x");
+    f.runAll();
+    f.type("1");
+    auto rename = [&] {
+        return [&]() -> std::function<void()> {
+            CHECK(osmium::renamePath(f.file("in"), f.file("out")));
+            return [&] { f.session.renamed(f.file("in"), f.file("out")); };
+        };
+    };
+    SUBCASE("with a save before, and one during it")
+    {
+        f.save();
+        f.session.changeOnDisk(rename());
+        CHECK(f.jobs.size() == 1); // it waits
+        f.runJob();
+        REQUIRE(f.jobs.size() == 1);
+        f.type("2");
+        f.save();
+        CHECK(f.jobs.size() == 1); // now the save does
+        f.runAll();
+        CHECK(!std::filesystem::exists(f.file("in")));
+        CHECK(f.onDisk("out/x") == "12X");
+    }
+    SUBCASE("while it's being looked at")
+    {
+        std::vector<std::filesystem::path> folders = {f.folder / "in"};
+        f.session.foldersChanged(folders);
+        f.session.changeOnDisk(rename());
+        std::swap(f.jobs[0], f.jobs[1]); // it won't be there
+        f.runAll();
+        CHECK(!f.session.message());
+        CHECK(f.buffer().hasEdits());
+        f.save();
+        f.runAll();
+        CHECK(f.onDisk("out/x") == "1X");
+    }
+    CHECK(f.buffer().path() == f.folder / "out" / "x");
+    CHECK(!f.buffer().modified());
+    CHECK(f.askedOverwrite == 0);
+}
+
+TEST_CASE("session: files that are deleted here are closed, unless they have edits")
+{
+    Fixture f;
+    f.load("ab");
+    f.type("1");
+    f.load("c");
+    f.workspace.split(Side::Right); // another tab on c
+    f.session.changeOnDisk([&]() -> std::function<void()> {
+        CHECK(osmium::deletePath(f.folder));
+        return [&] { f.workspace.closeDeleted(f.folder); };
+    });
+    f.runAll();
+    CHECK(f.tabs() == "b");
+    CHECK(f.workspace.panes().size() == 1);
+    CHECK(f.buffer().modified());
+    CHECK(f.session.files().size() == 1);
+}

@@ -141,6 +141,12 @@ public:
     std::vector<std::filesystem::path> foldersToWatch() const;
     // Something changed in these folders: looks at the files in them.
     void foldersChanged(std::span<const std::filesystem::path> folders);
+    // For renaming and deleting files, which may be open: runs the job when no
+    // save is running, and starts none until what it returned has run. So a
+    // save can't bring a file back at its old path.
+    void changeOnDisk(Job job);
+    // In such a job, a file or folder was renamed: open files follow.
+    void renamed(const std::filesystem::path& from, const std::filesystem::path& to);
 
     // Calls `proceed` once running saves of a file are done and its changes
     // are saved or discarded: it can be closed then. Not at all if the
@@ -213,6 +219,7 @@ private:
     void saveFinished(const Result<SaveResult>& written);
     void saveConflicts(SaveRequest request);
     void dropDeparturesWith(uint64_t number); // they needed it saved
+    void startNextChange();
     void check(File& file); // whether another program changed it
     static CheckResult look(const std::filesystem::path& path, const File::OnDisk& known, size_t columns);
     void checked(uint64_t number, uint64_t version, const CheckResult& found);
@@ -231,7 +238,9 @@ private:
     // Saves run one at a time, in the order asked for (two writers could
     // finish out of order). Each has its own snapshot, so later edits don't
     // change what it writes.
-    std::deque<SaveRequest> saves; // the first is being written
+    std::deque<SaveRequest> saves; // the first is being written, unless `changing`
+    std::deque<Job> changes;       // that wait for the saves
+    bool changing = false;         // one is running
     std::vector<Departure> departures;
 };
 

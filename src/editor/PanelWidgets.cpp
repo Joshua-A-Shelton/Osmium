@@ -14,13 +14,13 @@ std::string_view panelTitle(PanelKind panel)
     return {};
 }
 
-void PanelWidgets::add(PanelKind panel, std::unique_ptr<ui::Widget> widget)
+void PanelWidgets::add(PanelKind panel, std::unique_ptr<Panel> widget)
 {
-    ui::Widget* pointer = widget.get();
+    Panel* pointer = widget.get();
     entries[panel] = {pointer, std::move(widget)};
 }
 
-ui::Widget& PanelWidgets::widget(PanelKind panel) const
+Panel& PanelWidgets::widget(PanelKind panel) const
 {
     return *entries.find(panel)->second.widget;
 }

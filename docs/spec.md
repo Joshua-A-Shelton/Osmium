@@ -1181,9 +1181,9 @@ off panels other than files, and dragging tabs to or from other programs.
 
 ### 10.6 Folders and panels
 
-Milestone 4's first slice. **Decided** by the owner (2026-12-22). Its first
-three steps, panels with the file tree, `.gitignore`, and changes on disk, are
-built (2026-12-22).
+Milestone 4's first slice. **Decided** by the owner (2026-12-22). Its four
+steps are built (2026-12-22): panels with the file tree, `.gitignore`, changes
+on disk, and creating, renaming and deleting.
 
 #### Panels
 
@@ -1309,6 +1309,50 @@ How that's built:
 - Changes made by other computers on a network drive may go unnoticed until
   the file is saved.
 
+#### Creating, renaming, deleting
+
+- **Decided:** a name is typed **in the row itself**, which becomes a text
+  field. Enter uses the name, and so does a click elsewhere; Escape leaves
+  it as it was. After Enter, a name that's taken is refused, and the field
+  stays. After a click it's gone, and the status line says what was wrong.
+- **Decided:** started with keys while the tree has the focus (Ctrl+N new
+  file, Ctrl+Shift+N new folder, F2 rename, Delete), from a **right-click
+  menu**, or from the command palette. The File menu has the first two.
+- **Decided: deleting moves to the system's trash without asking**, and the
+  status line says so. Where there's no trash (some network drives), it asks
+  before deleting for good.
+- **Decided:** on Linux the trash is **our own code**, after the
+  freedesktop.org specification. On Windows the system does it
+  (`IFileOperation`; that needs ole32 and shell32, which are parts of
+  Windows).
+- **Decided:** open files follow when they or their folder are renamed. When
+  they're deleted, those without edits are closed; the others stay open,
+  unsaved.
+- A new one goes in the selected folder, or next to the selected file. A new
+  file is opened, except after a click elsewhere, as that's where the user
+  wants to be. The opened folder itself can't be renamed or deleted here.
+- Given while something else has the focus, "Move to Trash" only goes to the
+  tree: what's selected there may not have been in sight.
+
+How that's built:
+
+- The `FileTree` knows which row is being named; a new file's is an extra
+  one, right below its folder's, until it exists. The `FileTreeView` puts a
+  `TextField` in it. If another program deletes what's being named, it ends.
+- The `Project` does it on a worker, and then reads the folder again.
+- **Renaming and deleting take turns with saves**, in the `FileSession`: they
+  wait for running ones, and new ones wait for them. Otherwise a save could
+  bring a file back at its old path.
+- Nothing is ever overwritten: the system is asked to rename only if the new
+  name is free, in one step (`renameat2`, `MoveFileExW`).
+- On Linux, files on the home folder's drive go to the trash there, and
+  others to the one at the top of their drive. Nothing is copied: if a file
+  can't be moved there, that counts as having no trash.
+- On Windows, a file that doesn't fit in the Recycle Bin would be deleted for
+  good without a word. So Osmium listens in, and stops it to ask first.
+- Names Windows can't have, or takes for something else ("NUL", "a:b", a dot
+  at the end), are refused there.
+
 #### Order of work
 
 **Decided:** in steps, each with its own walkthrough. The first of the
@@ -1318,7 +1362,8 @@ three agreed on is split here, as docking makes it larger.
    opening files, docking. *(Built 2026-12-22.)*
 2. **`.gitignore`**, with the dimming. *(Built 2026-12-22.)*
 3. **Changes on disk**, in the tree and in open files. *(Built 2026-12-22.)*
-4. **Creating, renaming, and deleting** to the system's trash.
+4. **Creating, renaming, and deleting** to the system's trash. *(Built
+   2026-12-22.)*
 
 The rest of milestone 4 follows in this order (**decided**): quick open,
 find in a file, find in files, session restore with recent folders and

@@ -47,8 +47,10 @@ public:
     // one pane; or never (null). `area` is what counts as being on them when
     // a tab is dropped.
     void setTitleTabs(TabBar* tabs, const ui::Widget* area);
-    // What the window's focused pane shows: it should have the keyboard.
+    // What the window's focused pane shows, or a panel's field: it should
+    // have the keyboard.
     ui::Widget& focusedContent() const;
+    TextField* focusedField() const; // a panel's, or null
     TextView* focusedText() const; // the same, or null if it's a panel
 
     // For every pane's view, those made later included.

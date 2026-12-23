@@ -1,5 +1,6 @@
 #include "core/File.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
@@ -9,6 +10,10 @@
 #include <system_error>
 
 #if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
 #include <io.h>
 #else
 #include <fcntl.h>
@@ -385,6 +390,88 @@ Result<void> writeFile(const std::filesystem::path& path, std::span<const std::s
         }
     }
     return writeInPlace(target, pieces);
+}
+
+// --- Creating, renaming, deleting -----------------------------------------------
+
+namespace {
+
+Error alreadyThere(const std::filesystem::path& path)
+{
+    return Error{ErrorCode::FileSystem, std::format("'{}' already exists", pathText(path.filename()))};
+}
+
+} // namespace
+
+Result<void> createFile(const std::filesystem::path& path)
+{
+    errno = 0;
+    OpenFile file{openForWriting(path, true)};
+    if (!file.file)
+    {
+        return std::unexpected(errno == EEXIST ? alreadyThere(path) : writeError("create", path, errno));
+    }
+    return {};
+}
+
+Result<void> createFolder(const std::filesystem::path& path)
+{
+    std::error_code error;
+    if (std::filesystem::create_directory(path, error))
+    {
+        return {};
+    }
+    // Without an error, it's a folder that was there already.
+    bool exists = !error || error == std::errc::file_exists;
+    return std::unexpected(exists ? alreadyThere(path) : writeError("create", path, error));
+}
+
+Result<void> renamePath(const std::filesystem::path& from, const std::filesystem::path& to)
+{
+#if defined(_WIN32)
+    // Unlike std::filesystem::rename, it doesn't replace what's there. A
+    // change of case only is fine.
+    if (MoveFileExW(from.c_str(), to.c_str(), 0))
+    {
+        return {};
+    }
+    std::error_code error(static_cast<int>(GetLastError()), std::system_category());
+    bool exists = error.value() == ERROR_ALREADY_EXISTS || error.value() == ERROR_FILE_EXISTS;
+#else
+    if (renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0)
+    {
+        return {};
+    }
+    std::error_code error(errno, std::generic_category());
+    bool exists = error == std::errc::file_exists;
+    if (error == std::errc::invalid_argument || error == std::errc::function_not_supported)
+    {
+        // Some file systems can't do both in one step.
+        std::error_code ignored;
+        exists = std::filesystem::exists(std::filesystem::symlink_status(to, ignored));
+        if (!exists)
+        {
+            std::filesystem::rename(from, to, error);
+        }
+    }
+    if (!exists && !error)
+    {
+        return {};
+    }
+#endif
+    return std::unexpected(exists ? alreadyThere(to) : writeError("rename", from, error));
+}
+
+Result<void> deletePath(const std::filesystem::path& path)
+{
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+    return error ? Result<void>(std::unexpected(writeError("delete", path, error))) : Result<void>();
+}
+
+bool isWithin(const std::filesystem::path& path, const std::filesystem::path& folder)
+{
+    return std::ranges::mismatch(folder, path).in1 == folder.end();
 }
 
 } // namespace osmium

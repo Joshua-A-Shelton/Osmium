@@ -100,8 +100,30 @@ public:
     bool setContents(Node& node, const Contents& contents);
     void readFailed(Node& node); // it's collapsed; expanding it tries again
 
+    // --- Naming ---
+    // One row may be having its name typed: a file or folder that's there, or
+    // a new one, which gets a row of its own just below its folder's. It's
+    // selected meanwhile. It ends by itself if the row goes: if another
+    // program deletes the file, say.
+    void nameNew(Node& folder, bool isFolder); // the folder must be expanded
+    void rename(Node& node);
+    const Node* named() const // null if there's none
+    {
+        return namedNode;
+    }
+    bool isNamingNew() const
+    {
+        return namedNode && namedNode == newNode.get();
+    }
+    void endNaming(); // as it was before
+    // It has this name now, on disk too. Its place among the others is
+    // right once the folder has been read again.
+    void nameGiven(const std::filesystem::path& name);
+
     // How far the view is scrolled down, in rows. Kept here, set by the view.
     double scroll = 0;
+    // The view is to scroll to the selected row, and to clear this.
+    bool reveal = false;
 
 private:
     void updateRows();
@@ -111,6 +133,8 @@ private:
     Node root;
     std::vector<Row> rowList;
     size_t selectedRow = 0;
+    Node* namedNode = nullptr;
+    std::unique_ptr<Node> newNode; // while it's being named; not among its parent's children
 };
 
 } // namespace osmium::project

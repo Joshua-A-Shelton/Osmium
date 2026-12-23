@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <format>
 #include <string_view>
+#include <vector>
 #include <system_error>
 #include <utility>
 
@@ -115,6 +116,8 @@ void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load,
         fileList.back()->buffer.setTabWidth(tabWidth); // it may have changed meanwhile
         file = fileList.back().get();
         host.opened(file->number);
+        host.watch();
+        check(*file); // from when it was read until now, nobody watched
     }
     if (load == latestLoad)
     {
@@ -155,7 +158,9 @@ void FileSession::saveAs(uint64_t number, const std::filesystem::path& path)
 
 void FileSession::queueSave(File& file, const std::filesystem::path& path)
 {
-    SaveRequest request{file.buffer.snapshotForSave(path), file.number};
+    // To another path, it's been decided already what happens to a file there.
+    bool overwrite = path != file.buffer.path();
+    SaveRequest request{file.buffer.snapshotForSave(path), file.number, overwrite};
     // One still waiting its turn, for the same file: only the newer text
     // needs writing.
     if (saves.size() > 1 && saves.back().number == file.number && saves.back().snapshot.path == request.snapshot.path)
@@ -172,31 +177,80 @@ void FileSession::queueSave(File& file, const std::filesystem::path& path)
 
 void FileSession::writeNextSave()
 {
-    const Buffer::SaveSnapshot& next = saves.front().snapshot;
-    showMessage(std::format("Saving {}…", pathText(next.path.filename())));
-    host.runInBackground([this, snapshot = next]() -> std::function<void()> {
-        // On a worker: the snapshot's nodes never change, so reading them
-        // here while the main thread edits is safe (spec §7).
-        std::vector<std::string_view> chunks = snapshot.text.chunks(0, snapshot.text.size());
-        Result<void> written = writeFile(snapshot.path, chunks);
+    const SaveRequest& next = saves.front();
+    showMessage(std::format("Saving {}…", pathText(next.snapshot.path.filename())));
+    // What should be there. Only now, as a save before this one changes it.
+    std::optional<File::OnDisk> expected;
+    File* file = find(next.number);
+    if (file && !next.overwrite)
+    {
+        expected = file->onDisk;
+    }
+    host.runInBackground([this, request = next, expected]() -> std::function<void()> {
+        // On a worker: the texts' nodes never change, so reading them here
+        // while the main thread edits is safe (spec §7).
+        Result<SaveResult> written = write(request, expected);
         return [this, written] { saveFinished(written); };
     });
 }
 
-void FileSession::saveFinished(const Result<void>& written)
+Result<FileSession::SaveResult> FileSession::write(const SaveRequest& request,
+                                                   const std::optional<File::OnDisk>& expected)
+{
+    const std::filesystem::path& path = request.snapshot.path;
+    if (expected)
+    {
+        std::optional<FileStamp> stamp = fileStamp(path);
+        if (stamp && stamp->exists && *stamp != expected->stamp)
+        {
+            // Written since, but perhaps with the same text.
+            Result<std::vector<std::byte>> bytes = readFile(path);
+            if (!bytes)
+            {
+                return std::unexpected(bytes.error());
+            }
+            std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+            if (text != expected->text.text() && text != request.snapshot.text.text())
+            {
+                return SaveResult{.conflict = true, .stamp = {}, .realPath = {}};
+            }
+        }
+    }
+    std::vector<std::string_view> chunks = request.snapshot.text.chunks(0, request.snapshot.text.size());
+    if (Result<void> written = writeFile(path, chunks); !written)
+    {
+        return std::unexpected(written.error());
+    }
+    std::error_code error;
+    return SaveResult{.conflict = false,
+                      .stamp = fileStamp(path).value_or(FileStamp{}),
+                      .realPath = std::filesystem::canonical(path, error)};
+}
+
+void FileSession::saveFinished(const Result<SaveResult>& written)
 {
     SaveRequest done = std::move(saves.front());
     saves.pop_front();
-    if (!saves.empty())
+    if (written && written->conflict)
     {
-        writeNextSave();
+        saveConflicts(std::move(done));
+        return;
     }
     if (written)
     {
         if (File* file = find(done.number))
         {
             file->buffer.markSaved(done.snapshot);
+            file->onDisk = {done.snapshot.text, written->stamp, written->realPath, file->onDisk.version + 1};
+            host.watch();
         }
+    }
+    if (!saves.empty())
+    {
+        writeNextSave();
+    }
+    if (written)
+    {
         if (saves.empty())
         {
             showMessage(std::format("Saved {}", pathText(done.snapshot.path.filename())));
@@ -206,12 +260,196 @@ void FileSession::saveFinished(const Result<void>& written)
     }
     else
     {
-        // Not saved: don't go on to close it, or to quit.
-        std::erase_if(departures, [&](const Departure& d) { return std::ranges::contains(d.which(), done.number); });
+        dropDeparturesWith(done.number); // don't go on to close it, or to quit
         logError("{}", written.error().message);
         showMessage(sentence(written.error().message), true);
     }
+    if (File* file = find(done.number))
+    {
+        check(*file); // that was put off meanwhile
+    }
     continueDepartures();
+}
+
+void FileSession::saveConflicts(SaveRequest request)
+{
+    File* file = find(request.number);
+    std::string name = pathText(request.snapshot.path.filename());
+    bool overwrite = false;
+    if (file && file->buffer.hasEdits())
+    {
+        file->buffer.setDiskMatches(false);
+        host.changed();
+        host.show(file->number);
+        overwrite = host.askOverwrite(request.snapshot.path);
+    }
+    if (overwrite)
+    {
+        request.overwrite = true;
+        saves.push_front(std::move(request));
+        writeNextSave();
+        return;
+    }
+    // Those still waiting were asked for before the answer.
+    std::erase_if(saves, [&](const SaveRequest& save) { return save.number == request.number; });
+    dropDeparturesWith(request.number);
+    if (!saves.empty())
+    {
+        writeNextSave();
+    }
+    showMessage(std::format("Not saved: {} was changed by another program", name), true);
+    if (file)
+    {
+        check(*file); // without edits, this takes over what's there
+    }
+    continueDepartures();
+}
+
+void FileSession::dropDeparturesWith(uint64_t number)
+{
+    std::erase_if(departures, [&](const Departure& d) { return std::ranges::contains(d.which(), number); });
+}
+
+// --- Changes on disk ------------------------------------------------------------
+
+std::vector<std::filesystem::path> FileSession::foldersToWatch() const
+{
+    std::vector<std::filesystem::path> folders;
+    for (const std::unique_ptr<File>& file : fileList)
+    {
+        for (const std::filesystem::path& path : {file->buffer.path(), file->onDisk.realPath})
+        {
+            if (!path.empty() && !std::ranges::contains(folders, path.parent_path()))
+            {
+                folders.push_back(path.parent_path());
+            }
+        }
+    }
+    return folders;
+}
+
+void FileSession::foldersChanged(std::span<const std::filesystem::path> folders)
+{
+    for (const std::unique_ptr<File>& file : fileList)
+    {
+        // One that's gone may be back, in a folder that's new itself.
+        if (!file->onDisk.stamp.exists || std::ranges::contains(folders, file->buffer.path().parent_path()) ||
+            std::ranges::contains(folders, file->onDisk.realPath.parent_path()))
+        {
+            check(*file);
+        }
+    }
+}
+
+void FileSession::check(File& file)
+{
+    if (file.checking)
+    {
+        file.checkAgain = true;
+        return;
+    }
+    if (lastSaveOf(file.number))
+    {
+        return; // once it's saved
+    }
+    file.checking = true;
+    host.runInBackground(
+        [this, path = file.buffer.path(), known = file.onDisk, number = file.number, columns = tabWidth]() -> std::function<void()> {
+            CheckResult found = look(path, known, columns);
+            return [this, number, version = known.version, found = std::move(found)] { checked(number, version, found); };
+        });
+}
+
+FileSession::CheckResult FileSession::look(const std::filesystem::path& path, const File::OnDisk& known, size_t columns)
+{
+    using Kind = CheckResult::Kind;
+    CheckResult result;
+    std::optional<FileStamp> stamp = fileStamp(path);
+    if (!stamp)
+    {
+        return result;
+    }
+    result.stamp = *stamp;
+    if (!stamp->exists || *stamp == known.stamp)
+    {
+        result.kind = stamp->exists ? Kind::Same : Kind::Gone;
+        return result;
+    }
+    Result<Document> loaded = loadDocument(path, columns);
+    if (!loaded)
+    {
+        return result;
+    }
+    result.document = std::move(*loaded);
+    result.stamp = result.document.stamp;
+    result.changes = differences(known.text.text(), result.document.text.text());
+    result.kind = result.changes.empty() ? Kind::Same : Kind::Changed;
+    return result;
+}
+
+void FileSession::checked(uint64_t number, uint64_t version, const CheckResult& found)
+{
+    File* file = find(number);
+    if (!file)
+    {
+        return;
+    }
+    file->checking = false;
+    bool again = std::exchange(file->checkAgain, false);
+    if (file->onDisk.version != version || lastSaveOf(number))
+    {
+        check(*file); // it was saved meanwhile, or is about to be
+        return;
+    }
+    using Kind = CheckResult::Kind;
+    Buffer& buffer = file->buffer;
+    std::string name = pathText(buffer.path().filename());
+    bool wasGone = !file->onDisk.stamp.exists;
+    bool wasMatching = buffer.setDiskMatches(false);
+    switch (found.kind)
+    {
+    case Kind::Unknown:
+        buffer.setDiskMatches(wasMatching);
+        break;
+    case Kind::Same:
+        file->onDisk.stamp = found.stamp;
+        buffer.setDiskMatches(true);
+        if (!wasMatching)
+        {
+            host.changed(); // it's as it was again
+        }
+        break;
+    case Kind::Gone:
+        file->onDisk.stamp = found.stamp;
+        if (!wasGone)
+        {
+            showMessage(std::format("{} was deleted; it's still open here", name));
+        }
+        break;
+    case Kind::Changed:
+        if (!buffer.hasEdits())
+        {
+            buffer.reload(found.changes);
+            // Shares what it can with the buffer, unlike the one just read.
+            file->onDisk = {buffer.text(), found.stamp, found.document.realPath, version + 1};
+            host.watch();
+            host.changed();
+        }
+        else
+        {
+            // Not taken as what's on disk: the edits aren't based on it.
+            file->onDisk.stamp.exists = true;
+            if (wasMatching || wasGone) // said once, even if it goes on changing
+            {
+                showMessage(std::format("{} was changed by another program; saving will ask first", name));
+            }
+        }
+        break;
+    }
+    if (again)
+    {
+        check(*file);
+    }
 }
 
 // --- Closing and quitting -----------------------------------------------------
@@ -219,6 +457,7 @@ void FileSession::saveFinished(const Result<void>& written)
 void FileSession::close(uint64_t number)
 {
     std::erase_if(fileList, [&](const std::unique_ptr<File>& file) { return file->number == number; });
+    host.watch();
     host.changed();
 }
 

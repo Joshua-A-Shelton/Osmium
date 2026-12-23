@@ -20,6 +20,7 @@
 #include "editor/UserFiles.h"
 #include "editor/Workspace.h"
 #include "platform/Platform.h"
+#include "project/FolderWatcher.h"
 #include "project/Project.h"
 #include "render/Renderer.h"
 #include "text/Font.h"
@@ -122,6 +123,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::vector<std::unique_ptr<AppWindow>> windows; // the main one first
     std::function<void(const std::filesystem::path&)> reloadUserFile; // these are set below
     std::function<void()> changed;
+    std::function<void()> watchFolders;
     auto refreshWindows = [&] {
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
@@ -147,7 +149,17 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                            : choice == 1 ? editor::UnsavedChoice::Discard
                                          : editor::UnsavedChoice::Cancel;
                 },
+            .askOverwrite =
+                [&](const std::filesystem::path& path) {
+                    std::array<std::string, 2> buttons = {"Overwrite", "Cancel"};
+                    return platform::showMessageBox(
+                               focusedWindow().window(), "Changed on disk",
+                               std::format("{} was changed by another program. Overwrite it with your version?",
+                                           pathText(path.filename())),
+                               buttons, 1, 1) == 0;
+                },
             .saved = [&](const std::filesystem::path& path) { reloadUserFile(path); },
+            .watch = [&] { watchFolders(); },
             .activeChanged = [&] { changed(); },
             .changed = refreshWindows,
         },
@@ -174,8 +186,37 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .runInBackground = runInBackground,
         .changed = [&] { panels.widget(PanelKind::Files).requestRedraw(); },
         .failed = [&](const std::string& message) { session.showMessage(sentence(message), true); },
+        .watch = [&] { watchFolders(); },
         .userIgnoreFile = platform::gitIgnoreFile(),
     });
+
+    // Changes on disk, in the expanded folders and those of open files. The
+    // watcher reports on its own thread. Without one, everything else works.
+    Result<std::unique_ptr<project::FolderWatcher>> watcher =
+        project::FolderWatcher::create([&](std::vector<project::FolderChange> changes) {
+            platform::postToMainThread([&, changes = std::move(changes)] {
+                watchFolders(); // first, as one may have been deleted and made again
+                project.foldersChanged(changes);
+                std::vector<std::filesystem::path> folders;
+                for (const project::FolderChange& change : changes)
+                {
+                    folders.push_back(change.folder);
+                }
+                session.foldersChanged(folders);
+            });
+        });
+    if (!watcher)
+    {
+        logWarning("{}", watcher.error().message);
+    }
+    watchFolders = [&] {
+        if (watcher)
+        {
+            std::vector<std::filesystem::path> folders = project.foldersToWatch();
+            std::ranges::move(session.foldersToWatch(), std::back_inserter(folders));
+            (*watcher)->setFolders(folders, project.tree() ? project.tree()->folder() : std::filesystem::path());
+        }
+    };
     auto openFolder = [&](const std::filesystem::path& path) {
         std::filesystem::path folder = cleanPath(path);
         auto show = [&, folder] {

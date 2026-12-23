@@ -23,10 +23,57 @@ void Project::open(const std::filesystem::path& folder)
 
 void Project::expand(FileTree::Node& node)
 {
-    if (!fileTree->expand(node))
+    if (fileTree->expand(node))
     {
+        // Also if it's known: while it was collapsed, nobody watched it.
+        host.watch();
+        read(node, true);
+    }
+}
+
+void Project::collapse(FileTree::Node& node)
+{
+    fileTree->collapse(node);
+    host.watch();
+}
+
+std::vector<std::filesystem::path> Project::foldersToWatch() const
+{
+    std::vector<std::filesystem::path> folders;
+    if (fileTree)
+    {
+        for (const FileTree::Row& row : fileTree->rows())
+        {
+            if (row.node->expanded)
+            {
+                folders.push_back(fileTree->pathOf(*row.node));
+            }
+        }
+    }
+    return folders;
+}
+
+void Project::foldersChanged(std::span<const FolderChange> changes)
+{
+    for (const FolderChange& change : changes)
+    {
+        FileTree::Node* node = fileTree ? fileTree->find(change.folder) : nullptr;
+        if (node && node->expanded && (change.entries || change.rules))
+        {
+            read(*node, change.rules);
+        }
+    }
+}
+
+void Project::read(FileTree::Node& node, bool rulesChanged)
+{
+    node.rulesChanged |= rulesChanged;
+    if (node.reading != 0)
+    {
+        node.readAgain = true;
         return;
     }
+    node.reading = ++lastRead;
     std::filesystem::path path = fileTree->pathOf(node);
     // What's ignored in it follows from the folder it's in; for the topmost,
     // it has to be found out.
@@ -41,31 +88,56 @@ void Project::expand(FileTree::Node& node)
     {
         findIgnores = [path, userFile = host.userIgnoreFile] { return Ignores::of(path, userFile); };
     }
-    host.runInBackground([this, path, findIgnores]() -> std::function<void()> {
+    host.runInBackground([this, path, findIgnores, number = node.reading]() -> std::function<void()> {
         // On a worker: `this` is only passed along, not used.
         Result<Contents> contents = readFolder(path, findIgnores());
-        return [this, path, contents = std::move(contents)] { folderRead(path, contents); };
+        return [this, path, number, contents = std::move(contents)] { folderRead(path, number, contents); };
     });
 }
 
-void Project::folderRead(const std::filesystem::path& path, const Result<Contents>& contents)
+void Project::folderRead(const std::filesystem::path& path, uint64_t number, const Result<Contents>& contents)
 {
-    // Another project may have been opened meanwhile.
+    // The folder may be gone meanwhile, or another project open.
     FileTree::Node* node = fileTree->find(path);
-    if (!node || node->state != FileTree::Node::State::Reading)
+    if (!node || node->reading != number)
     {
         return;
     }
-    if (contents)
+    node->reading = 0;
+    bool readAgain = std::exchange(node->readAgain, false);
+    bool rulesChanged = std::exchange(node->rulesChanged, false);
+    if (!contents)
     {
-        fileTree->setContents(*node, *contents);
-    }
-    else
-    {
+        // One that was there before has been deleted: the folder it's in is
+        // about to say so.
+        bool isNews = !node->isRead || !node->parent;
         fileTree->readFailed(*node);
-        host.failed(contents.error().message);
+        host.watch();
+        if (isNews)
+        {
+            host.failed(contents.error().message);
+        }
+        notify();
+        return;
     }
-    notify();
+    if (fileTree->setContents(*node, *contents))
+    {
+        notify();
+    }
+    if (readAgain)
+    {
+        // It may be out of date already. Shown all the same, or a folder that
+        // keeps changing would never be.
+        read(*node, rulesChanged);
+        return;
+    }
+    for (const std::unique_ptr<FileTree::Node>& child : node->children)
+    {
+        if (rulesChanged && child->expanded)
+        {
+            read(*child, true);
+        }
+    }
 }
 
 void Project::select(size_t row)
@@ -97,14 +169,14 @@ void Project::expandSelected()
 void Project::collapseSelected()
 {
     FileTree::Node& node = *fileTree->rows()[fileTree->selected()].node;
-    node.expanded ? fileTree->collapse(node) : fileTree->selectParent();
+    node.expanded ? collapse(node) : fileTree->selectParent();
     notify();
 }
 
 void Project::toggle(size_t row)
 {
     FileTree::Node& node = *fileTree->rows()[row].node;
-    node.expanded ? fileTree->collapse(node) : expand(node);
+    node.expanded ? collapse(node) : expand(node);
     notify();
 }
 

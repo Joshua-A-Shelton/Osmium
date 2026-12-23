@@ -5,6 +5,7 @@
 
 #include "buffer/Rope.h"
 #include "core/Error.h"
+#include "core/File.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -31,6 +32,10 @@ struct Document
     // The widest line, in columns (tabs expanded): how far the view may
     // scroll sideways. Measured when the file is loaded.
     size_t widestLine = 0;
+    // Of the file as it was read; and its real path, if it's reached by a
+    // link. For noticing changes to it.
+    FileStamp stamp;
+    std::filesystem::path realPath;
 };
 
 // Reads the file and builds its rope. Slow for large files: call it on a

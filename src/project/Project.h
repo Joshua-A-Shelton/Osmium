@@ -2,19 +2,23 @@
 
 // The folder that's open, if there is one (spec §10.6). There's at most one
 // at a time; opening another replaces it. What's in it is read in the
-// background, a folder at a time as they're expanded.
+// background, a folder at a time as they're expanded, and again when they
+// change.
 //
 // No window and no threads of its own: what it needs from outside comes
 // through Project::Host, as with editor::FileSession. Everything runs on the
 // main thread, except the jobs.
 
 #include "project/FileTree.h"
+#include "project/FolderWatcher.h"
 
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace osmium::project {
 
@@ -31,6 +35,9 @@ public:
         std::function<void(Job)> runInBackground;
         std::function<void()> changed; // anything there is to see
         std::function<void(const std::string& message)> failed;
+        // foldersToWatch() may be different now. Called before they're read,
+        // so that a change in between isn't missed.
+        std::function<void()> watch;
         // The user's own list of what git ignores everywhere. It needn't exist.
         std::filesystem::path userIgnoreFile;
     };
@@ -44,6 +51,11 @@ public:
     {
         return fileTree.get();
     }
+    // --- Changes on disk ---
+    std::vector<std::filesystem::path> foldersToWatch() const; // the expanded ones that can be seen
+    // Something changed in these folders: reads those that matter again.
+    void foldersChanged(std::span<const FolderChange> changes);
+
     // Another number whenever there's something new to see.
     uint64_t version() const
     {
@@ -61,12 +73,18 @@ public:
 
 private:
     void expand(FileTree::Node& node);
-    void folderRead(const std::filesystem::path& path, const Result<Contents>& contents);
+    void collapse(FileTree::Node& node);
+    // Reads a folder, or does so again once it's done, if it's under way.
+    // `rulesChanged`: what's ignored may be different, so what's expanded in
+    // it is read too.
+    void read(FileTree::Node& node, bool rulesChanged);
+    void folderRead(const std::filesystem::path& path, uint64_t number, const Result<Contents>& contents);
     void notify();
 
     Host host;
     std::unique_ptr<FileTree> fileTree;
     uint64_t currentVersion = 0;
+    uint64_t lastRead = 0; // job
 };
 
 } // namespace osmium::project

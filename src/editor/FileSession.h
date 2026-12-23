@@ -9,11 +9,19 @@
 // check made earlier: a save's text is fixed when it's asked for, and
 // unsaved changes are checked at the moment a file would go away.
 //
+// Other programs may change the files too (spec §10.6). The session keeps the
+// text each file had on disk when it was last read or written. If something
+// else is there now, it's taken over quietly, unless there are edits: then
+// nothing is touched, and saving asks first. That's checked just before
+// writing, so it holds even if nobody noticed the change until then.
+//
 // No window and no threads of its own: what it needs from outside comes
 // through FileSession::Host, so tests can stand in for the worker pool and
 // the user. Everything runs on the main thread, except the jobs.
 
+#include "core/File.h"
 #include "editor/Buffer.h"
+#include "editor/TextDiff.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -49,6 +57,9 @@ public:
         // Asks whether to save the changes to this file; blocks for the
         // answer. `show` was called for it, so the user can see it.
         std::function<UnsavedChoice(const std::filesystem::path&)> askUnsaved;
+        // Asks whether to save a file although another program changed it,
+        // which would be lost; otherwise as askUnsaved.
+        std::function<bool(const std::filesystem::path&)> askOverwrite;
         // A file has been loaded, and needs a tab.
         std::function<void(uint64_t number)> opened;
         // This file is the one to look at now: it was opened (again), or
@@ -56,6 +67,8 @@ public:
         std::function<void(uint64_t number)> show;
         // A file was written, by save() or saveAs().
         std::function<void(const std::filesystem::path&)> saved;
+        // foldersToWatch() may be different now.
+        std::function<void()> watch;
         // The files, their names or saved states, or message() changed.
         std::function<void()> changed;
     };
@@ -66,8 +79,20 @@ public:
         uint64_t number;
         Buffer buffer;
 
+        // What's on disk, as far as it's known: the buffer's text without the
+        // edits since.
+        struct OnDisk
+        {
+            buffer::Rope text;
+            FileStamp stamp;
+            std::filesystem::path realPath;
+            uint64_t version = 0; // another one for each
+        } onDisk;
+        bool checking = false; // whether that's still so
+        bool checkAgain = false;
+
         File(uint64_t fileNumber, const Document& document, size_t columns)
-            : number(fileNumber), buffer(document, columns)
+            : number(fileNumber), buffer(document, columns), onDisk{document.text, document.stamp, document.realPath}
         {
         }
     };
@@ -111,6 +136,12 @@ public:
     // file is gone, or the path belongs to another open file.
     void saveAs(uint64_t number, const std::filesystem::path& path);
 
+    // --- Changes on disk ---
+    // The folders of the open files, and of what they link to.
+    std::vector<std::filesystem::path> foldersToWatch() const;
+    // Something changed in these folders: looks at the files in them.
+    void foldersChanged(std::span<const std::filesystem::path> folders);
+
     // Calls `proceed` once running saves of a file are done and its changes
     // are saved or discarded: it can be closed then. Not at all if the
     // question is cancelled or a save fails. Asked again while the first
@@ -132,6 +163,28 @@ private:
     {
         Buffer::SaveSnapshot snapshot;
         uint64_t number; // the file it's of
+        bool overwrite = false; // whatever is there now
+    };
+    struct SaveResult
+    {
+        bool conflict = false; // another program changed the file: not written
+        FileStamp stamp;
+        std::filesystem::path realPath;
+    };
+    // What a look at a file on disk found.
+    struct CheckResult
+    {
+        enum class Kind
+        {
+            Same,
+            Gone,
+            Changed,
+            Unknown, // it can't be read just now
+        };
+        Kind kind = Kind::Unknown;
+        FileStamp stamp;
+        Document document;                // if it changed
+        std::vector<Replacement> changes; // that lead there
     };
     // A close or quit, waiting for its files' changes to be handled.
     struct Departure
@@ -156,7 +209,13 @@ private:
                       size_t columns);
     void queueSave(File& file, const std::filesystem::path& path);
     void writeNextSave();
-    void saveFinished(const Result<void>& written);
+    static Result<SaveResult> write(const SaveRequest& request, const std::optional<File::OnDisk>& expected);
+    void saveFinished(const Result<SaveResult>& written);
+    void saveConflicts(SaveRequest request);
+    void dropDeparturesWith(uint64_t number); // they needed it saved
+    void check(File& file); // whether another program changed it
+    static CheckResult look(const std::filesystem::path& path, const File::OnDisk& known, size_t columns);
+    void checked(uint64_t number, uint64_t version, const CheckResult& found);
     void depart(Departure departure);
     void continueDepartures();
     Handled handleChanges(Departure& departure);

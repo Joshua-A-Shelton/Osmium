@@ -298,6 +298,26 @@ Result<std::vector<std::byte>> readFile(const std::filesystem::path& path)
     return bytes;
 }
 
+std::optional<FileStamp> fileStamp(const std::filesystem::path& path)
+{
+    std::error_code error;
+    std::filesystem::file_status status = std::filesystem::status(path, error);
+    if (status.type() == std::filesystem::file_type::not_found)
+    {
+        return FileStamp{};
+    }
+    if (error || !std::filesystem::is_regular_file(status))
+    {
+        return std::nullopt;
+    }
+    FileStamp stamp{true, std::filesystem::last_write_time(path, error), 0};
+    if (!error)
+    {
+        stamp.size = std::filesystem::file_size(path, error);
+    }
+    return error ? std::nullopt : std::optional(stamp);
+}
+
 Result<void> writeFile(const std::filesystem::path& path, std::span<const std::string_view> pieces)
 {
     std::error_code error;

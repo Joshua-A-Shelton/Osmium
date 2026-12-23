@@ -22,6 +22,8 @@ struct Fixture
     std::deque<FileSession::Job> jobs;
     std::deque<UnsavedChoice> answers; // given in order; running out fails the test
     int asked = 0;
+    bool overwrite = false; // the answer about files changed on disk
+    int askedOverwrite = 0;
     int activeChanges = 0;
     std::string saved; // the names of files saved, in order
     Workspace workspace;
@@ -44,7 +46,13 @@ struct Fixture
                           answers.pop_front();
                           return answer;
                       },
+                  .askOverwrite =
+                      [this](const std::filesystem::path&) {
+                          ++askedOverwrite;
+                          return overwrite;
+                      },
                   .saved = [this](const std::filesystem::path& path) { saved += path.filename().string(); },
+                  .watch = [] {},
                   .activeChanged = [this] { ++activeChanges; },
                   .changed = [] {},
               },

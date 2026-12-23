@@ -98,7 +98,9 @@ public:
         // tab, so the user can see it.
         std::function<void(FileSession::Job)> runInBackground;
         std::function<UnsavedChoice(const std::filesystem::path&)> askUnsaved;
+        std::function<bool(const std::filesystem::path&)> askOverwrite;
         std::function<void(const std::filesystem::path&)> saved;
+        std::function<void()> watch;
         // Another tab is the active one of the focused pane, or none is.
         // Called after `changed`.
         std::function<void()> activeChanged;

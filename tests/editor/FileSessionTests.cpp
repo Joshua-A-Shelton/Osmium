@@ -6,7 +6,9 @@
 
 #include "WorkspaceFixture.h"
 
+#include <chrono>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -348,3 +350,271 @@ TEST_CASE("session: another tab width reaches open files, and one that's still l
     CHECK(f.buffer().tabWidth() == 8);
     CHECK(f.buffer().widestLine() == 9);
 }
+
+namespace {
+
+// Another program writes a file, and the watcher reports its folder.
+void writeOutside(Fixture& f, const char* name, const char* text)
+{
+    std::ofstream(f.file(name), std::ios::binary) << text;
+    // Two writes may come within one tick of the file system's clock.
+    static int seconds = 0;
+    std::filesystem::last_write_time(f.file(name),
+                                     std::filesystem::file_time_type::clock::now() + std::chrono::seconds(++seconds));
+}
+void report(Fixture& f)
+{
+    f.session.foldersChanged({&f.folder, 1});
+    f.runAll();
+}
+
+} // namespace
+
+TEST_CASE("session: a file changed by another program is taken over, if it has no edits")
+{
+    Fixture f;
+    writeOutside(f, "a", "1\n2\n3\n4\n5\n");
+    f.load("a");
+    TextState& state = f.workspace.activeTab()->view()->state;
+    state.setCursor(6, false); // in front of the 4
+    state.scroll.line = 3;
+    writeOutside(f, "a", "0\n1\n2\n3\n4\nfive\n");
+    report(f);
+    CHECK(f.text() == "0\n1\n2\n3\n4\nfive\n");
+    CHECK(!f.buffer().modified());
+    CHECK(!f.session.message());
+    CHECK(state.primaryCursor().head == 8); // still there
+    CHECK(state.scroll.line == 4);
+    // Taken back, it's an unsaved change; and saved, it's not asked about.
+    CHECK(state.undo());
+    CHECK(f.text() == "1\n2\n3\n4\n5\n");
+    CHECK(state.primaryCursor().head == 6);
+    CHECK(f.buffer().modified());
+    f.save();
+    f.runAll();
+    CHECK(f.onDisk("a") == "1\n2\n3\n4\n5\n");
+    CHECK(f.askedOverwrite == 0);
+    // Our own save is reported too.
+    report(f);
+    CHECK(!f.buffer().modified());
+    CHECK(state.redo());
+    CHECK(f.text() == "0\n1\n2\n3\n4\nfive\n");
+}
+
+TEST_CASE("session: a file changed by another program is left alone, if it has edits")
+{
+    Fixture f;
+    f.load("a");
+    f.type("1");
+    writeOutside(f, "a", "other");
+    SUBCASE("noticed at once")
+    {
+        report(f);
+        REQUIRE(f.session.message());
+        CHECK(f.session.message()->text.contains("changed by another program"));
+        f.session.clearMessage();
+        report(f);
+        CHECK(!f.session.message()); // said once
+    }
+    SUBCASE("noticed only when it's saved")
+    {
+    }
+    CHECK(f.text() == "1A");
+    f.save();
+    f.runAll();
+    CHECK(f.askedOverwrite == 1);
+    CHECK(f.onDisk("a") == "other");
+    CHECK(f.buffer().modified());
+    // Without the edits it still isn't what's on disk.
+    f.workspace.activeTab()->view()->state.undo();
+    CHECK(f.buffer().modified());
+    f.workspace.activeTab()->view()->state.redo();
+    f.overwrite = true;
+    f.save();
+    f.runAll();
+    CHECK(f.askedOverwrite == 2);
+    CHECK(f.onDisk("a") == "1A");
+    CHECK(!f.buffer().modified());
+    f.type("2");
+    f.save();
+    f.runAll();
+    CHECK(f.askedOverwrite == 2);
+    CHECK(f.onDisk("a") == "12A");
+}
+
+TEST_CASE("session: the same text written again is no change")
+{
+    Fixture f;
+    f.load("a");
+    f.type("1");
+    writeOutside(f, "a", "A");
+    report(f);
+    CHECK(!f.session.message());
+    // Changed, and changed back.
+    writeOutside(f, "a", "B");
+    report(f);
+    writeOutside(f, "a", "A");
+    report(f);
+    f.workspace.activeTab()->view()->state.undo();
+    CHECK(!f.buffer().modified());
+    f.type("1");
+    f.save();
+    f.runAll();
+    CHECK(f.askedOverwrite == 0);
+    CHECK(f.onDisk("a") == "1A");
+}
+
+TEST_CASE("session: a deleted file stays open, unsaved")
+{
+    Fixture f;
+    f.load("a");
+    std::filesystem::remove(f.file("a"));
+    report(f);
+    CHECK(f.text() == "A");
+    CHECK(f.buffer().modified());
+    REQUIRE(f.session.message());
+    CHECK(f.session.message()->text.contains("deleted"));
+    SUBCASE("saved")
+    {
+        f.save();
+        f.runAll();
+        CHECK(f.onDisk("a") == "A");
+        CHECK(!f.buffer().modified());
+        CHECK(f.askedOverwrite == 0);
+    }
+    SUBCASE("back, with another text")
+    {
+        writeOutside(f, "a", "new");
+        f.session.foldersChanged({}); // its folder may be new, and not known yet
+        f.runAll();
+        CHECK(f.text() == "new");
+        CHECK(!f.buffer().modified());
+    }
+    SUBCASE("closed")
+    {
+        f.answers = {UnsavedChoice::Cancel};
+        f.workspace.closeTab(f.workspace.activeTab()->number);
+        CHECK(f.asked == 1);
+        CHECK(f.tabs() == "a");
+    }
+}
+
+TEST_CASE("session: closing or quitting doesn't overwrite another program's change unasked")
+{
+    Fixture f;
+    f.load("a");
+    f.type("1");
+    writeOutside(f, "a", "other");
+    f.answers = {UnsavedChoice::Save};
+    bool quit = false;
+    f.session.whenAllHandled([&] { quit = true; });
+    SUBCASE("no")
+    {
+        f.runAll();
+        CHECK(!quit);
+        CHECK(f.onDisk("a") == "other");
+    }
+    SUBCASE("yes")
+    {
+        f.overwrite = true;
+        f.runAll();
+        CHECK(quit);
+        CHECK(f.onDisk("a") == "1A");
+    }
+    CHECK(f.askedOverwrite == 1);
+}
+
+TEST_CASE("session: a file changes on disk while it's being looked at, or saved")
+{
+    Fixture f;
+    f.load("a");
+    SUBCASE("changed again")
+    {
+        writeOutside(f, "a", "B");
+        f.session.foldersChanged({&f.folder, 1});
+        std::function<void()> finish = f.jobs.front()();
+        f.jobs.pop_front();
+        writeOutside(f, "a", "C");
+        f.session.foldersChanged({&f.folder, 1});
+        CHECK(f.jobs.empty()); // one at a time
+        finish();
+        CHECK(f.text() == "B");
+        f.runAll();
+        CHECK(f.text() == "C");
+    }
+    SUBCASE("saved meanwhile")
+    {
+        writeOutside(f, "a", "B");
+        f.session.foldersChanged({&f.folder, 1});
+        f.type("1");
+        f.overwrite = true;
+        f.save();
+        f.runAll();
+        CHECK(f.onDisk("a") == "1A");
+        CHECK(f.text() == "1A");
+        CHECK(!f.buffer().modified());
+    }
+    SUBCASE("edited meanwhile")
+    {
+        writeOutside(f, "a", "B");
+        f.session.foldersChanged({&f.folder, 1});
+        std::function<void()> finish = f.jobs.front()();
+        f.jobs.pop_front();
+        f.type("1");
+        finish();
+        CHECK(f.text() == "1A");
+    }
+    SUBCASE("without edits, saving takes over what's there")
+    {
+        writeOutside(f, "a", "B");
+        f.save();
+        f.runAll();
+        CHECK(f.askedOverwrite == 0);
+        CHECK(f.onDisk("a") == "B");
+        CHECK(f.text() == "B");
+    }
+    SUBCASE("closed meanwhile")
+    {
+        writeOutside(f, "a", "B");
+        f.session.foldersChanged({&f.folder, 1});
+        f.workspace.closeTab(f.workspace.activeTab()->number);
+        f.runAll();
+        CHECK(f.tabs().empty());
+    }
+}
+
+TEST_CASE("session: a reload keeps cursors in rewritten lines, and finds other line endings")
+{
+    Fixture f;
+    writeOutside(f, "a", "one\ntwo\nthree\n");
+    f.load("a");
+    TextState& state = f.workspace.activeTab()->view()->state;
+    state.setCursor(10, false); // th|ree
+    writeOutside(f, "a", "one\r\ntwo\r\nthree\r\n");
+    report(f);
+    CHECK(f.buffer().lineEnding() == LineEnding::Crlf);
+    CHECK(state.primaryCursor().head == 12);
+    state.undo();
+    CHECK(f.buffer().lineEnding() == LineEnding::Lf);
+    CHECK(state.primaryCursor().head == 10);
+    state.redo();
+    writeOutside(f, "a", "x"); // much shorter
+    report(f);
+    CHECK(state.primaryCursor().head == 1);
+}
+
+#if !defined(_WIN32) // links need special rights there
+TEST_CASE("session: a file that's opened by a link")
+{
+    Fixture f;
+    std::filesystem::create_directories(f.folder / "links");
+    std::filesystem::create_symlink(f.file("a"), f.folder / "links" / "l");
+    f.session.open(f.folder / "links" / "l");
+    f.runAll();
+    CHECK(f.session.foldersToWatch() ==
+          std::vector{f.folder / "links", std::filesystem::canonical(f.folder)});
+    writeOutside(f, "a", "new");
+    report(f);
+    CHECK(f.text() == "new");
+}
+#endif

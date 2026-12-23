@@ -1182,7 +1182,8 @@ off panels other than files, and dragging tabs to or from other programs.
 ### 10.6 Folders and panels
 
 Milestone 4's first slice. **Decided** by the owner (2026-12-22). Its first
-two steps, panels with the file tree and `.gitignore`, are built (2026-12-22).
+three steps, panels with the file tree, `.gitignore`, and changes on disk, are
+built (2026-12-22).
 
 #### Panels
 
@@ -1263,8 +1264,9 @@ How that's built:
   too, as git's index isn't read. Otherwise the answers were compared with
   `git check-ignore` on 16,800 random repositories. Only patterns with `**\/`
   (a needless backslash) came out differently.
-- Until step 3 is built, a changed `.gitignore` counts only once the folder
-  is opened again.
+- A changed `.gitignore` in an expanded folder counts at once. Lists that are
+  elsewhere (above the opened folder, `.git/info/exclude`, the user's own)
+  count when the folder they apply to is read the next time.
 
 #### Changes on disk
 
@@ -1278,6 +1280,35 @@ How that's built:
   touched: the status line says so, and saving asks before overwriting.
 - An open file that's deleted stays open, marked as unsaved.
 
+How that's built:
+
+- The `FolderWatcher` only says in which folders to look again. What comes
+  within 100 ms is reported together. Writing to a file doesn't make the tree
+  read its folder; creating, deleting and renaming do.
+- **On Windows, everything below the opened folder is watched at once**, and
+  what isn't in an expanded folder is dropped. A folder that's being watched
+  is open, and while it is, Windows doesn't let anyone rename the folders
+  around it.
+- A folder is watched before it's read, so nothing in between is missed.
+  What's collapsed isn't watched, so it's read again when it's expanded; what
+  was known of it is shown until then.
+- When a folder is read again, what's still there keeps its state: expanded,
+  selected, and at the same height on the screen.
+- For each open file the `FileSession` keeps the text it had on disk (which
+  shares its memory with the buffer's), and its time and size. Only if those
+  differ is it read again, on a worker, and only another text counts as a
+  change. So a file that's merely touched, or our own save, is none.
+- **A save checks that itself, just before writing.** So another program's
+  change isn't overwritten unasked, even if the watcher missed it.
+- To take over a change, the lines that differ are found (`TextDiff`, Myers'
+  algorithm) and only they are replaced. That's what keeps cursors and views
+  in place. Beyond 1000 changed lines everything between the first and the
+  last is replaced at once; cursors in there keep their line and column.
+- With unsaved changes, the file counts as unsaved until it's saved, even if
+  the edits are undone, as it isn't what's on disk any more.
+- Changes made by other computers on a network drive may go unnoticed until
+  the file is saved.
+
 #### Order of work
 
 **Decided:** in steps, each with its own walkthrough. The first of the
@@ -1286,7 +1317,7 @@ three agreed on is split here, as docking makes it larger.
 1. **Panels as tabs, and the file tree**: opening a folder, expanding,
    opening files, docking. *(Built 2026-12-22.)*
 2. **`.gitignore`**, with the dimming. *(Built 2026-12-22.)*
-3. **Changes on disk**, in the tree and in open files.
+3. **Changes on disk**, in the tree and in open files. *(Built 2026-12-22.)*
 4. **Creating, renaming, and deleting** to the system's trash.
 
 The rest of milestone 4 follows in this order (**decided**): quick open,

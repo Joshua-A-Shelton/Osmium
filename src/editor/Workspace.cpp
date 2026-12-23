@@ -37,9 +37,11 @@ Workspace::Workspace(Host workspaceHost, size_t tabWidth)
           {
               .runInBackground = [this](FileSession::Job job) { host.runInBackground(std::move(job)); },
               .askUnsaved = [this](const std::filesystem::path& path) { return host.askUnsaved(path); },
+              .askOverwrite = [this](const std::filesystem::path& path) { return host.askOverwrite(path); },
               .opened = [this](uint64_t file) { fileOpened(file); },
               .show = [this](uint64_t file) { showFile(file); },
               .saved = [this](const std::filesystem::path& path) { host.saved(path); },
+              .watch = [this] { host.watch(); },
               .changed = [this] { host.changed(); },
           },
           tabWidth)

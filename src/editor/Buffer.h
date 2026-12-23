@@ -16,6 +16,7 @@
 
 #include "buffer/Rope.h"
 #include "editor/Document.h"
+#include "editor/TextDiff.h"
 
 #include <chrono>
 #include <cstddef>
@@ -26,6 +27,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace osmium::editor {
@@ -140,10 +142,26 @@ public:
     }
 
     // --- Saving ---
+    // Whether there's something to lose.
     bool modified() const
+    {
+        return hasEdits() || !diskMatches;
+    }
+    // Whether the text differs from what was last read or written.
+    bool hasEdits() const
     {
         return state != savedState;
     }
+    // Whether that is still what's on disk: not if the file was deleted, or
+    // changed by another program. Returns what it was before.
+    bool setDiskMatches(bool matches)
+    {
+        return std::exchange(diskMatches, matches);
+    }
+    // Takes over what another program wrote: `changes` lead there from the
+    // text as it is now, which must have no edits. Every cursor and view stays
+    // where it is, as far as possible, and it can be undone.
+    void reload(std::vector<Replacement> changes);
     // Names the current text: changes with every edit, and undo brings the
     // old one back.
     uint64_t version() const
@@ -200,8 +218,9 @@ private:
     struct Group
     {
         std::vector<Change> changes;
-        CursorState before;
-        CursorState after;
+        // None for a reload, which nobody's cursors made.
+        std::optional<CursorState> before;
+        std::optional<CursorState> after;
         uint64_t stateBefore = 0;
         uint64_t stateAfter = 0;
         EditKind kind = EditKind::Other;
@@ -219,8 +238,8 @@ private:
     bool undo(TextState& by);
     bool redo(TextState& by);
     // Replaces `length` bytes at `offset`, and shifts the cursors of every
-    // TextState but `by`.
-    void replace(const TextState& by, size_t offset, size_t length, std::string_view text);
+    // TextState but `by`, or for a reload (null), of every one.
+    void replace(const TextState* by, size_t offset, size_t length, std::string_view text);
     // After the last replace() of an edit: puts every cursor in order.
     void settleCursors();
     // The nearest offset at or before this one that isn't inside a
@@ -232,6 +251,7 @@ private:
         groupOwner = groupOwner == &by ? nullptr : groupOwner;
     }
     void growWidest(size_t start, size_t end); // re-measure the lines over [start, end)
+    void findLineEnding(); // after a reload, or taking one back
     std::string normalizeLineBreaks(std::string_view text) const;
 
     buffer::Rope rope;
@@ -250,6 +270,7 @@ private:
     uint64_t state = 0;         // names the current text; every edit makes a new one
     uint64_t nextState = 1;
     uint64_t savedState = 0;
+    bool diskMatches = true;
 };
 
 } // namespace osmium::editor

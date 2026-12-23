@@ -26,6 +26,8 @@ add_library(osmium_document STATIC
     PaneLayout.cpp
     Settings.h
     Settings.cpp
+    TextDiff.h
+    TextDiff.cpp
     TextState.h
     TextState.cpp
     Theme.h

@@ -123,8 +123,10 @@ private:
     // `spread`: one line of `text` to each cursor, if the counts match.
     void insert(std::string_view text, Buffer::EditKind kind, bool spread);
     void deleteRanges(const std::function<TextRange(const Cursor&)>& range);
-    // Another TextState replaced `removed`, at `offset`, by `inserted`.
-    void shift(size_t offset, std::string_view removed, std::string_view inserted);
+    // Another TextState replaced `removed`, at `offset`, by `inserted`. With
+    // `rewritten` another program did: what's there now is probably the same
+    // text, changed a little, so a position in it keeps its line and column.
+    void shift(size_t offset, std::string_view removed, std::string_view inserted, bool rewritten);
 
     Buffer& target;
     CursorState cursorState;

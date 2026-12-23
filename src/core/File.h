@@ -6,7 +6,9 @@
 #include "core/Error.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,6 +23,17 @@ std::string pathText(const std::filesystem::path& path);
 
 // Reads the entire file into memory.
 Result<std::vector<std::byte>> readFile(const std::filesystem::path& path);
+
+// Tells whether a file is still the one it was, without reading it.
+struct FileStamp
+{
+    bool exists = false;
+    std::filesystem::file_time_type written;
+    uintmax_t size = 0;
+    bool operator==(const FileStamp&) const = default;
+};
+// Nothing if it can't be told: the network is gone, say, or it isn't a file.
+std::optional<FileStamp> fileStamp(const std::filesystem::path& path);
 
 // Writes `pieces`, one after another, as the file's whole contents, safely
 // (spec §13, M2; Vim's `backupcopy=auto`):

@@ -397,7 +397,30 @@ bool TextState::redo()
 
 // --- Edits made in other tabs ---------------------------------------------------
 
-void TextState::shift(size_t offset, std::string_view removed, std::string_view inserted)
+namespace {
+
+// The place in `to` with the same line and column (in bytes) as `position`
+// has in `from`, or the nearest there is.
+size_t samePlace(std::string_view from, size_t position, std::string_view to)
+{
+    size_t lineStart = 0;
+    for (size_t at = from.find('\n'); at < position; at = from.find('\n', at + 1))
+    {
+        size_t next = to.find('\n', lineStart);
+        if (next == std::string_view::npos)
+        {
+            return to.size(); // it has fewer lines
+        }
+        lineStart = next + 1;
+    }
+    size_t before = from.substr(0, position).rfind('\n');
+    size_t column = before == std::string_view::npos ? position : position - before - 1;
+    return std::min(lineStart + column, std::min(to.find('\n', lineStart), to.size()));
+}
+
+} // namespace
+
+void TextState::shift(size_t offset, std::string_view removed, std::string_view inserted, bool rewritten)
 {
     size_t removedEnd = offset + removed.size();
     // `follows`: at an insertion, whether to go after the new text.
@@ -410,7 +433,8 @@ void TextState::shift(size_t offset, std::string_view removed, std::string_view 
         {
             return position - removed.size() + inserted.size();
         }
-        return offset; // its text is gone
+        // Its text is gone.
+        return rewritten ? offset + samePlace(removed, position - offset, inserted) : offset;
     };
     for (Cursor& cursor : cursorState.cursors)
     {
@@ -431,7 +455,8 @@ void TextState::shift(size_t offset, std::string_view removed, std::string_view 
     }
     else if (scroll.line >= line + 1)
     {
-        scroll.line = line; // it was in the removed lines
+        // It was in the removed lines.
+        scroll.line = rewritten ? std::min(scroll.line, line + insertedLines) : line;
     }
 }
 

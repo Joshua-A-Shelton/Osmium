@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <format>
+#include <map>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -121,7 +123,11 @@ void FileTree::addRows(Node& node, size_t depth)
 
 void FileTree::updateRows()
 {
-    Node* selectedNode = rowList.empty() ? &root : rowList[selectedRow].node;
+    setRows(rowList.empty() ? &root : rowList[selectedRow].node);
+}
+
+void FileTree::setRows(Node* selectedNode)
+{
     rowList.clear();
     addRows(root, 0);
     // It stays on the same file, or goes to the folder that was collapsed
@@ -164,13 +170,8 @@ bool FileTree::expand(Node& node)
         return false;
     }
     node.expanded = true;
-    bool unread = node.state == Node::State::Unread;
-    if (unread)
-    {
-        node.state = Node::State::Reading;
-    }
     updateRows();
-    return unread;
+    return true;
 }
 
 void FileTree::collapse(Node& node)
@@ -179,26 +180,88 @@ void FileTree::collapse(Node& node)
     updateRows();
 }
 
-void FileTree::setContents(Node& node, const Contents& contents)
+bool FileTree::setContents(Node& node, const Contents& contents)
 {
-    node.state = Node::State::Read;
+    bool changed = !node.isRead || contents.entries.size() != node.children.size();
+    node.isRead = true;
     node.ignores = contents.ignores;
+
+    // The ones that are still there are taken over, with all that's in them.
+    std::map<std::filesystem::path, std::unique_ptr<Node>> before;
+    for (std::unique_ptr<Node>& child : node.children)
+    {
+        std::filesystem::path name = child->name;
+        before.emplace(std::move(name), std::move(child));
+    }
     node.children.clear();
     node.children.reserve(contents.entries.size());
     for (const Entry& entry : contents.entries)
     {
-        node.children.push_back(std::make_unique<Node>());
-        node.children.back()->name = entry.name;
-        node.children.back()->parent = &node;
-        node.children.back()->isFolder = entry.isFolder;
+        auto known = before.find(entry.name);
+        if (known != before.end() && known->second->isFolder == entry.isFolder)
+        {
+            changed |= known->second->isIgnored != entry.isIgnored;
+            node.children.push_back(std::move(known->second));
+            before.erase(known);
+        }
+        else
+        {
+            changed = true;
+            node.children.push_back(std::make_unique<Node>());
+            node.children.back()->name = entry.name;
+            node.children.back()->parent = &node;
+            node.children.back()->isFolder = entry.isFolder;
+        }
         node.children.back()->isIgnored = entry.isIgnored;
     }
-    updateRows();
+    if (!changed)
+    {
+        return false;
+    }
+
+    // `before` has those that are gone. A row's own node, or the first one
+    // around it that's gone too:
+    auto goneAround = [&](Node* at) {
+        Node* gone = nullptr;
+        for (; at; at = at->parent)
+        {
+            auto found = before.find(at->name);
+            gone = found != before.end() && found->second.get() == at ? at : gone;
+        }
+        return gone;
+    };
+    auto rowOf = [&](const Node* wanted) {
+        return static_cast<size_t>(std::ranges::find(rowList, wanted, &Row::node) - rowList.begin());
+    };
+    Node* selectedNode = rowList[selectedRow].node;
+    std::optional<size_t> goneRow;
+    if (Node* gone = goneAround(selectedNode))
+    {
+        goneRow = rowOf(gone);
+        selectedNode = &node;
+    }
+    // The first row in view stays there, unless that's the very top.
+    size_t topRow = scroll >= 1 ? std::min(static_cast<size_t>(scroll), rowList.size() - 1) : 0;
+    Node* topNode = goneAround(rowList[topRow].node) ? nullptr : rowList[topRow].node;
+
+    setRows(selectedNode);
+    if (goneRow)
+    {
+        select(*goneRow); // the one that took its place
+    }
+    if (topRow > 0 && topNode)
+    {
+        if (size_t row = rowOf(topNode); row < rowList.size())
+        {
+            scroll += static_cast<double>(row) - static_cast<double>(topRow);
+        }
+    }
+    return true;
 }
 
 void FileTree::readFailed(Node& node)
 {
-    node.state = Node::State::Unread;
+    node.isRead = false;
     collapse(node);
 }
 

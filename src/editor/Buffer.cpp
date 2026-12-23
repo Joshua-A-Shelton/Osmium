@@ -317,16 +317,16 @@ void Buffer::growWidest(size_t start, size_t end)
     }
 }
 
-void Buffer::replace(const TextState& by, size_t offset, size_t length, std::string_view text)
+void Buffer::replace(const TextState* by, size_t offset, size_t length, std::string_view text)
 {
     std::string removed = rope.text(offset, offset + length);
     rope = rope.replaced(offset, offset + length, text);
     growWidest(offset, offset + text.size());
     for (TextState* textState : textStates)
     {
-        if (textState != &by)
+        if (textState != by)
         {
-            textState->shift(offset, removed, text);
+            textState->shift(offset, removed, text, by == nullptr);
         }
     }
 }
@@ -400,7 +400,7 @@ void Buffer::apply(TextState& by, std::vector<Edit> edits, EditKind kind)
         size_t start = static_cast<size_t>(static_cast<int64_t>(edit.start) + shift);
         size_t length = edit.end - edit.start;
         std::string removed = rope.text(start, start + length);
-        replace(by, start, length, edit.text);
+        replace(&by, start, length, edit.text);
         size_t caret = start + edit.text.size();
         if (edit.primary)
         {
@@ -450,9 +450,16 @@ bool Buffer::undo(TextState& by)
     // Reversed, last change first: each one's offset is then valid again.
     for (auto change = group.changes.rbegin(); change != group.changes.rend(); ++change)
     {
-        replace(by, change->offset, change->inserted.size(), change->removed);
+        replace(group.before ? &by : nullptr, change->offset, change->inserted.size(), change->removed);
     }
-    by.cursorState = group.before;
+    if (group.before)
+    {
+        by.cursorState = *group.before;
+    }
+    else
+    {
+        findLineEnding();
+    }
     settleCursors();
     state = group.stateBefore;
     return true;
@@ -468,12 +475,56 @@ bool Buffer::redo(TextState& by)
     const Group& group = history[historyPosition++];
     for (const Change& change : group.changes)
     {
-        replace(by, change.offset, change.removed.size(), change.inserted);
+        replace(group.after ? &by : nullptr, change.offset, change.removed.size(), change.inserted);
     }
-    by.cursorState = group.after;
+    if (group.after)
+    {
+        by.cursorState = *group.after;
+    }
+    else
+    {
+        findLineEnding();
+    }
     settleCursors();
     state = group.stateAfter;
     return true;
+}
+
+// --- Changes on disk -------------------------------------------------------------
+
+void Buffer::findLineEnding()
+{
+    size_t end = rope.lineEnd(0);
+    if (end < rope.size()) // with no line break, it stays as it was
+    {
+        ending = end > 0 && rope.text(end - 1, end) == "\r" ? LineEnding::Crlf : LineEnding::Lf;
+    }
+}
+
+void Buffer::reload(std::vector<Replacement> replacements)
+{
+    std::vector<Change> applied;
+    int64_t shift = 0; // as in apply()
+    for (Replacement& each : replacements)
+    {
+        size_t start = static_cast<size_t>(static_cast<int64_t>(each.start) + shift);
+        size_t length = each.end - each.start;
+        std::string removed = rope.text(start, start + length);
+        replace(nullptr, start, length, each.text);
+        shift += static_cast<int64_t>(each.text.size()) - static_cast<int64_t>(length);
+        applied.push_back(Change{start, std::move(removed), std::move(each.text)});
+    }
+    findLineEnding();
+    settleCursors();
+
+    history.resize(historyPosition);
+    uint64_t newState = nextState++;
+    history.push_back(Group{std::move(applied), {}, {}, state, newState, EditKind::Other, clock()});
+    historyPosition = history.size();
+    state = newState;
+    savedState = newState;
+    diskMatches = true;
+    groupOwner = nullptr;
 }
 
 // --- Saving -------------------------------------------------------------------
@@ -487,6 +538,7 @@ Buffer::SaveSnapshot Buffer::snapshotForSave(const std::filesystem::path& path)
 void Buffer::markSaved(const SaveSnapshot& snapshot)
 {
     savedState = snapshot.state;
+    diskMatches = true;
     filePath = snapshot.path;
 }
 

@@ -27,6 +27,7 @@ struct Fixture
               .runInBackground = [this](Project::Job job) { jobs.push_back(std::move(job)); },
               .changed = [] {},
               .failed = [this](const std::string& message) { failures += message; },
+              .watch = [] {},
               .userIgnoreFile = folder / ".git" / "for-tests",
           })
     {
@@ -97,7 +98,7 @@ TEST_CASE("project: a folder's contents are in order, without .git")
     CHECK(f.failures.empty());
 }
 
-TEST_CASE("project: folders are read once, when they're first expanded")
+TEST_CASE("project: folders are read when they're expanded")
 {
     Fixture f;
     f.project.open(f.folder);
@@ -120,8 +121,11 @@ TEST_CASE("project: folders are read once, when they're first expanded")
     f.project.collapseSelected();
     CHECK(f.show() == "Docs/ empty/ src/* .gitignore A.txt b.txt c.txt");
     f.project.expandSelected();
-    CHECK(f.jobs.empty());
     CHECK(f.show() == "Docs/ empty/ src/* -app/ -main.cpp .gitignore A.txt b.txt c.txt");
+    CHECK(f.jobs.size() == 1); // but it may have changed
+    uint64_t version = f.project.version();
+    f.runAll();
+    CHECK(f.project.version() == version); // it hasn't
     f.selectName("empty");
     f.project.expandSelected();
     f.runAll();
@@ -225,4 +229,102 @@ TEST_CASE("project: ignored files are marked, by all the lists that apply")
     f.project.open(f.folder / "Docs");
     f.runAll();
     CHECK(f.show() == "new/");
+}
+
+TEST_CASE("project: changes on disk show up, and the rest stays as it is")
+{
+    Fixture f;
+    auto changed = [&](const std::filesystem::path& folder, bool entries, bool rules) {
+        FolderChange change{folder, entries, rules};
+        f.project.foldersChanged({&change, 1});
+    };
+    auto expand = [&](const char* name) {
+        f.selectName(name);
+        f.project.expandSelected();
+        f.runAll();
+    };
+    changed(f.folder, true, true); // with no folder open
+    f.project.open(f.folder);
+    f.runAll();
+    expand("src");
+    expand("app");
+    f.selectName("b.txt");
+    CHECK(f.project.foldersToWatch() ==
+          std::vector{f.folder, f.folder / "src", f.folder / "src" / "app"});
+
+    SUBCASE("created and deleted")
+    {
+        std::ofstream(f.folder / "B2.txt") << "x";
+        std::filesystem::create_directories(f.folder / "aaa");
+        std::filesystem::remove(f.folder / "c.txt");
+        f.project.tree()->scroll = 2.5; // at src
+        changed(f.folder, true, false);
+        f.runAll();
+        CHECK(f.show() == "aaa/ Docs/ empty/ src/ -app/ --x.h -main.cpp .gitignore A.txt b.txt* B2.txt");
+        CHECK(f.project.tree()->scroll == 3.5);
+        std::filesystem::remove(f.folder / "b.txt");
+        changed(f.folder, true, false);
+        f.runAll();
+        CHECK(f.show().ends_with("A.txt B2.txt*")); // the next one
+    }
+    SUBCASE("only written to: there's nothing to read")
+    {
+        changed(f.folder, false, false);
+        CHECK(f.jobs.empty());
+        changed(f.folder / "Docs", true, true); // not expanded
+        changed(f.folder / "nowhere", true, true);
+        CHECK(f.jobs.empty());
+    }
+    SUBCASE("a folder that's expanded, with the selection in it, is deleted")
+    {
+        f.selectName("x.h");
+        std::filesystem::remove_all(f.folder / "src");
+        changed(f.folder / "src" / "app", true, true);
+        changed(f.folder / "src", true, true);
+        changed(f.folder, true, false);
+        f.runAll();
+        CHECK(f.show() == "Docs/ empty/ .gitignore* A.txt b.txt c.txt");
+        CHECK(f.failures.empty());
+        CHECK(f.project.foldersToWatch() == std::vector{f.folder});
+    }
+    SUBCASE("a file takes the place of a folder")
+    {
+        std::filesystem::remove_all(f.folder / "src");
+        std::ofstream(f.folder / "src") << "x";
+        changed(f.folder, true, false);
+        f.runAll();
+        CHECK(f.show() == "Docs/ empty/ .gitignore A.txt b.txt* c.txt src");
+    }
+    SUBCASE("changed again while it's being read")
+    {
+        changed(f.folder, true, false);
+        changed(f.folder, true, false);
+        changed(f.folder, true, true);
+        CHECK(f.jobs.size() == 1);
+        std::function<void()> finish = f.jobs.front()();
+        f.jobs.pop_front();
+        std::ofstream(f.folder / "z") << "x"; // too late for that job
+        finish();
+        CHECK(!f.show().ends_with("z"));
+        f.runAll();
+        CHECK(f.show().ends_with("z"));
+    }
+    SUBCASE(".gitignore, for everything below it")
+    {
+        std::ofstream(f.folder / ".gitignore") << "*.h\n/b.txt\n";
+        changed(f.folder, false, true);
+        f.runAll();
+        CHECK(f.show().contains("--x.h~ -main.cpp .gitignore A.txt b.txt~*"));
+        // Also in one that's collapsed meanwhile, once it's seen again.
+        f.selectName("src");
+        f.project.collapseSelected();
+        CHECK(f.project.foldersToWatch() == std::vector{f.folder});
+        std::ofstream(f.folder / ".gitignore") << "*.cpp\n";
+        changed(f.folder, false, true);
+        f.runAll();
+        std::ofstream(f.folder / "src" / "app" / "new") << "x";
+        f.project.expandSelected();
+        f.runAll();
+        CHECK(f.show().contains("src/* -app/ --new --x.h -main.cpp~ .gitignore A.txt b.txt"));
+    }
 }

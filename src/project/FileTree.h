@@ -12,6 +12,7 @@
 #include "project/Ignore.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -43,20 +44,21 @@ class FileTree
 public:
     struct Node
     {
-        enum class State // of a folder
-        {
-            Unread,
-            Reading,
-            Read,
-        };
         std::filesystem::path name;
         Node* parent = nullptr; // null for the root
         bool isFolder = false;
         bool isIgnored = false;
         bool expanded = false;
-        State state = State::Unread;
+        // Of a folder: whether what's in it is known. It may have changed since,
+        // if it isn't expanded.
+        bool isRead = false;
         Ignores ignores; // in it, once it's read
         std::vector<std::unique_ptr<Node>> children;
+        // The Project's: which of its jobs is reading it, or 0, and what has
+        // changed since that began.
+        uint64_t reading = 0;
+        bool readAgain = false;
+        bool rulesChanged = false;
     };
     struct Row
     {
@@ -88,12 +90,14 @@ public:
     void moveSelection(long rows); // up (negative) or down, as far as it goes
     void selectParent();
 
-    // Shows what's in a folder, if it has been read already. If not, it
-    // has to be read now, and setContents() or readFailed() called: true
-    // means that. False also if that's under way.
+    // Shows what's in a folder, as far as it's known. It has to be read then,
+    // and setContents() or readFailed() called. False if it's a file, or
+    // expanded already.
     bool expand(Node& node);
     void collapse(Node& node); // if the selected row was in it, it's selected
-    void setContents(Node& node, const Contents& contents);
+    // What's still there stays as it is: expanded, selected, and in its place
+    // on the screen. False if there's nothing new to see.
+    bool setContents(Node& node, const Contents& contents);
     void readFailed(Node& node); // it's collapsed; expanding it tries again
 
     // How far the view is scrolled down, in rows. Kept here, set by the view.
@@ -101,6 +105,7 @@ public:
 
 private:
     void updateRows();
+    void setRows(Node* selectedNode);
     void addRows(Node& node, size_t depth);
 
     Node root;

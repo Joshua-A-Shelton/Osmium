@@ -4,6 +4,7 @@
 #include "core/Utf8.h"
 
 #include <algorithm>
+#include <system_error>
 
 namespace osmium::editor {
 
@@ -47,6 +48,8 @@ std::string_view lineEndingText(LineEnding ending)
 
 Result<Document> loadDocument(const std::filesystem::path& path, size_t tabWidth)
 {
+    // Before reading: a change after that makes another one.
+    FileStamp stamp = fileStamp(path).value_or(FileStamp{});
     Result<std::vector<std::byte>> bytes = readFile(path);
     if (!bytes)
     {
@@ -55,6 +58,9 @@ Result<Document> loadDocument(const std::filesystem::path& path, size_t tabWidth
     std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     Document document;
     document.path = path;
+    document.stamp = stamp;
+    std::error_code error;
+    document.realPath = std::filesystem::canonical(path, error);
     document.text = buffer::Rope(text);
     size_t firstBreak = text.find('\n');
     if (firstBreak != std::string_view::npos && firstBreak > 0 && text[firstBreak - 1] == '\r')

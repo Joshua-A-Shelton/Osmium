@@ -1,9 +1,11 @@
 #include "editor/PaletteList.h"
 
+#include "core/Fuzzy.h"
 #include "editor/Commands.h"
 #include "ui/Keymap.h"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace osmium::editor {
@@ -37,53 +39,33 @@ void PaletteList::setQuery(std::string_view query)
 {
     struct Scored
     {
-        Row row;
-        int score;
+        const PaletteEntry* entry;
+        FuzzyMatch match;
         size_t length;
     };
     std::vector<Scored> found;
     bool typed = query.find_first_not_of(' ') != std::string_view::npos;
-    for (size_t i = 0; i < entries.size(); ++i)
+    for (const PaletteEntry& entry : entries)
     {
-        if (std::optional<FuzzyMatch> match = fuzzyMatch(query, entries[i].title))
+        if (std::optional<FuzzyMatch> match = fuzzyMatch(query, entry.title))
         {
-            found.push_back({{i, std::move(match->positions)}, match->score, typed ? entries[i].title.size() : 0});
+            found.push_back({&entry, std::move(*match), typed ? entry.title.size() : 0});
         }
     }
     // Of equally good matches the shorter title is the closer one; then the
     // entries' own order decides, so recent ones come first.
     std::ranges::stable_sort(found, [](const Scored& a, const Scored& b) {
-        return std::pair(-a.score, a.length) < std::pair(-b.score, b.length);
+        return std::pair(-a.match.score, a.length) < std::pair(-b.match.score, b.length);
     });
-    rowList.clear();
-    for (Scored& scored : found)
+    std::vector<PickerRow> rows;
+    for (Scored& each : found)
     {
-        rowList.push_back(std::move(scored.row));
+        rows.push_back({.choice = each.entry->name,
+                        .title = each.entry->title,
+                        .titleMatches = std::move(each.match.positions),
+                        .keys = each.entry->keys});
     }
-    selectedRow = 0;
-}
-
-void PaletteList::select(size_t row)
-{
-    if (row < rowList.size())
-    {
-        selectedRow = row;
-    }
-}
-
-void PaletteList::moveSelection(long rows)
-{
-    if (rowList.empty())
-    {
-        return;
-    }
-    long last = static_cast<long>(rowList.size()) - 1;
-    long to = static_cast<long>(selectedRow) + rows;
-    if (rows == 1 || rows == -1)
-    {
-        to = to < 0 ? last : to > last ? 0 : to;
-    }
-    selectedRow = static_cast<size_t>(std::clamp(to, 0L, last));
+    setRows(std::move(rows));
 }
 
 } // namespace osmium::editor

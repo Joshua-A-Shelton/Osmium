@@ -23,7 +23,9 @@ add_executable(osmium_tests
     editor/FileSessionTests.cpp
     editor/MenuTests.cpp
     editor/PaletteListTests.cpp
+    editor/QuickOpenTests.cpp
     editor/SettingsTests.cpp
+    project/FileListTests.cpp
     project/FolderWatcherTests.cpp
     project/IgnoreTests.cpp
     project/ProjectTests.cpp

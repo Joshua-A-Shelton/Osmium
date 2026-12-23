@@ -1183,7 +1183,8 @@ off panels other than files, and dragging tabs to or from other programs.
 
 Milestone 4's first slice. **Decided** by the owner (2026-12-22). Its four
 steps are built (2026-12-22): panels with the file tree, `.gitignore`, changes
-on disk, and creating, renaming and deleting.
+on disk, and creating, renaming and deleting. So is quick open, which came
+next.
 
 #### Panels
 
@@ -1236,7 +1237,7 @@ How that's built:
 - Replacing a folder closes all its files. The first folder leaves files
   that are open already as they are.
 - **Decided: a folder is read when it's first expanded**, on the worker
-  pool. Quick open will make its own list of all files.
+  pool. Quick open makes its own list of all files.
 - Folders come first, then files, both by name without regard to case.
   Files starting with a dot are shown; `.git` isn't.
 - **Decided: a double click opens a file**; one click selects it. A folder
@@ -1247,8 +1248,8 @@ How that's built:
 
 #### `.gitignore`
 
-- **Decided:** ignored files are **shown dimmed**. Search and quick open
-  will skip them.
+- **Decided:** ignored files are **shown dimmed**. Quick open skips
+  them, and search will.
 - Our own parser for the pattern syntax. It reads the `.gitignore` of each
   folder from the repository's top down (which may be above the opened
   folder), `.git/info/exclude`, and the user's own file at its usual place
@@ -1353,6 +1354,28 @@ How that's built:
 - Names Windows can't have, or takes for something else ("NUL", "a:b", a dot
   at the end), are refused there.
 
+#### Quick open
+
+- **Decided:** Ctrl+P (`file.quickOpen`) shows the folder's files in **the
+  command palette's box**, which is a general one now: a `Picker` that shows
+  any `PickerList`. Each row has the file's name, and its folder dimmed.
+- **Decided: the files are listed each time it opens**, on a worker. Until
+  that's done, the list from the time before is used. Nothing is watched.
+- **Decided: before anything is typed, recent files come first**, the latest
+  at the top, and then the others. The file the user is looking at isn't one
+  of them, so Ctrl+P Enter goes back to the one before. Closed files count
+  too, until Osmium closes, and so do files outside the folder.
+- **Decided: matching always runs on a worker.** Only one search runs at a
+  time; what's typed meanwhile is looked for next, and results that come too
+  late are dropped. Enter waits for the rows that belong to what was typed.
+- A match in the file's name alone comes before one that takes its folders.
+  Then the score decides, then which file is more recent.
+- What git ignores is left out, unless it was open recently. Links to
+  folders aren't followed. The list stops at a million files, and the box
+  shows the best 1000.
+- Measured (2026-12-22): listing takes 0.7 ms for Osmium's 196 files, 44 ms
+  for 35,000, and 0.3 to 1 s for 208,000. Matching those takes 20 to 40 ms.
+
 #### Order of work
 
 **Decided:** in steps, each with its own walkthrough. The first of the
@@ -1365,8 +1388,8 @@ three agreed on is split here, as docking makes it larger.
 4. **Creating, renaming, and deleting** to the system's trash. *(Built
    2026-12-22.)*
 
-The rest of milestone 4 follows in this order (**decided**): quick open,
-find in a file, find in files, session restore with recent folders and
+The rest of milestone 4 follows in this order (**decided**): quick open
+*(built 2026-12-22)*, find in a file, find in files, session restore with recent folders and
 the project's own settings, then UTF-16 and zoom.
 
 Decided already for **find in a file**: the find box is a row between the
@@ -1576,6 +1599,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Panels are tabs, dockable anywhere; the file tree starts at the left | §10.6 | 2026-12-22 |
 | One folder per Osmium, read as it's expanded; ignored files dimmed; a double click opens; changed files reload if unedited; the code calls it the project | §10.6 | 2026-12-22 |
 | M4 starts with the folder, then quick open, find in a file, find in files; own regex engine after plain search; searching on workers | §10.6 | 2026-12-22 |
+| Quick open: the palette's box; listed each time it opens; recent files first; matching on a worker | §10.6 | 2026-12-22 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 
 ### 15.2 Open

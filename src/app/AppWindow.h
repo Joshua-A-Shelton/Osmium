@@ -1,7 +1,7 @@
 #pragma once
 
 // One window, with everything that's its own (spec §10.5): the system's
-// window and what draws it, the widgets, the command palette and the menu,
+// window and what draws it, the widgets, the command palette (or quick open) and the menu,
 // the caret's blink, and when its frames are drawn.
 //
 // What's in it comes from the editor::Workspace, by the number the window
@@ -10,11 +10,11 @@
 // main.cpp's, and reaches them through AppWindow::Shared.
 
 #include "core/Error.h"
-#include "editor/CommandPalette.h"
 #include "editor/Menu.h"
 #include "editor/MenuPopup.h"
 #include "editor/PaneArea.h"
 #include "editor/PanelWidgets.h"
+#include "editor/Picker.h"
 #include "editor/StatusLine.h"
 #include "editor/TextPainter.h"
 #include "editor/TitleBar.h"
@@ -112,6 +112,10 @@ public:
     void runCommand(std::string_view name);
     // Opens a menu there, for the widget that has the focus.
     void openContextMenu(const editor::Menu& contents, float x, float y);
+    // Opens a box to pick something from the list, instead of the one that's
+    // open, if any. `showCommand` is the command that did it.
+    void openPicker(std::shared_ptr<editor::PickerList> list, std::string_view showCommand,
+                    std::function<void(const std::string& choice)> picked);
 
     // --- A tab dragged between windows (CarriedTab.h) ---
     // Has the system carry this window, from a drag of its tab that began in
@@ -155,10 +159,11 @@ private:
     void handleKeyDown(const platform::Event& event);
     void cancelSequence();
     void showPalette();
+    void closePicker();
     void openMenu(size_t index);
     void showMenu(std::vector<editor::MenuRow> rows, const ui::Rect& anchor);
     void closeMenu();
-    editor::TextField* focusedField() const; // the palette's or a panel's, or null
+    editor::TextField* focusedField() const; // the picker's or a panel's, or null
     void updateFrame();
     void showCaret(bool on);
     bool caretBlinks() const;
@@ -179,8 +184,8 @@ private:
     editor::PaneArea* panes = nullptr;
     editor::StatusLine* status = nullptr;
     ui::Tree tree;
-    editor::CommandPalette* palette = nullptr; // while it's open
-    editor::MenuPopup* menu = nullptr;         // the same
+    editor::Picker* picker = nullptr; // the palette, say, while it's open
+    editor::MenuPopup* menu = nullptr; // the same
 
     ui::KeySequence keySequence;
     // A key that was used up by a shortcut may also arrive as typed text

@@ -22,7 +22,7 @@ constexpr std::string_view viewMenu[] = {
     "tab.moveUp", "tab.moveDown", "", "tab.toNewWindow", "tab.toNextWindow",
 };
 constexpr std::string_view goMenu[] = {
-    "file.nextRecent", "file.previousRecent", "files.focus", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
+    "file.quickOpen", "", "file.nextRecent", "file.previousRecent", "files.focus", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
     "", "cursor.fileStart", "cursor.fileEnd",
 };
 constexpr std::string_view helpMenu[] = {

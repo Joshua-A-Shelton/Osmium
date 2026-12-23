@@ -26,6 +26,7 @@ struct Entry
     std::filesystem::path name;
     bool isFolder = false; // or a link to one
     bool isIgnored = false; // by git
+    bool isLink = false;
 };
 
 struct Contents

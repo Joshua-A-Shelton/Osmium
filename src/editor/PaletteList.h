@@ -1,12 +1,10 @@
 #pragma once
 
-// What the command palette shows (CommandPalette.h draws it): entries
-// filtered by what's typed, the best matches first, and which one is
-// selected. GPU-free, so it's unit tested.
+// What the command palette shows (a Picker draws it): the commands, by
+// their titles, each with its shortcut.
 
-#include "core/Fuzzy.h"
+#include "editor/PickerList.h"
 
-#include <cstddef>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,43 +29,24 @@ struct PaletteEntry
 std::vector<PaletteEntry> paletteEntries(std::span<const std::string> recent, const ui::Keymap& keymap,
                                          std::span<const std::string_view> contexts);
 
-class PaletteList
+class PaletteList : public PickerList
 {
 public:
-    struct Row
-    {
-        size_t entry = 0;              // index into the entries
-        std::vector<size_t> positions; // the matched bytes of its title
-    };
-
     explicit PaletteList(std::vector<PaletteEntry> entries);
 
-    // Filters by what's typed, and selects the best match. With nothing
-    // typed, all the entries are there, in their own order.
-    void setQuery(std::string_view query);
-
-    std::span<const Row> rows() const
+    std::string_view prompt() const override
     {
-        return rowList;
+        return "Type to find a command";
     }
-    const PaletteEntry& entryOf(size_t row) const
+    std::string_view emptyText() const override
     {
-        return entries[rowList[row].entry];
+        return "No matching command";
     }
-
-    // The selected row. Meaningless if there are no rows.
-    size_t selected() const
-    {
-        return selectedRow;
-    }
-    void select(size_t row);
-    // One row up or down goes on at the other end; a page stops there.
-    void moveSelection(long rows);
+    // With nothing typed, all the entries are there, in their own order.
+    void setQuery(std::string_view query) override;
 
 private:
     std::vector<PaletteEntry> entries;
-    std::vector<Row> rowList;
-    size_t selectedRow = 0;
 };
 
 } // namespace osmium::editor

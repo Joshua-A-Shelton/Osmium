@@ -1,4 +1,4 @@
-#include "editor/CommandPalette.h"
+#include "editor/Picker.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,28 +10,35 @@ namespace osmium::editor {
 namespace {
 
 constexpr size_t tabWidth = 4;
-constexpr float rowPadding = 1.0f; // columns, on both sides
+// In columns.
+constexpr float rowPadding = 1.0f; // on both sides
+constexpr float detailGap = 2.0f;  // after the title
 
 } // namespace
 
-CommandPalette::CommandPalette(TextPainter& textPainter, const Theme& colors, std::vector<PaletteEntry> entries,
-                               CommandPaletteStyle paletteStyle)
-    : painter(textPainter), theme(colors), style(paletteStyle), paletteList(std::move(entries)),
-      textField(&add(std::make_unique<TextField>(textPainter, colors, "Type to find a command")))
+Picker::Picker(TextPainter& textPainter, const Theme& colors, std::shared_ptr<PickerList> shownList,
+               std::string_view command, PickerStyle pickerStyle)
+    : painter(textPainter), theme(colors), style(pickerStyle), list(std::move(shownList)), showCommand(command),
+      textField(&add(std::make_unique<TextField>(textPainter, colors, std::string(list->prompt()))))
 {
     textField->setOnChanged([this] { fieldChanged(); });
+    list->setOnChanged([this] { listChanged(); });
 }
 
-void CommandPalette::fieldChanged()
+Picker::~Picker()
+{
+    list->setOnChanged({});
+}
+
+void Picker::fieldChanged()
 {
     if (std::string typed = textField->text(); typed != query) // not just the caret
     {
         query = std::move(typed);
-        paletteList.setQuery(query);
+        pickWhenReady = false;
+        list->setQuery(query);
         firstRow = 0;
-        hover.reset();
-        pressed.reset(); // the rows are others now
-        requestLayout(); // it's as tall as its rows
+        listChanged();
     }
     if (onFieldChanged)
     {
@@ -39,39 +46,50 @@ void CommandPalette::fieldChanged()
     }
 }
 
-LineMetrics CommandPalette::metrics() const
+void Picker::listChanged()
+{
+    hover.reset();
+    pressed.reset(); // the rows are others now
+    requestLayout(); // it's as tall as its rows
+    if (pickWhenReady && list->isReady())
+    {
+        pickSelected(); // last, as this is gone then
+    }
+}
+
+LineMetrics Picker::metrics() const
 {
     return painter.metrics(style.fontSize * displayScale(), style.lineSpacing);
 }
 
-float CommandPalette::padding() const
+float Picker::padding() const
 {
     return std::round(style.padding * displayScale());
 }
 
-void CommandPalette::displayScaleChanged()
+void Picker::displayScaleChanged()
 {
     painter.preloadAscii(metrics().pixelSize);
 }
 
 // --- Layout -----------------------------------------------------------------------
 
-ui::Rect CommandPalette::overlayRect(const ui::Rect& window) const
+ui::Rect Picker::overlayRect(const ui::Rect& window) const
 {
     float scale = displayScale();
     float width = std::round(std::min(style.width * scale, window.width - 2.0f * padding()));
     float top = std::round(std::min(style.top * scale, window.height * 0.1f));
-    // As tall as its rows, or one for "no matching command", up to the
+    // As tall as its rows, or one for the text without any, up to the
     // limit and what the window has room for.
     float rowHeight = metrics().lineHeight;
     float fixed = 3.0f * padding() + textField->naturalSize().height;
     float room = std::max(1.0f, std::floor((window.height - top - padding() - fixed) / rowHeight));
-    size_t rows = std::clamp<size_t>(paletteList.rows().size(), 1, style.maxRows);
+    size_t rows = std::clamp<size_t>(list->rows().size(), 1, style.maxRows);
     float height = fixed + std::min(static_cast<float>(rows), room) * rowHeight;
     return {std::round(window.x + (window.width - width) / 2.0f), window.y + top, width, height};
 }
 
-void CommandPalette::layout()
+void Picker::layout()
 {
     float inset = padding();
     place(*textField,
@@ -79,13 +97,13 @@ void CommandPalette::layout()
     revealSelected();
 }
 
-size_t CommandPalette::visibleRows() const
+size_t Picker::visibleRows() const
 {
     float height = bounds().height - 3.0f * padding() - textField->bounds().height;
     return static_cast<size_t>(std::max(1.0f, std::round(height / metrics().lineHeight)));
 }
 
-ui::Rect CommandPalette::rowRect(size_t row) const
+ui::Rect Picker::rowRect(size_t row) const
 {
     float height = metrics().lineHeight;
     float top = bounds().y + 2.0f * padding() + textField->bounds().height;
@@ -93,9 +111,9 @@ ui::Rect CommandPalette::rowRect(size_t row) const
             bounds().width - 2.0f * padding(), height};
 }
 
-std::optional<size_t> CommandPalette::rowAt(float x, float y) const
+std::optional<size_t> Picker::rowAt(float x, float y) const
 {
-    size_t end = std::min(firstRow + visibleRows(), paletteList.rows().size());
+    size_t end = std::min(firstRow + visibleRows(), list->rows().size());
     for (size_t row = firstRow; row < end; ++row)
     {
         if (rowRect(row).contains(x, y))
@@ -106,49 +124,58 @@ std::optional<size_t> CommandPalette::rowAt(float x, float y) const
     return std::nullopt;
 }
 
-void CommandPalette::revealSelected()
+void Picker::revealSelected()
 {
     size_t visible = visibleRows();
-    size_t rows = paletteList.rows().size();
-    size_t selected = paletteList.selected();
+    size_t rows = list->rows().size();
+    size_t selected = list->selected();
     firstRow = std::clamp(firstRow, selected + 1 > visible ? selected + 1 - visible : 0, selected);
     firstRow = std::min(firstRow, rows > visible ? rows - visible : 0);
 }
 
 // --- Input ------------------------------------------------------------------------
 
-void CommandPalette::close(std::string command)
+void Picker::close(std::string choice)
 {
     if (onClose)
     {
-        onClose(std::move(command));
+        onClose(std::move(choice));
     }
 }
 
-bool CommandPalette::pressedOutside()
+// The rows may still be those for what was typed before: then it's done once
+// the right ones are there.
+void Picker::pickSelected()
+{
+    pickWhenReady = !list->isReady();
+    if (!pickWhenReady && !list->rows().empty())
+    {
+        close(list->rows()[list->selected()].choice);
+    }
+}
+
+bool Picker::pressedOutside()
 {
     close("");
     return true; // the click only closes it
 }
 
-void CommandPalette::move(long rows)
+void Picker::move(long rows)
 {
-    paletteList.moveSelection(rows);
+    pickWhenReady = false;
+    list->moveSelection(rows);
     revealSelected();
     requestRedraw();
 }
 
-bool CommandPalette::runCommand(std::string_view name)
+bool Picker::runCommand(std::string_view name)
 {
     long page = std::max(1L, static_cast<long>(visibleRows()) - 1);
     if (name == "palette.run")
     {
-        if (!paletteList.rows().empty())
-        {
-            close(paletteList.entryOf(paletteList.selected()).name);
-        }
+        pickSelected();
     }
-    else if (name == "palette.close" || name == "palette.show") // its shortcut again closes it
+    else if (name == "palette.close" || name == showCommand)
     {
         close("");
     }
@@ -167,7 +194,7 @@ bool CommandPalette::runCommand(std::string_view name)
     return true;
 }
 
-void CommandPalette::setHover(std::optional<size_t> row)
+void Picker::setHover(std::optional<size_t> row)
 {
     if (row != hover)
     {
@@ -176,12 +203,12 @@ void CommandPalette::setHover(std::optional<size_t> row)
     }
 }
 
-void CommandPalette::pointerLeft()
+void Picker::pointerLeft()
 {
     setHover(std::nullopt);
 }
 
-bool CommandPalette::handleEvent(const platform::Event& event)
+bool Picker::handleEvent(const platform::Event& event)
 {
     using platform::EventType;
     using platform::MouseButton;
@@ -195,7 +222,7 @@ bool CommandPalette::handleEvent(const platform::Event& event)
         std::optional<size_t> released = std::exchange(pressed, std::nullopt);
         if (released && rowAt(event.x, event.y) == released)
         {
-            close(paletteList.entryOf(*released).name);
+            close(list->rows()[*released].choice);
         }
         return true;
     }
@@ -208,7 +235,7 @@ bool CommandPalette::handleEvent(const platform::Event& event)
         wheelRows += event.wheelY * 3.0f;
         float whole = std::trunc(wheelRows);
         wheelRows -= whole;
-        size_t rows = paletteList.rows().size();
+        size_t rows = list->rows().size();
         long last = rows > visibleRows() ? static_cast<long>(rows - visibleRows()) : 0;
         firstRow = static_cast<size_t>(std::clamp(static_cast<long>(firstRow) + static_cast<long>(whole), 0L, last));
         setHover(std::nullopt); // another row is under the pointer now
@@ -222,78 +249,91 @@ bool CommandPalette::handleEvent(const platform::Event& event)
 
 // --- Drawing ----------------------------------------------------------------------
 
-Result<void> CommandPalette::drawRow(render::DrawList& list, size_t row, uint16_t clip)
+Result<float> Picker::drawMatched(render::DrawList& drawList, std::string_view text, std::span<const size_t> matched,
+                                  float x, float baseline, float right, render::Color color, uint16_t clip)
 {
+    // In runs of matched and other characters.
     LineMetrics m = metrics();
-    const PaletteEntry& entry = paletteList.entryOf(row);
-    ui::Rect area = rowRect(row);
-    bool selected = row == paletteList.selected();
-    if (selected || hover == row)
-    {
-        list.addRect(area.x, area.y, area.width, area.height, selected ? theme.selection : theme.hover,
-                     static_cast<uint8_t>(std::round(3.0f * displayScale())), clip);
-    }
-    float left = std::round(area.x + rowPadding * m.advance);
-    float right = area.x + area.width - rowPadding * m.advance;
-    float baseline = area.y + m.baseline;
-    float keysX = std::round(right - static_cast<float>(columnsOf(entry.keys, tabWidth)) * m.advance);
-    if (Result<void> drawn =
-            painter.drawLine(list, entry.keys, m, tabWidth, keysX, baseline, left, right, theme.mutedText, clip);
-        !drawn)
-    {
-        return drawn;
-    }
-
-    // The title, in runs of matched and other characters.
-    std::span<const size_t> matched = paletteList.rows()[row].positions;
-    std::string_view title = entry.title;
-    float titleRight = entry.keys.empty() ? right : keysX - m.advance;
     size_t column = 0;
     size_t next = 0; // into `matched`
-    for (size_t start = 0; start < title.size();)
+    for (size_t start = 0; start < text.size();)
     {
         bool isMatched = next < matched.size() && matched[next] == start;
         size_t end = start;
-        while (end < title.size() && (next < matched.size() && matched[next] == end) == isMatched)
+        while (end < text.size() && (next < matched.size() && matched[next] == end) == isMatched)
         {
             next += isMatched ? 1 : 0;
             ++end;
         }
-        std::string_view run = title.substr(start, end - start);
-        float x = left + static_cast<float>(column) * m.advance;
-        if (Result<void> drawn = painter.drawLine(list, run, m, tabWidth, x, baseline, left, titleRight,
-                                                  isMatched ? theme.accent : theme.text, clip);
+        std::string_view run = text.substr(start, end - start);
+        if (Result<void> drawn =
+                painter.drawLine(drawList, run, m, tabWidth, x + static_cast<float>(column) * m.advance, baseline, x,
+                                 right, isMatched ? theme.accent : color, clip);
             !drawn)
         {
-            return drawn;
+            return std::unexpected(drawn.error());
         }
         column += columnsOf(run, tabWidth);
         start = end;
     }
-    return {};
+    return x + static_cast<float>(column) * m.advance;
 }
 
-Result<void> CommandPalette::draw(render::DrawList& list)
+Result<void> Picker::drawRow(render::DrawList& drawList, size_t row, uint16_t clip)
+{
+    LineMetrics m = metrics();
+    const PickerRow& shown = list->rows()[row];
+    ui::Rect area = rowRect(row);
+    bool selected = row == list->selected();
+    if (selected || hover == row)
+    {
+        drawList.addRect(area.x, area.y, area.width, area.height, selected ? theme.selection : theme.hover,
+                         static_cast<uint8_t>(std::round(3.0f * displayScale())), clip);
+    }
+    float left = std::round(area.x + rowPadding * m.advance);
+    float right = area.x + area.width - rowPadding * m.advance;
+    float baseline = area.y + m.baseline;
+    if (!shown.keys.empty())
+    {
+        float keysX = std::round(right - static_cast<float>(columnsOf(shown.keys, tabWidth)) * m.advance);
+        if (Result<void> drawn = painter.drawLine(drawList, shown.keys, m, tabWidth, keysX, baseline, left, right,
+                                                  theme.mutedText, clip);
+            !drawn)
+        {
+            return drawn;
+        }
+        right = keysX - m.advance;
+    }
+    Result<float> end = drawMatched(drawList, shown.title, shown.titleMatches, left, baseline, right, theme.text, clip);
+    if (end && !shown.detail.empty())
+    {
+        end = drawMatched(drawList, shown.detail, shown.detailMatches, *end + detailGap * m.advance, baseline, right,
+                          theme.mutedText, clip);
+    }
+    return end ? Result<void>() : std::unexpected(end.error());
+}
+
+Result<void> Picker::draw(render::DrawList& drawList)
 {
     const ui::Rect& area = bounds();
     float border = std::max(1.0f, std::round(displayScale()));
     uint8_t radius = static_cast<uint8_t>(std::round(6.0f * displayScale()));
-    list.addRect(area.x - border, area.y - border, area.width + 2.0f * border, area.height + 2.0f * border,
+    drawList.addRect(area.x - border, area.y - border, area.width + 2.0f * border, area.height + 2.0f * border,
                  theme.border, static_cast<uint8_t>(radius + border));
-    list.addRect(area.x, area.y, area.width, area.height, theme.popup, radius);
-    uint16_t clip = list.addClip(area.x, area.y, area.width, area.height);
+    drawList.addRect(area.x, area.y, area.width, area.height, theme.popup, radius);
+    uint16_t clip = drawList.addClip(area.x, area.y, area.width, area.height);
 
-    if (paletteList.rows().empty())
+    if (list->rows().empty())
     {
         LineMetrics m = metrics();
         ui::Rect row = rowRect(0);
-        return painter.drawLine(list, "No matching command", m, tabWidth, std::round(row.x + rowPadding * m.advance),
+        return painter.drawLine(drawList, list->emptyText(), m, tabWidth, std::round(row.x + rowPadding * m.advance),
                                 row.y + m.baseline, row.x, row.x + row.width, theme.mutedText, clip);
     }
-    size_t end = std::min(firstRow + visibleRows(), paletteList.rows().size());
+    size_t end = std::min(firstRow + visibleRows(), list->rows().size());
     for (size_t row = firstRow; row < end; ++row)
     {
-        if (Result<void> drawn = drawRow(list, row, clip); !drawn)
+        if (Result<void> drawn = drawRow(drawList, row, clip); !drawn)
         {
             return drawn;
         }

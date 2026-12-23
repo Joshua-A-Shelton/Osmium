@@ -17,7 +17,7 @@ std::string titles(const PaletteList& list)
     std::string out;
     for (size_t i = 0; i < list.rows().size(); ++i)
     {
-        out += (i == 0 ? "" : ", ") + list.entryOf(i).title;
+        out += (i == 0 ? "" : ", ") + list.rows()[i].title;
     }
     return out;
 }
@@ -30,7 +30,7 @@ TEST_CASE("palette: filtering and order")
     CHECK(titles(list) == "Copy, Save As, Save, Swap Lines");
     list.setQuery("save");
     CHECK(titles(list) == "Save, Save As"); // equally good: the shorter first
-    CHECK(list.rows()[0].positions == std::vector<size_t>{0, 1, 2, 3});
+    CHECK(list.rows()[0].titleMatches == std::vector<size_t>{0, 1, 2, 3});
     list.setQuery("sa");
     CHECK(titles(list) == "Save, Save As, Swap Lines");
     list.setQuery("xyz");

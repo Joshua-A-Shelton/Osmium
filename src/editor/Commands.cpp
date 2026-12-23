@@ -36,6 +36,7 @@ constexpr Command commandList[] = {
     {"tab.moveDown", "Move Tab Down"},
     {"tab.toNewWindow", "Move Tab to New Window"},
     {"tab.toNextWindow", "Move Tab to Next Window"},
+    {"file.quickOpen", "Quick Open"},
     {"files.toggle", "Show or Hide Files"},
     {"files.focus", "Go to Files"},
     {"files.newFile", "New File"},
@@ -57,7 +58,7 @@ constexpr Command commandList[] = {
     {"menu.left", "Previous Menu", repeats},
     {"menu.right", "Next Menu", repeats},
     {"palette.show", "Show Commands"},
-    {"palette.run", "Run Selected"},
+    {"palette.run", "Choose Selected"},
     {"palette.close", "Close"},
     {"palette.up", "Up", repeats},
     {"palette.down", "Down", repeats},
@@ -131,6 +132,7 @@ struct DefaultKey
 constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+O", "file.open"},
     {"Ctrl+K Ctrl+O", "project.open"},
+    {"Ctrl+P", "file.quickOpen"},
     {"Ctrl+S", "file.save"},
     {"Ctrl+Shift+S", "file.saveAs"},
     {"Ctrl+W", "file.close"},
@@ -298,9 +300,9 @@ std::string newKeyFile()
 //
 // "keys" is a shortcut, or several to press one after another. "context"
 // may limit it to one place: "editor" (a file's text), "field" (one-line
-// text fields), "palette" (the command palette), "menu" (an open menu),
-// "tree" (the file tree) or "naming" (while a name is typed there). null as
-// the command removes a built-in shortcut.
+// text fields), "palette" (the command palette and quick open), "menu" (an
+// open menu), "tree" (the file tree) or "naming" (while a name is typed
+// there). null as the command removes a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
     // { "keys": "Ctrl+K Ctrl+W", "command": "file.close" },

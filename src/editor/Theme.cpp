@@ -20,7 +20,7 @@ constexpr ThemeColor colorList[] = {
     {"background", &Theme::background, "behind the text"},
     {"panel", &Theme::panel, "tabs, status line, text fields"},
     {"gutter", &Theme::gutter, "behind the line numbers"},
-    {"popup", &Theme::popup, "the command palette"},
+    {"popup", &Theme::popup, "the command palette and quick open"},
     {"border", &Theme::border, "around popups; buttons under the pointer"},
     {"hover", &Theme::hover, "tabs and rows under the pointer"},
     {"selection", &Theme::selection, "selected text and rows"},

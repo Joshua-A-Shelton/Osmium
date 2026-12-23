@@ -24,8 +24,8 @@ std::span<const Command> commands();
 const Command* findCommand(std::string_view name); // null if there's none
 
 // The key contexts: a file's text, any one-line text field, the command
-// palette (its list; what's typed goes to the field in it), an open menu, and
-// the file tree (or while a name is typed in it, "naming").
+// palette and quick open (the list; what's typed goes to the field in it), an
+// open menu, and the file tree (or while a name is typed in it, "naming").
 constexpr std::string_view editorContext = "editor";
 constexpr std::string_view fieldContext = "field";
 constexpr std::string_view paletteContext = "palette";

@@ -45,8 +45,9 @@ Result<Contents> readFolder(const std::filesystem::path& folder, Ignores ignores
         {
             std::string text = pathText(name);
             bool isFolder = at->is_directory(unknown);
-            bool isIgnored = ignores.contains(name, isFolder && !at->is_symlink(unknown));
-            found.push_back({{std::move(name), isFolder, isIgnored}, lowerCase(text), text});
+            bool isLink = at->is_symlink(unknown);
+            bool isIgnored = ignores.contains(name, isFolder && !isLink);
+            found.push_back({{std::move(name), isFolder, isIgnored, isLink}, lowerCase(text), text});
         }
         at.increment(error);
     }

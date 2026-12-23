@@ -1,7 +1,9 @@
 # project: the folder that's open (spec §10.6): its file tree,
 # .gitignore, noticing changes on disk (which has a thread), the system's
-# trash, and later searching. No widgets, so all of it is unit tested.
+# trash, the list for quick open, and later searching. No widgets, so all of it is unit tested.
 add_library(osmium_project STATIC
+    FileList.h
+    FileList.cpp
     FileTree.h
     FileTree.cpp
     FolderChanges.h

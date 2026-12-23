@@ -16,6 +16,7 @@
 #include "core/WorkerPool.h"
 #include "editor/FileTreeView.h"
 #include "editor/PanelWidgets.h"
+#include "editor/QuickOpen.h"
 #include "editor/TextPainter.h"
 #include "editor/UserFiles.h"
 #include "editor/Workspace.h"
@@ -126,6 +127,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::function<void()> changed;
     std::function<void()> watchFolders;
     std::function<void()> stopNaming;
+    std::function<void()> fileInFront;
     auto refreshWindows = [&] {
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
@@ -165,6 +167,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             .activeChanged =
                 [&] {
                     stopNaming(); // it was in the panel that was active, if any
+                    fileInFront();
                     changed();
                 },
             .changed = refreshWindows,
@@ -185,6 +188,12 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         focusedWindow().updateInputArea();
     };
 
+    editor::QuickOpen quickOpen({
+        .runInBackground = runInBackground,
+        .tell = [&](const std::string& message) { session.showMessage(message); },
+        .userIgnoreFile = platform::gitIgnoreFile(),
+    });
+
     // The folder that's open, and the panel that shows it.
     using editor::PanelKind;
     editor::PanelWidgets panels;
@@ -197,7 +206,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .changeOnDisk = [&](project::Project::Job job) { session.changeOnDisk(std::move(job)); },
         .created = [&](const std::filesystem::path& file) { session.open(file); },
         .renamed =
-            [&](const std::filesystem::path& from, const std::filesystem::path& to) { session.renamed(from, to); },
+            [&](const std::filesystem::path& from, const std::filesystem::path& to) {
+                session.renamed(from, to);
+                quickOpen.renamed(from, to);
+            },
         .deleted =
             [&](const std::filesystem::path& path, bool forGood) {
                 workspace.closeDeleted(path);
@@ -217,6 +229,18 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     });
 
     stopNaming = [&] { project.stopNaming(); };
+
+    // The file the user is looking at, or was before going to a panel.
+    auto currentFile = [&] {
+        const editor::Tab* tab = workspace.fileTab();
+        return tab ? tab->view()->file.buffer.path() : std::filesystem::path();
+    };
+    fileInFront = [&] {
+        if (std::filesystem::path file = currentFile(); !file.empty())
+        {
+            quickOpen.wasInFront(file);
+        }
+    };
 
     // Changes on disk, in the expanded folders and those of open files. The
     // watcher reports on its own thread. Without one, everything else works.
@@ -249,6 +273,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         std::filesystem::path folder = cleanPath(path);
         auto show = [&, folder] {
             project.open(folder);
+            quickOpen.setFolder(folder);
             workspace.focusPanel(PanelKind::Files);
         };
         if (!project.tree())
@@ -419,6 +444,11 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     const AppCommand appCommands[] = {
         {"file.open", openDialog},
         {"project.open", folderDialog},
+        {"file.quickOpen",
+         [&](AppWindow& from) {
+             from.openPicker(quickOpen.open(currentFile()), "file.quickOpen",
+                             [&](const std::string& choice) { session.open(quickOpen.fileOf(choice)); });
+         }},
         {"files.toggle", [&](AppWindow&) { workspace.togglePanel(PanelKind::Files); }},
         {"files.focus", [&](AppWindow&) { workspace.focusPanel(PanelKind::Files); }},
         {"files.newFile", inFileTree("files.newFile")},

@@ -23,7 +23,7 @@ struct Theme
     render::Color background; // behind the text
     render::Color panel;      // tabs, status line, text fields
     render::Color gutter;     // behind the line numbers
-    render::Color popup;      // the command palette
+    render::Color popup;      // the command palette, quick open
     render::Color border;     // around popups; buttons under the pointer
     render::Color hover;      // tabs and rows under the pointer
     render::Color selection;  // selected text and rows

@@ -2,6 +2,7 @@
 
 #include "core/File.h"
 #include "editor/Commands.h"
+#include "editor/PaletteList.h"
 #include "editor/TabDrag.h"
 #include "ui/Box.h"
 
@@ -300,16 +301,16 @@ void AppWindow::updateInputArea()
 
 editor::TextField* AppWindow::focusedField() const
 {
-    return palette ? &palette->field() : panes->focusedField();
+    return picker ? &picker->field() : panes->focusedField();
 }
 
 void AppWindow::showCaret(bool on)
 {
     caretOn = on;
     panes->setCaretVisible(on);
-    if (palette)
+    if (picker)
     {
-        palette->field().setCaretVisible(on);
+        picker->field().setCaretVisible(on);
     }
 }
 
@@ -342,42 +343,55 @@ void AppWindow::setInvisible(bool on)
     }
 }
 
-// --- The command palette and the menu ---------------------------------------------
+// --- The picker and the menu --------------------------------------------------------
 
 // It lists what the shortcuts would do where the focus was, and that's where
 // the chosen command goes.
 void AppWindow::showPalette()
 {
-    if (palette)
-    {
-        return;
-    }
-    std::vector<editor::PaletteEntry> entries =
-        editor::paletteEntries(shared.recentCommands, shared.userFiles.keymap(), tree.keyContexts());
-    palette = &tree.showOverlay(
-        std::make_unique<editor::CommandPalette>(shared.painter, shared.userFiles.theme(), std::move(entries)));
-    tree.setFocus(&palette->field());
-    palette->field().setOnError(
+    closePicker();
+    auto commands = std::make_shared<editor::PaletteList>(
+        editor::paletteEntries(shared.recentCommands, shared.userFiles.keymap(), tree.keyContexts()));
+    openPicker(std::move(commands), "palette.show", [this](const std::string& command) {
+        std::erase(shared.recentCommands, command);
+        shared.recentCommands.insert(shared.recentCommands.begin(), command);
+        runCommand(command);
+    });
+}
+
+void AppWindow::openPicker(std::shared_ptr<editor::PickerList> list, std::string_view showCommand,
+                           std::function<void(const std::string& choice)> picked)
+{
+    closePicker();
+    picker = &tree.showOverlay(std::make_unique<editor::Picker>(shared.painter, shared.userFiles.theme(),
+                                                                std::move(list), showCommand));
+    tree.setFocus(&picker->field());
+    picker->field().setOnError(
         [this](const Error& error) { shared.workspace.files().showMessage(sentence(error.message), true); });
     auto fieldChanged = [this] {
         restartBlink();
         updateInputArea();
     };
-    palette->setOnFieldChanged(fieldChanged);
+    picker->setOnFieldChanged(fieldChanged);
     fieldChanged();
-    palette->setOnClose([this](std::string command) {
-        tree.closeOverlay(*std::exchange(palette, nullptr));
+    picker->setOnClose([this, picked = std::move(picked)](const std::string& choice) {
+        closePicker();
+        if (!choice.empty())
+        {
+            picked(choice);
+            shared.workspace.finishSwitch(); // there's no Ctrl to release
+        }
+    });
+}
+
+void AppWindow::closePicker()
+{
+    if (picker)
+    {
+        tree.closeOverlay(*std::exchange(picker, nullptr));
         restartBlink();
         updateInputArea();
-        if (command.empty())
-        {
-            return;
-        }
-        std::erase(shared.recentCommands, command);
-        shared.recentCommands.insert(shared.recentCommands.begin(), command);
-        runCommand(command);
-        shared.workspace.finishSwitch(); // there's no Ctrl to release
-    });
+    }
 }
 
 // The menu's popup, too, goes by where the focus was.
@@ -448,7 +462,7 @@ void AppWindow::runCommand(std::string_view name)
     }
     else if (name == "menu.open")
     {
-        if (!palette && isMain())
+        if (!picker && isMain())
         {
             openMenu(0);
             menu->selectFirst();

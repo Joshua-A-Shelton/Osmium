@@ -69,16 +69,15 @@ void StartScreen::displayScaleChanged()
 ui::Rect StartScreen::rowRect(size_t row) const
 {
     LineMetrics m = metrics();
-    size_t titles = 0;
-    size_t details = 0;
+    float titles = 0;
+    float details = 0;
     for (const MenuRow& each : rows)
     {
-        titles = std::max(titles, columnsOf(each.title, tabWidth));
-        details = std::max(details, columnsOf(each.keys, tabWidth));
+        titles = std::max(titles, painter.width(each.title, m));
+        details = std::max(details, painter.width(each.keys, m));
     }
     const ui::Rect& area = bounds();
-    float columns = static_cast<float>(titles + details) + gap + 2.0f * rowPadding;
-    float width = std::min(std::round(columns * m.advance), area.width);
+    float width = std::min(std::ceil(titles + details + (gap + 2.0f * rowPadding) * m.advance), area.width);
     float height = static_cast<float>(rows.size()) * m.lineHeight;
     float top = area.y + std::max(0.0f, std::round((area.height - height) / 2.0f));
     return {area.x + std::round((area.width - width) / 2.0f), top + static_cast<float>(row) * m.lineHeight, width,
@@ -170,10 +169,10 @@ Result<void> StartScreen::draw(render::DrawList& list)
     const ui::Rect& area = bounds();
     LineMetrics m = metrics();
     uint16_t clip = list.addClip(area.x, area.y, area.width, area.height);
-    size_t titles = 0;
+    float titles = 0;
     for (const MenuRow& row : rows)
     {
-        titles = std::max(titles, columnsOf(row.title, tabWidth));
+        titles = std::max(titles, painter.width(row.title, m));
     }
     for (size_t i = 0; i < rows.size(); ++i)
     {
@@ -190,7 +189,7 @@ Result<void> StartScreen::draw(render::DrawList& list)
         }
         float left = std::round(r.x + rowPadding * m.advance);
         float right = r.x + r.width - rowPadding * m.advance;
-        float details = std::round(left + (static_cast<float>(titles) + gap) * m.advance);
+        float details = std::round(left + titles + gap * m.advance);
         float baseline = r.y + m.baseline;
         render::Color color = row.kind == MenuRow::Kind::Heading ? theme.faintText : theme.text;
         Result<void> drawn =

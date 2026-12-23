@@ -47,13 +47,13 @@ std::string_view MenuBar::titleOf(size_t menu) const
 
 float MenuBar::width(bool isFolded) const
 {
-    float columns = 0;
+    LineMetrics m = metrics();
+    float width = 0;
     for (size_t i = 0; i < (isFolded ? 1 : menus().size()); ++i)
     {
-        columns += 2.0f * titlePadding +
-                   static_cast<float>(columnsOf(isFolded ? foldedTitle : menus()[i].title, tabWidth));
+        width += 2.0f * titlePadding * m.advance + painter.width(isFolded ? foldedTitle : menus()[i].title, m);
     }
-    return std::ceil(columns * metrics().advance);
+    return std::ceil(width);
 }
 
 void MenuBar::layout()
@@ -63,13 +63,13 @@ void MenuBar::layout()
 
 ui::Rect MenuBar::titleRect(size_t menu) const
 {
-    float advance = metrics().advance;
+    LineMetrics m = metrics();
     float x = bounds().x;
     float titleWidth = 0;
     for (size_t i = 0; i <= menu; ++i)
     {
         x += titleWidth;
-        titleWidth = (2.0f * titlePadding + static_cast<float>(columnsOf(titleOf(i), tabWidth))) * advance;
+        titleWidth = 2.0f * titlePadding * m.advance + painter.width(titleOf(i), m);
     }
     return {std::round(x), bounds().y, std::round(titleWidth), bounds().height};
 }
@@ -352,7 +352,7 @@ Result<void> WindowButtons::drawPlain(render::DrawList& list, size_t index)
         LineMetrics m = painter.metrics(18.0f * scale, 1.0f);
         float baseline = std::round(area.y + (area.height - m.lineHeight) / 2.0f) + m.baseline;
         uint16_t clip = list.addClip(area.x, area.y, area.width, area.height);
-        return painter.drawLine(list, "×", m, tabWidth, std::round(area.x + (area.width - m.advance) / 2.0f), baseline,
+        return painter.drawLine(list, "×", m, tabWidth, std::round(area.x + (area.width - painter.width("×", m)) / 2.0f), baseline,
                                 area.x, area.x + area.width, color, clip);
     }
     }
@@ -515,7 +515,7 @@ Result<void> TitleBar::draw(render::DrawList& list)
     LineMetrics m = metrics();
     float from = menu->bounds().x + menu->bounds().width + m.advance;
     float to = right->bounds().x - m.advance;
-    float width = static_cast<float>(columnsOf(title, tabWidth)) * m.advance;
+    float width = painter.width(title, m);
     float x = bar.x + (bar.width - width) / 2.0f;
     if (x < from || x + width > to)
     {

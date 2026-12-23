@@ -84,9 +84,10 @@ protected:
 
 private:
     LineMetrics metrics() const;
-    float textLeft() const; // where the first column is when not scrolled
-    float visibleColumns() const;
-    float columnX(size_t offset) const;
+    float textLeft() const; // where the text starts when not scrolled
+    float visibleWidth() const;
+    float widthUpTo(size_t offset) const;
+    float xOf(size_t offset) const;
     size_t offsetAt(float x) const;
     void changed();
     void revealCaret();
@@ -100,7 +101,7 @@ private:
     std::function<void()> onChanged;
     std::function<void(const Error&)> onError;
     std::function<void()> onFocused;
-    double leftColumn = 0; // scrolled sideways, if the text doesn't fit
+    float scrolled = 0; // sideways, in pixels, if the text doesn't fit
     bool caretVisible = true;
     bool dragging = false;
 };

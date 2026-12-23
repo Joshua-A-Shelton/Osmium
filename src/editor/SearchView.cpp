@@ -263,8 +263,8 @@ void SearchView::layout()
 
     std::string_view fold = replaces ? "▾" : "▸";
     float left = area.x + padding;
-    buttons.add("search.toggleReplace", fold, {left, y, TextButtons::widthOf(fold, m), m.lineHeight});
-    float fieldLeft = left + TextButtons::widthOf(fold, m) + padding;
+    buttons.add("search.toggleReplace", fold, {left, y, TextButtons::widthOf(fold, painter, m), m.lineHeight});
+    float fieldLeft = left + TextButtons::widthOf(fold, painter, m) + padding;
     float fieldWidth = std::max(0.0f, right - fieldLeft);
     place(*queryField, {fieldLeft, y, fieldWidth, m.lineHeight});
     y += m.lineHeight + padding;
@@ -280,7 +280,7 @@ void SearchView::layout()
 
     float x = fieldLeft;
     auto addButton = [&](std::string_view command, std::string_view label, bool isOn) {
-        float width = TextButtons::widthOf(label, m);
+        float width = TextButtons::widthOf(label, painter, m);
         if (x + width <= right)
         {
             buttons.add(command, label, {x, y, width, m.lineHeight}, isOn);
@@ -298,7 +298,7 @@ void SearchView::layout()
     float summaryRight = right;
     if (replace.canUndo())
     {
-        float width = TextButtons::widthOf("Undo", m);
+        float width = TextButtons::widthOf("Undo", painter, m);
         summaryRight -= width;
         buttons.add("search.undoReplace", "Undo", {summaryRight, y, width, m.lineHeight});
     }
@@ -455,7 +455,7 @@ Result<void> SearchView::drawRow(render::DrawList& list, size_t index, uint16_t 
     // Returns where it ends.
     auto drawText = [&](std::string_view text, float left, render::Color color) -> Result<float> {
         Result<void> drawn = painter.drawLine(list, text, m, tabWidth, left, baseline, area.x, right, color, clip);
-        float end = left + static_cast<float>(columnsOf(text, tabWidth)) * m.advance;
+        float end = left + painter.width(text, m);
         return drawn ? Result<float>(end) : std::unexpected(drawn.error());
     };
     auto finish = [](const Result<float>& drawn) {
@@ -505,8 +505,8 @@ Result<void> SearchView::drawRow(render::DrawList& list, size_t index, uint16_t 
         {
             break; // in the part that isn't shown
         }
-        float x0 = x + static_cast<float>(columnsOf(text.substr(0, start), tabWidth)) * m.advance;
-        float x1 = x + static_cast<float>(columnsOf(text.substr(0, matchEnd), tabWidth)) * m.advance;
+        float x0 = x + painter.width(text.substr(0, start), m);
+        float x1 = x + painter.width(text.substr(0, matchEnd), m);
         if (x0 >= right)
         {
             break;

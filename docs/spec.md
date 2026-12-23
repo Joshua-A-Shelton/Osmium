@@ -125,6 +125,24 @@ under OFL; Osmium's code is unaffected. Users can also pick any installed
 font, which Osmium finds with its **own scan** of the standard font
 folders (no fontconfig).
 
+**Two fonts, decided and built (2026-12-23):**
+
+- **Files' text** is in `editor.font`: JetBrains Mono unless changed. It
+  must be monospace, as that text is placed on a grid of columns.
+- **Menus, tabs, panels, the title bar and the status line** are in
+  `window.font`: **the desktop's own** unless changed (`"system"`). KDE says
+  which that is in `kdeglobals`, and Windows when it's asked. Elsewhere it's
+  the first one there of a few usual ones. Its characters follow each other
+  by their own widths (`text/Typeface.h`), without kerning.
+- A font is named by its family (then it's the one nearest to regular) or
+  its full name. Files with a fitting name are looked at first, which takes
+  under a millisecond; one that isn't there takes about 8, with 700 fonts.
+- The bundled font stands in for a font that can't be used, with a message
+  if the settings named it, and for single characters a font doesn't have,
+  such as ▸ and ●.
+- Fonts with CFF outlines (most .otf files) and collections (.ttc) can't be
+  used yet, and of a variable font only its default weight.
+
 ### 4.2 Written in-house (no dependency)
 
 JSON (LSP, DAP, settings), the text buffer, the UI toolkit, the terminal
@@ -708,7 +726,7 @@ neither SDL nor Slag, so layout and routing are unit tested.
   changed: the desktop's own colors (§10.5), or Osmium's "light" and "dark"
   where it has none. `settings.json` holds the
   user's settings; the workspace layer comes with M4. Built: font size,
-  line height, tab width, caret blinking, themes. Files apply when saved
+  line height, tab width, caret blinking, themes, fonts (§4.1). Files apply when saved
   in Osmium; one that isn't valid JSON changes nothing. `settings.edit`
   (Ctrl+,) and `theme.edit` (Ctrl+K Ctrl+T) open them, first making ones
   that list every default.
@@ -1828,6 +1846,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Sessions: one for each folder, in the system's state folder; unsaved text backed up while typing, asked about after a crash; one Osmium per session | §10.7 | 2026-12-22 |
 | A start screen with recent folders and New Project; reopening the last folder is a setting, off by default | §10.7 | 2026-12-22 |
 | Project settings: `.osmium/settings.json`, only about editing | §10.2 | 2026-12-22 |
+| Fonts: the interface in the desktop's own, files' text in JetBrains Mono; both are settings | §4.1 | 2026-12-23 |
 | Zoom: of everything, or only the files' text (also Ctrl+wheel); the same in all windows; remembered, but not in the settings | §10.2 | 2026-12-23 |
 | Encodings: files keep theirs, told only by the byte order mark; it can be changed; damaged UTF-16 is kept as it was | §7.1 | 2026-12-23 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |

@@ -135,8 +135,8 @@ TEST_CASE("settings: a new file changes nothing, and what it lists are the defau
     CHECK(settingsFrom(newSettingsFile(), settings).empty());
     CHECK(settings == Settings{});
     std::string all = uncommented(newSettingsFile());
-    CHECK(parsed(all).object()->size() == 10);
-    settings = {"x", "x", "x", 20, 2, 2, false, false, 0, true};
+    CHECK(parsed(all).object()->size() == 12);
+    settings = {"x", "x", "x", "x", "x", 20, 2, 2, false, false, 0, true};
     CHECK(settingsFrom(all, settings).empty());
     CHECK(settings == Settings{});
 }

@@ -282,6 +282,7 @@ private:
     size_t loading = 0;
     uint64_t openAllRound = 0; // another one if those before it are cancelled
     std::optional<Message> currentMessage;
+    bool saysLoading = false; // that's what the message is
 
     // Saves run one at a time, in the order asked for (two writers could
     // finish out of order). Each has its own snapshot, so later edits don't

@@ -56,7 +56,7 @@ Result<void> StatusLine::draw(render::DrawList& list)
 
     // The detail, right-aligned; the text gets what's left, a column short
     // of it, and is cut off if it doesn't fit.
-    float detailWidth = static_cast<float>(columnsOf(detail, tabWidth)) * m.advance;
+    float detailWidth = painter.width(detail, m);
     float detailX = std::round(right - detailWidth);
     if (Result<void> drawn = painter.drawLine(list, detail, m, tabWidth, detailX, baseline, x, right, theme.mutedText, clip);
         !drawn)

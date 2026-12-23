@@ -5,11 +5,12 @@
 // generated up front (preloadAscii), so that the first text on screen
 // doesn't wait for them.
 //
-// A cache refers to its Font, which must outlive it.
+// A cache refers to its fonts, which must outlive it.
 
 #include "core/Error.h"
 #include "text/Font.h"
 #include "text/GlyphAtlas.h"
+#include "text/Typeface.h"
 
 #include <array>
 #include <cstdint>
@@ -27,12 +28,15 @@ constexpr uint32_t subpixelSteps = 4;
 class CoverageGlyphCache
 {
 public:
-    explicit CoverageGlyphCache(const Font& font);
+    explicit CoverageGlyphCache(const Typeface& typeface, uint32_t pageSize = 1024);
+    explicit CoverageGlyphCache(const Font& font) : CoverageGlyphCache(Typeface(font))
+    {
+    }
 
     // The glyph at `pixelSize` (pixels per em), rasterized for a pen whose
     // fractional x is subpixel / subpixelSteps. A glyph that can't be made
     // (a broken outline) comes back empty, after logging a warning once.
-    AtlasGlyph glyph(GlyphId id, float pixelSize, uint32_t subpixel);
+    AtlasGlyph glyph(GlyphId id, float pixelSize, uint32_t subpixel); // of the main font
 
     // The same for a character, by its code point. Quicker for ASCII, nearly
     // all of what a frame draws: found in a table, without the font's
@@ -45,6 +49,11 @@ public:
     // Forgets every glyph, for when other sizes are needed from now on. They
     // are all in other places afterwards.
     void clear();
+    void setTypeface(const Typeface& newTypeface); // the same, with other fonts
+    const Typeface& typeface() const
+    {
+        return fonts;
+    }
 
     GlyphAtlas& atlas()
     {
@@ -52,7 +61,9 @@ public:
     }
 
 private:
-    const Font& font;
+    AtlasGlyph glyphOf(const Typeface::Face& face, float pixelSize, uint32_t subpixel);
+
+    Typeface fonts;
     GlyphAtlas glyphAtlas;
     std::unordered_map<uint64_t, AtlasGlyph> glyphs;
 

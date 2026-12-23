@@ -254,29 +254,29 @@ Result<float> Picker::drawMatched(render::DrawList& drawList, std::string_view t
 {
     // In runs of matched and other characters.
     LineMetrics m = metrics();
-    size_t column = 0;
+    float end = x; // of what's drawn
     size_t next = 0; // into `matched`
     for (size_t start = 0; start < text.size();)
     {
         bool isMatched = next < matched.size() && matched[next] == start;
-        size_t end = start;
-        while (end < text.size() && (next < matched.size() && matched[next] == end) == isMatched)
+        size_t stop = start;
+        while (stop < text.size() && (next < matched.size() && matched[next] == stop) == isMatched)
         {
             next += isMatched ? 1 : 0;
-            ++end;
+            ++stop;
         }
-        std::string_view run = text.substr(start, end - start);
+        std::string_view run = text.substr(start, stop - start);
         if (Result<void> drawn =
-                painter.drawLine(drawList, run, m, tabWidth, x + static_cast<float>(column) * m.advance, baseline, x,
+                painter.drawLine(drawList, run, m, tabWidth, end, baseline, x,
                                  right, isMatched ? theme.accent : color, clip);
             !drawn)
         {
             return std::unexpected(drawn.error());
         }
-        column += columnsOf(run, tabWidth);
-        start = end;
+        end += painter.width(run, m);
+        start = stop;
     }
-    return x + static_cast<float>(column) * m.advance;
+    return end;
 }
 
 Result<void> Picker::drawRow(render::DrawList& drawList, size_t row, uint16_t clip)
@@ -295,7 +295,7 @@ Result<void> Picker::drawRow(render::DrawList& drawList, size_t row, uint16_t cl
     float baseline = area.y + m.baseline;
     if (!shown.keys.empty())
     {
-        float keysX = std::round(right - static_cast<float>(columnsOf(shown.keys, tabWidth)) * m.advance);
+        float keysX = std::round(right - painter.width(shown.keys, m));
         if (Result<void> drawn = painter.drawLine(drawList, shown.keys, m, tabWidth, keysX, baseline, left, right,
                                                   theme.mutedText, clip);
             !drawn)

@@ -17,15 +17,24 @@ constexpr char32_t lastAscii = U'~';
 
 } // namespace
 
-CoverageGlyphCache::CoverageGlyphCache(const Font& sourceFont) : font(sourceFont), glyphAtlas(1)
+CoverageGlyphCache::CoverageGlyphCache(const Typeface& typeface, uint32_t pageSize) : fonts(typeface), glyphAtlas(1, pageSize)
 {
 }
 
 AtlasGlyph CoverageGlyphCache::glyph(GlyphId id, float pixelSize, uint32_t subpixel)
 {
-    // One key from all three: the glyph, the size in 1/64 pixels, and the step.
+    return glyphOf({&fonts.font(), id, false}, pixelSize, subpixel);
+}
+
+AtlasGlyph CoverageGlyphCache::glyphOf(const Typeface::Face& face, float pixelSize, uint32_t subpixel)
+{
+    const Font& font = *face.font;
+    GlyphId id = face.glyph;
+    // One key from all four: the glyph, the size in 1/64 pixels, the step, and
+    // which font.
     uint64_t size64 = static_cast<uint64_t>(std::lround(pixelSize * 64.0f));
-    uint64_t key = uint64_t{id} | (size64 << 16) | (uint64_t{subpixel % subpixelSteps} << 48);
+    uint64_t key = uint64_t{id} | (size64 << 16) | (uint64_t{subpixel % subpixelSteps} << 48) |
+                   (uint64_t{face.isFallback} << 56);
     if (auto found = glyphs.find(key); found != glyphs.end())
     {
         return found->second;
@@ -69,7 +78,7 @@ AtlasGlyph CoverageGlyphCache::characterGlyph(char32_t character, float pixelSiz
 {
     if (character >= asciiCount)
     {
-        return glyph(font.glyphFor(character), pixelSize, subpixel);
+        return glyphOf(fonts.faceFor(character), pixelSize, subpixel);
     }
     // A handful of sizes at most: the editor's and the interface's.
     auto table = std::ranges::find(asciiTables, pixelSize, &AsciiTable::pixelSize);
@@ -81,7 +90,7 @@ AtlasGlyph CoverageGlyphCache::characterGlyph(char32_t character, float pixelSiz
     std::optional<AtlasGlyph>& known = table->glyphs[character * subpixelSteps + subpixel % subpixelSteps];
     if (!known)
     {
-        known = glyph(font.glyphFor(character), pixelSize, subpixel);
+        known = glyphOf(fonts.faceFor(character), pixelSize, subpixel);
     }
     return *known;
 }
@@ -92,7 +101,7 @@ void CoverageGlyphCache::preloadAscii(float pixelSize)
     {
         for (uint32_t step = 0; step < subpixelSteps; ++step)
         {
-            glyph(font.glyphFor(c), pixelSize, step);
+            glyphOf(fonts.faceFor(c), pixelSize, step);
         }
     }
 }
@@ -102,6 +111,12 @@ void CoverageGlyphCache::clear()
     glyphs.clear();
     asciiTables.clear();
     glyphAtlas.clear();
+}
+
+void CoverageGlyphCache::setTypeface(const Typeface& newTypeface)
+{
+    fonts = newTypeface;
+    clear();
 }
 
 MsdfGlyphCache::MsdfGlyphCache(const Font& sourceFont, float texelsPerEm, float range)

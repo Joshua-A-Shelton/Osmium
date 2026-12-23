@@ -221,11 +221,11 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+K Ctrl+F", "search.toggle"},
     {"F4", "search.next"},
     {"Shift+F4", "search.previous"},
-    {"Ctrl+Shift+=", "zoom.in"}, // where + needs Shift
     {"Ctrl+=", "zoom.in"},
+    {"Ctrl+Shift+=", "zoom.in"}, // where + needs Shift
     {"Ctrl+-", "zoom.out"},
-    {"Ctrl+K Ctrl+Shift+=", "zoom.textIn"},
     {"Ctrl+K Ctrl+=", "zoom.textIn"},
+    {"Ctrl+K Ctrl+Shift+=", "zoom.textIn"},
     {"Ctrl+K Ctrl+-", "zoom.textOut"},
     {"Ctrl+0", "zoom.reset"},
     {"F10", "menu.open"},

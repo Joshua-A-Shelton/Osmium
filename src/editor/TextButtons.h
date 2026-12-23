@@ -20,7 +20,8 @@ namespace osmium::editor {
 class TextButtons
 {
 public:
-    static float widthOf(std::string_view label, const LineMetrics& metrics); // with some room around it
+    // With some room around it.
+    static float widthOf(std::string_view label, const TextPainter& painter, const LineMetrics& metrics);
 
     void clear() // for placing them again
     {

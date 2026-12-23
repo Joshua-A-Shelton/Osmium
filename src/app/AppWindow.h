@@ -55,7 +55,8 @@ public:
     struct Shared
     {
         render::Renderer& renderer;
-        editor::TextPainter& painter;
+        editor::TextPainter& painter;     // for all but
+        editor::TextPainter& textPainter; // files' text
         editor::UserFiles& userFiles;
         editor::Workspace& workspace;
         editor::PanelWidgets& panels;

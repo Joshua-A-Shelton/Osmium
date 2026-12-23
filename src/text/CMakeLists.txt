@@ -18,5 +18,9 @@ add_library(osmium_text STATIC
     GlyphAtlas.h
     GlyphAtlas.cpp
     GlyphCache.h
-    GlyphCache.cpp)
+    GlyphCache.cpp
+    Typeface.h
+    Typeface.cpp
+    FontFinder.h
+    FontFinder.cpp)
 target_link_libraries(osmium_text PUBLIC osmium_core)

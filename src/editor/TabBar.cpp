@@ -102,8 +102,9 @@ void TabBar::layout()
 
 float TabBar::tabWidth(const Tab& tab) const
 {
-    float columns = static_cast<float>(columnsOf(tab.title, titleTabWidth));
-    return std::round((leftPadding + columns + closeGap + closeColumns + rightPadding) * metrics().advance);
+    LineMetrics m = metrics();
+    float around = (leftPadding + closeGap + closeColumns + rightPadding) * m.advance;
+    return std::round(painter.width(tab.title, m) + around);
 }
 
 ui::Rect TabBar::tabRect(size_t index) const
@@ -428,7 +429,7 @@ Result<void> TabBar::drawTab(render::DrawList& list, const Tab& tab, const ui::R
                      static_cast<uint8_t>(std::round(3.0f * displayScale())), clip);
     }
     const char* mark = overClose ? "×" : tab.modified ? "●" : isActive || isHovered ? "×" : "";
-    return painter.drawLine(list, mark, m, titleTabWidth, close.x + (close.width - m.advance) / 2.0f, baseline, left,
+    return painter.drawLine(list, mark, m, titleTabWidth, close.x + (close.width - painter.width(mark, m)) / 2.0f, baseline, left,
                             right, color, clip);
 }
 

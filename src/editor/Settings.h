@@ -15,6 +15,8 @@ struct Settings
     std::string theme = "system"; // a theme's name, or this: one of the two below
     std::string lightTheme = "desktop"; // the desktop's own colors (DesktopTheme.h),
     std::string darkTheme = "desktop";  // or if it has none, "light" and "dark"
+    std::string font = "JetBrains Mono";   // of files' text, by its name
+    std::string interfaceFont = "system"; // of all the rest; or this: the desktop's own
     double fontSize = 14;    // logical pixels
     double lineHeight = 1.4; // a multiple of the font size
     size_t tabWidth = 4;

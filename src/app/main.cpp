@@ -22,6 +22,7 @@
 #include "editor/FileTreeView.h"
 #include "editor/FolderReplace.h"
 #include "editor/FolderSearch.h"
+#include "editor/Fonts.h"
 #include "editor/PanelWidgets.h"
 #include "editor/QuickOpen.h"
 #include "editor/RecentFolders.h"
@@ -120,9 +121,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     }
     (*renderer)->setBlendSpace(blendSpace);
 
-    // Everything draws text through one painter, which owns the glyph cache
-    // and its textures.
-    editor::TextPainter painter(*font, **renderer);
+    editor::Fonts fonts(std::move(*font), platform::fontFolders());
 
     // The user's settings, theme and shortcuts. Mistakes in them are shown
     // once there's a status line.
@@ -147,6 +146,21 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         std::ranges::move((userFiles.*load)(), std::back_inserter(startProblems));
     }
     readButtons();
+
+    // The painters own the glyph caches and their textures. The first is for
+    // all but files' text.
+    auto loadFonts = [&](bool& isNew) {
+        std::vector<std::string> names = platform::interfaceFonts();
+        if (!kdeFolder.empty())
+        {
+            names.insert(names.begin(), editor::readDesktopFont(colorScheme));
+        }
+        return fonts.load(userFiles.settings(), names, isNew);
+    };
+    bool isNewFont = false;
+    std::ranges::move(loadFonts(isNewFont), std::back_inserter(startProblems));
+    editor::TextPainter painter(fonts.interfaceFace(), editor::TextPainter::Spacing::Natural, **renderer);
+    editor::TextPainter textPainter(fonts.textFace(), editor::TextPainter::Spacing::Columns, **renderer);
 
     // The open files, and the windows, panes and tabs they're in. Jobs run
     // on the pool, and what they return comes back to the main thread. (Not
@@ -242,7 +256,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     // After a command that moved a cursor or edited: show the caret, and
     // bring everything around the text up to date.
     changed = [&] {
-        session.clearMessage();
+        if (restoring == 0) // else it's the session that did it, not the user
+        {
+            session.clearMessage();
+        }
         refreshWindows();
         focusedWindow().restartBlink();
         focusedWindow().updateInputArea();
@@ -674,9 +691,21 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         readButtons(); // the theme may be the desktop's now, or not any more
         session.setTabWidth(userFiles.settings().tabWidth);
         painter.sizesChanged();
+        textPainter.sizesChanged();
+        bool isNew = false;
+        std::vector<std::string> problems = loadFonts(isNew);
+        if (isNew)
+        {
+            painter.setTypeface(fonts.interfaceFace());
+            textPainter.setTypeface(fonts.textFace());
+        }
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
             window->applySettings();
+        }
+        if (!problems.empty())
+        {
+            reportProblems(problems);
         }
     };
     // Shows the first mistake in the user's files; the log has them all.
@@ -923,6 +952,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     AppWindow::Shared shared = {
         .renderer = **renderer,
         .painter = painter,
+        .textPainter = textPainter,
         .userFiles = userFiles,
         .workspace = workspace,
         .panels = panels,

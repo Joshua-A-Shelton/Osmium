@@ -43,8 +43,8 @@ public:
         FindSettings& settings;
         std::function<void(Finder::Job)> runInBackground;
     };
-    // `message` is shown while nothing is open.
-    PaneArea(TextPainter& painter, const Theme& theme, Workspace& workspace, PanelWidgets& panels, Finding finding,
+    // `textPainter` is for files' text. `message` is shown while nothing is open.
+    PaneArea(TextPainter& painter, TextPainter& textPainter, const Theme& theme, Workspace& workspace, PanelWidgets& panels, Finding finding,
              uint64_t window, std::string message);
     ~PaneArea() override;
 
@@ -107,6 +107,7 @@ private:
     void dragDivider(PaneLayout::Divider divider, float position);
 
     TextPainter& painter;
+    TextPainter& textPainter;
     const Theme& theme;
     Workspace& workspace;
     PanelWidgets& panels;

@@ -33,12 +33,14 @@ FileSession::FileSession(Host sessionHost, size_t columnsPerTab)
 void FileSession::showMessage(std::string text, bool isError)
 {
     currentMessage = Message{std::move(text), isError};
+    saysLoading = false;
     host.changed();
 }
 
 void FileSession::clearMessage()
 {
     currentMessage.reset();
+    saysLoading = false;
 }
 
 // --- The open files -----------------------------------------------------------
@@ -85,6 +87,7 @@ void FileSession::open(const std::filesystem::path& path, std::function<void(uin
     }
     ++loading;
     showMessage(std::format("Loading {}…", pathText(path.filename())));
+    saysLoading = true;
     host.runInBackground([this, path, load, columns = tabWidth, shown = std::move(shown)]() -> std::function<void()> {
         // On a worker: `this` is only passed along, not used.
         Result<Document> loaded = loadDocument(path, columns);
@@ -114,9 +117,9 @@ void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load,
         showMessage(sentence(loaded.error().message), true);
         return;
     }
-    if (load == latestLoad)
+    if (load == latestLoad && saysLoading)
     {
-        clearMessage(); // no longer loading
+        clearMessage(); // but not something else that was said meanwhile
     }
     File* file = findByPath(path);
     if (!file) // else it was opened twice before it had loaded

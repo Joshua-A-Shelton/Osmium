@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "core/File.h"
 #include "core/Log.h"
 #include "platform/DesktopDrag.h"
 #if defined(OSMIUM_WAYLAND_DRAG)
@@ -1089,6 +1090,52 @@ std::filesystem::path configFolder()
     }
 #endif
     return base.empty() ? base : base / "osmium";
+}
+
+std::vector<std::filesystem::path> fontFolders()
+{
+    std::vector<std::filesystem::path> folders;
+    auto add = [&](std::filesystem::path base, const std::filesystem::path& inside) {
+        if (base.is_absolute())
+        {
+            folders.push_back(std::move(base) / inside);
+        }
+    };
+#if defined(_WIN32)
+    add(pathVariable("LOCALAPPDATA"), "Microsoft/Windows/Fonts");
+    add(pathVariable("SystemRoot"), "Fonts");
+#else
+    std::filesystem::path home = pathVariable("HOME");
+    std::filesystem::path data = pathVariable("XDG_DATA_HOME");
+    add(data.is_absolute() ? data : home / ".local" / "share", "fonts");
+    add(home, ".fonts");
+    const char* shared = SDL_getenv("XDG_DATA_DIRS");
+    std::string_view rest = shared && *shared ? shared : "/usr/local/share:/usr/share";
+    while (!rest.empty())
+    {
+        std::string_view base = rest.substr(0, rest.find(':'));
+        add(std::filesystem::path(base), "fonts");
+        rest.remove_prefix(std::min(rest.size(), base.size() + 1));
+    }
+#endif
+    return folders;
+}
+
+std::vector<std::string> interfaceFonts()
+{
+#if defined(_WIN32)
+    NONCLIENTMETRICSW metrics = {};
+    metrics.cbSize = sizeof(metrics);
+    std::vector<std::string> names;
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0))
+    {
+        names.push_back(pathText(std::filesystem::path(metrics.lfMessageFont.lfFaceName)));
+    }
+    names.push_back("Segoe UI");
+    return names;
+#else
+    return {"Adwaita Sans", "Cantarell", "Ubuntu Sans", "Ubuntu", "Noto Sans", "DejaVu Sans"};
+#endif
 }
 
 std::filesystem::path stateFolder()

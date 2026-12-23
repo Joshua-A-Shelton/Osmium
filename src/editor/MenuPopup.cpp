@@ -56,21 +56,22 @@ float MenuPopup::contentHeight() const
 
 ui::Rect MenuPopup::overlayRect(const ui::Rect& window) const
 {
-    size_t titles = 0;
-    size_t keys = 0;
+    LineMetrics m = metrics();
+    float titles = 0;
+    float keys = 0;
     for (const MenuRow& row : rows)
     {
-        titles = std::max(titles, columnsOf(row.title, tabWidth));
-        keys = std::max(keys, columnsOf(row.keys, tabWidth));
+        titles = std::max(titles, painter.width(row.title, m));
+        keys = std::max(keys, painter.width(row.keys, m));
     }
-    float columns = static_cast<float>(titles + keys) + (keys > 0 ? keysGap : 0) + 2.0f * rowPadding;
-    float width = std::min(std::round(columns * metrics().advance) + 2.0f * padding(), window.width);
+    float room = ((keys > 0 ? keysGap : 0) + 2.0f * rowPadding) * m.advance;
+    float width = std::min(std::ceil(titles + keys + room) + 2.0f * padding(), window.width);
     float wanted = contentHeight() + 2.0f * padding();
     float top = anchor.y + anchor.height;
-    float room = std::max(0.0f, window.y + window.height - top - padding());
-    float height = std::min(wanted, room);
+    float below = std::max(0.0f, window.y + window.height - top - padding());
+    float height = std::min(wanted, below);
     float roomAbove = anchor.y - window.y - padding();
-    if (wanted > room && roomAbove > room)
+    if (wanted > below && roomAbove > below)
     {
         height = std::min(wanted, roomAbove);
         top = anchor.y - height;
@@ -251,7 +252,7 @@ Result<void> MenuPopup::draw(render::DrawList& list)
         }
         float left = std::round(r.x + rowPadding * m.advance);
         float right = r.x + r.width - rowPadding * m.advance;
-        float keysX = std::round(right - static_cast<float>(columnsOf(row.keys, tabWidth)) * m.advance);
+        float keysX = std::round(right - painter.width(row.keys, m));
         float baseline = r.y + m.baseline;
         render::Color color = row.kind == MenuRow::Kind::Heading ? theme.faintText : theme.text;
         Result<void> drawn = painter.drawLine(list, row.keys, m, tabWidth, keysX, baseline, left, right,

@@ -6,7 +6,8 @@
 
 namespace osmium::editor {
 
-TextView::TextView(TextPainter& textPainter, const Theme& colors, TextViewStyle viewStyle) : painter(textPainter), theme(colors), style(viewStyle)
+TextView::TextView(TextPainter& textPainter, TextPainter& interfacePainter, const Theme& colors, TextViewStyle viewStyle)
+    : painter(textPainter), messagePainter(interfacePainter), theme(colors), style(viewStyle)
 {
 }
 
@@ -260,10 +261,12 @@ Result<void> TextView::draw(render::DrawList& list)
     if (!state)
     {
         // The message, centered.
-        float width = static_cast<float>(columnsOf(message, style.tabWidth)) * m.advance;
+        LineMetrics messageMetrics = messagePainter.metrics(style.fontSize * displayScale(), style.lineSpacing);
+        float width = messagePainter.width(message, messageMetrics);
         float x = std::round(bounds().x + (bounds().width - width) / 2.0f);
-        float y = std::round(bounds().y + (bounds().height - m.lineHeight) / 2.0f) + m.baseline;
-        return drawText(list, message, x, y, bounds().x, right, theme.faintText, 0);
+        float y = std::round(bounds().y + (bounds().height - messageMetrics.lineHeight) / 2.0f) + messageMetrics.baseline;
+        return messagePainter.drawLine(list, message, messageMetrics, style.tabWidth, x, y, bounds().x, right,
+                                       theme.faintText, 0);
     }
 
     const buffer::Rope& rope = state->buffer().text();

@@ -5,6 +5,7 @@ add_executable(osmium_tests
     text/CoverageTests.cpp
     text/MsdfTests.cpp
     text/PolynomialTests.cpp
+    text/TypefaceTests.cpp
     text/OverlapTests.cpp
     text/AtlasTests.cpp
     core/RefTests.cpp

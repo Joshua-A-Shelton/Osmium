@@ -14,9 +14,9 @@ constexpr size_t tabWidth = 4; // there are none
 
 } // namespace
 
-float TextButtons::widthOf(std::string_view label, const LineMetrics& metrics)
+float TextButtons::widthOf(std::string_view label, const TextPainter& painter, const LineMetrics& metrics)
 {
-    return std::round(static_cast<float>(columnsOf(label, tabWidth) + 2) * metrics.advance);
+    return std::round(painter.width(label, metrics) + 2.0f * metrics.advance);
 }
 
 std::string_view TextButtons::commandAt(float x, float y) const

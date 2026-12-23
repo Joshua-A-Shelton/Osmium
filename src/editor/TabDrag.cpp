@@ -40,7 +40,7 @@ Result<void> TabDrag::draw(render::DrawList& list, float x, float y, const ui::R
 
     float border = std::max(1.0f, std::round(scale));
     uint8_t radius = static_cast<uint8_t>(std::round(4.0f * scale));
-    float width = std::round((static_cast<float>(columnsOf(tab.title, titleTabWidth)) + 2.0f * padding) * metrics.advance);
+    float width = std::ceil(painter.width(tab.title, metrics) + 2.0f * padding * metrics.advance);
     // Beside the pointer, but always inside the window.
     auto inside = [&](float at, float length, float start, float end) {
         return std::round(std::max(start, std::min(at + pointerDistance * scale, end - length - border)));

@@ -24,12 +24,12 @@ constexpr float smallestPane = 80.0f;   // that a divider can be dragged to
 class PaneArea::PaneView : public ui::Box
 {
 public:
-    PaneView(uint64_t paneNumber, TextPainter& painter, const Theme& theme, const TextViewStyle& style,
+    PaneView(uint64_t paneNumber, TextPainter& painter, TextPainter& textPainter, const Theme& theme, const TextViewStyle& style,
              FindSettings& findSettings, Finder::Host finderHost)
         : Box(ui::Direction::Column), number(paneNumber), tabBar(add(std::make_unique<TabBar>(painter, theme))),
           finder(std::make_shared<Finder>(findSettings, std::move(finderHost))),
           findBox(add(std::make_unique<FindBox>(painter, theme, findSettings, *finder))),
-          view(add(std::make_unique<TextView>(painter, theme, style)))
+          view(add(std::make_unique<TextView>(textPainter, painter, theme, style)))
     {
         tabBar.setLength(ui::Length::natural());
         findBox.setLength(ui::Length::natural());
@@ -202,9 +202,9 @@ private:
     float grabbedAt = 0; // from the divider's middle, so it doesn't jump to the pointer
 };
 
-PaneArea::PaneArea(TextPainter& textPainter, const Theme& colors, Workspace& shownWorkspace,
+PaneArea::PaneArea(TextPainter& interfacePainter, TextPainter& filePainter, const Theme& colors, Workspace& shownWorkspace,
                    PanelWidgets& panelWidgets, Finding findingNeeds, uint64_t shownWindow, std::string emptyMessage)
-    : painter(textPainter), theme(colors), workspace(shownWorkspace), panels(panelWidgets),
+    : painter(interfacePainter), textPainter(filePainter), theme(colors), workspace(shownWorkspace), panels(panelWidgets),
       finding(std::move(findingNeeds)), window(shownWindow),
       message(std::move(emptyMessage))
 {
@@ -247,7 +247,7 @@ void PaneArea::sync()
             .moved = [this, pane = place.pane] { finderChanged(pane, true); },
             .tell = [this](const std::string& text) { workspace.files().showMessage(text); },
         };
-        PaneView& added = add(std::make_unique<PaneView>(place.pane, painter, theme, style, finding.settings,
+        PaneView& added = add(std::make_unique<PaneView>(place.pane, painter, textPainter, theme, style, finding.settings,
                                                          std::move(finderHost)));
         reportTabClicks(added.tabBar);
         added.findBox.setOnFocused([this, pane = place.pane] { workspace.focusPane(pane); });

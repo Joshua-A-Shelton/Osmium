@@ -1,17 +1,17 @@
 #pragma once
 
-// Draws lines of monospace text as coverage-glyph quads (spec §10.4), for
-// every part of the window that shows text: the file view, the status
-// line, and later the rest. They share one glyph cache and one set of atlas
-// textures, so a glyph is made and uploaded once however many places show
-// it.
+// Draws lines of text as coverage-glyph quads (spec §10.4). There are two: one
+// for files' text, which is on a grid of columns, and one for all the rest of
+// the windows, where characters follow each other by their own widths. All
+// that use the same one share a glyph cache and a set of atlas textures, so a
+// glyph is made and uploaded once however many places show it.
 
 #include "core/Error.h"
 #include "editor/AtlasTextures.h"
 #include "render/Quad.h"
 #include "render/Renderer.h"
-#include "text/Font.h"
 #include "text/GlyphCache.h"
+#include "text/Typeface.h"
 
 #include <cstddef>
 #include <string_view>
@@ -24,16 +24,29 @@ struct LineMetrics
     float pixelSize;  // font size
     float lineHeight; // whole pixels, so lines sit on the pixel grid
     float baseline;   // from a line's top to its baseline, whole pixels
-    float advance;    // one column (the font is monospace)
+    float advance;    // one column; or a digit's width, for the room around text
 };
 
 class TextPainter
 {
 public:
-    TextPainter(const text::Font& font, render::Renderer& renderer);
+    enum class Spacing
+    {
+        Columns, // for monospace fonts
+        Natural,
+    };
+    TextPainter(const text::Typeface& typeface, Spacing spacing, render::Renderer& renderer);
+
+    // As for sizesChanged().
+    void setTypeface(const text::Typeface& typeface);
 
     // `lineSpacing`: line height as a multiple of the font size.
     LineMetrics metrics(float pixelSize, float lineSpacing) const;
+
+    // How wide text is with Spacing::Natural, in pixels, and the place between
+    // two of its characters that's nearest to `x` from its start.
+    float width(std::string_view text, const LineMetrics& metrics) const;
+    size_t offsetAt(std::string_view text, const LineMetrics& metrics, float x) const;
 
     // Makes the common characters at this size in one go, rather than a
     // few at a time as they first appear.
@@ -44,8 +57,8 @@ public:
     // every window must be drawn anew.
     void sizesChanged();
 
-    // Draws one line of text (UTF-8, tabs expanded) with its first column
-    // at x, skipping what lies outside [left, right). x is a double because
+    // Draws one line of text (UTF-8, tabs expanded, with Spacing::Natural
+    // to four spaces) with its first column at x, skipping what lies outside [left, right). x is a double because
     // a long line scrolled sideways starts millions of pixels to the left.
     Result<void> drawLine(render::DrawList& list, std::string_view text, const LineMetrics& metrics,
                           size_t tabWidth, double x, float baseline, float left, float right, render::Color color,
@@ -56,7 +69,11 @@ public:
     Result<void> upload();
 
 private:
-    const text::Font& font;
+    // Draws one character, unless it's outside [left, right).
+    Result<void> drawCharacter(render::DrawList& list, char32_t character, const LineMetrics& metrics, float pen,
+                               float baseline, render::Color color, uint16_t clip);
+
+    const Spacing spacing;
     text::CoverageGlyphCache glyphs;
     AtlasTextures textures;
 };

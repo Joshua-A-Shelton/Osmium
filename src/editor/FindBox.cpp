@@ -257,7 +257,7 @@ void FindBox::layout()
     float right = bounds().x + bounds().width - padding;
     float top = bounds().y + padding;
     float secondTop = top + m.lineHeight + padding;
-    auto widthOf = [&](std::string_view label) { return TextButtons::widthOf(label, m); };
+    auto widthOf = [&](std::string_view label) { return TextButtons::widthOf(label, painter, m); };
 
     float left = bounds().x + padding;
     std::string_view fold = replaces ? "▾" : "▸";
@@ -395,7 +395,7 @@ Result<void> FindBox::draw(render::DrawList& list)
         return drawn;
     }
     std::string count = countText(); // in the middle of its place
-    float width = static_cast<float>(columnsOf(count, tabWidth)) * m.advance;
+    float width = painter.width(count, m);
     return painter.drawLine(list, count, m, tabWidth, std::round(countRect.x + (countRect.width - width) / 2.0f),
                             countRect.y + m.baseline, countRect.x, countRect.x + countRect.width,
                             finder.matches().empty() ? theme.error : theme.mutedText, clip);

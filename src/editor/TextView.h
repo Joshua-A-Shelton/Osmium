@@ -33,7 +33,8 @@ struct TextViewStyle
 class TextView : public ui::Widget
 {
 public:
-    explicit TextView(TextPainter& painter, const Theme& theme, TextViewStyle style = {});
+    // `messagePainter` is for the message, which isn't a file's text.
+    TextView(TextPainter& painter, TextPainter& messagePainter, const Theme& theme, TextViewStyle style = {});
 
     void setStyle(const TextViewStyle& style);
     // What to show (not owned; null for none), scrolled to where it was left.
@@ -161,6 +162,7 @@ private:
                           float right, render::Color color, uint16_t clip);
 
     TextPainter& painter;
+    TextPainter& messagePainter;
     const Theme& theme;
     TextViewStyle style;
     TextState* state = nullptr;

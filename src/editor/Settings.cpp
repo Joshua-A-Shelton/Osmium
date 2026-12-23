@@ -52,6 +52,10 @@ constexpr Setting settingList[] = {
      "the name of a theme", [](const Json& v, Settings& s) { return setText(v, s.lightTheme); }},
     {"theme.dark", "\"desktop\"", "", "the name of a theme",
      [](const Json& v, Settings& s) { return setText(v, s.darkTheme); }},
+    {"editor.font", "\"JetBrains Mono\"",
+     "The font of files' text: the name of an installed one. It has to be monospace.\n"
+     "JetBrains Mono comes with Osmium.",
+     "the name of a font", [](const Json& v, Settings& s) { return setText(v, s.font); }},
     {"editor.fontSize", "14", "The text's size, in pixels (before the display's scaling): 6 to 72.",
      "a number from 6 to 72", [](const Json& v, Settings& s) { return setNumber(v, 6, 72, s.fontSize); }},
     {"editor.lineHeight", "1.4", "The height of a line, as a multiple of the text's size: 1 to 3.",
@@ -73,6 +77,10 @@ constexpr Setting settingList[] = {
          s.caretBlink = v.boolean() ? *v.boolean() : s.caretBlink;
          return v.boolean() != nullptr;
      }},
+    {"window.font", "\"system\"",
+     "The font of menus, tabs and panels: the name of an installed one, or\n"
+     "\"system\" for the desktop's own.",
+     "the name of a font", [](const Json& v, Settings& s) { return setText(v, s.interfaceFont); }},
     {"window.titleBar", "\"osmium\"",
      "Who draws the title bar: \"osmium\" (with the menu in it), or \"system\"\n"
      "for the desktop's own (with the menu below it).",

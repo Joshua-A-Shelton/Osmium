@@ -86,21 +86,25 @@ float TextField::textLeft() const
     return bounds().x + std::round(padding * metrics().advance);
 }
 
-float TextField::visibleColumns() const
+float TextField::visibleWidth() const
 {
-    return std::max(1.0f, bounds().width / metrics().advance - 2.0f * padding);
+    float advance = metrics().advance;
+    return std::max(advance, bounds().width - 2.0f * padding * advance);
 }
 
-float TextField::columnX(size_t offset) const
+float TextField::widthUpTo(size_t offset) const
 {
-    double column = static_cast<double>(buffer.columnOf(offset)) - leftColumn;
-    return textLeft() + static_cast<float>(column * metrics().advance);
+    return painter.width(buffer.text().text(0, offset), metrics());
+}
+
+float TextField::xOf(size_t offset) const
+{
+    return textLeft() - scrolled + widthUpTo(offset);
 }
 
 size_t TextField::offsetAt(float x) const
 {
-    double column = (x - textLeft()) / metrics().advance + leftColumn;
-    return buffer.offsetAtColumn(0, std::max(0.0, column));
+    return painter.offsetAt(text(), metrics(), x - textLeft() + scrolled);
 }
 
 ui::Rect TextField::caretRect() const
@@ -108,17 +112,17 @@ ui::Rect TextField::caretRect() const
     // As tall as a line of text, in the middle of the field.
     LineMetrics m = metrics();
     float height = std::min(bounds().height, std::round(m.pixelSize * 1.4f));
-    return {std::round(columnX(state.primaryCursor().head)), std::round(bounds().y + (bounds().height - height) / 2.0f),
+    return {std::round(xOf(state.primaryCursor().head)), std::round(bounds().y + (bounds().height - height) / 2.0f),
             std::max(1.0f, std::round(style.caretWidth * displayScale())), height};
 }
 
 void TextField::revealCaret()
 {
-    double caret = static_cast<double>(buffer.columnOf(state.primaryCursor().head));
-    double end = static_cast<double>(buffer.columnOf(buffer.text().size()));
-    double visible = visibleColumns();
-    leftColumn = std::clamp(leftColumn, std::max(0.0, caret - visible), caret);
-    leftColumn = std::min(leftColumn, std::max(0.0, end - visible)); // no empty room after deleting
+    float caret = widthUpTo(state.primaryCursor().head);
+    float end = widthUpTo(buffer.text().size());
+    float visible = visibleWidth();
+    scrolled = std::clamp(scrolled, std::max(0.0f, caret - visible), caret);
+    scrolled = std::min(scrolled, std::max(0.0f, end - visible)); // no empty room after deleting
 }
 
 void TextField::changed()
@@ -206,12 +210,12 @@ Result<void> TextField::draw(render::DrawList& list)
     const Cursor& cursor = state.primaryCursor();
     if (cursor.hasSelection() && hasFocus())
     {
-        float from = columnX(cursor.start());
-        list.addRect(from, caret.y, columnX(cursor.end()) - from, caret.height, theme.selection, 0, clip);
+        float from = xOf(cursor.start());
+        list.addRect(from, caret.y, xOf(cursor.end()) - from, caret.height, theme.selection, 0, clip);
     }
     std::string content = text();
     bool empty = content.empty();
-    double x = textLeft() - (empty ? 0.0 : leftColumn * m.advance);
+    float x = textLeft() - (empty ? 0.0f : scrolled);
     if (Result<void> drawn = painter.drawLine(list, empty ? hint : content, m, buffer.tabWidth(), x,
                                               area.y + m.baseline, area.x, right, empty ? theme.faintText : theme.text, clip);
         !drawn)

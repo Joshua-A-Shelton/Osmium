@@ -169,7 +169,7 @@ std::unique_ptr<ui::Widget> AppWindow::makeWidgets()
     titleBar->setLength(ui::Length::natural());
     body = &column->add(std::make_unique<ui::Box>(ui::Direction::Column));
     panes = &body->add(
-        std::make_unique<editor::PaneArea>(shared.painter, theme, shared.workspace, shared.panels, shared.finding,
+        std::make_unique<editor::PaneArea>(shared.painter, shared.textPainter, theme, shared.workspace, shared.panels, shared.finding,
                                            ownNumber, std::string(openHint)));
     auto startScreen = std::make_unique<editor::StartScreen>(shared.painter, theme);
     start = startScreen.get();
@@ -255,7 +255,7 @@ void AppWindow::refresh()
     {
         detail += std::format("{} cursors   ", view->state.cursors().size());
     }
-    detail += std::format("Ln {}, Col {}   {}   {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
+    detail += std::format("Ln {}, Col {}      {}      {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
                           buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF",
                           buffer::encodingName(buffer.encoding()));
     status->setDetail(std::move(detail));
@@ -322,6 +322,7 @@ void AppWindow::applySettings()
     }
     const editor::Settings& settings = shared.userFiles.settings();
     tree.setDisplayScale(scale());
+    tree.requestLayout(); // the fonts may be others
     editor::TextViewStyle style;
     style.fontSize = editor::textSize(settings, shared.zoom);
     style.lineSpacing = static_cast<float>(settings.lineHeight);
@@ -841,9 +842,12 @@ Result<void> AppWindow::draw()
                                   static_cast<uint8_t>(std::min(std::round(radius), 255.0)),
                                   static_cast<uint8_t>(windowFrame->thickness()), shared.userFiles.theme().border);
         }
-        if (Result<void> uploaded = shared.painter.upload(); !uploaded)
+        for (editor::TextPainter* painter : {&shared.painter, &shared.textPainter})
         {
-            return uploaded;
+            if (Result<void> uploaded = painter->upload(); !uploaded)
+            {
+                return uploaded;
+            }
         }
         Result<render::FrameOutcome> frame =
             windowRenderer->drawFrame(size, shared.userFiles.theme().background, drawList);

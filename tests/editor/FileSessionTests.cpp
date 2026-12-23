@@ -736,3 +736,16 @@ TEST_CASE("session: a file keeps its encoding")
     REQUIRE(f.session.message());
     CHECK(f.session.message()->isError);
 }
+
+TEST_CASE("session: a file that has loaded doesn't take away another message")
+{
+    Fixture f;
+    f.session.open(f.file("a"));
+    f.runAll();
+    CHECK(!f.session.message()); // it was "Loading"
+    f.session.open(f.file("b"));
+    f.session.showMessage("Something's wrong", true);
+    f.runAll();
+    REQUIRE(f.session.message());
+    CHECK(f.session.message()->text == "Something's wrong");
+}

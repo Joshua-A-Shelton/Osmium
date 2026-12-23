@@ -182,6 +182,12 @@ std::vector<std::filesystem::path> commandLine(int argc, char** argv);
 // The folder for the user's own Osmium files (settings, shortcuts), such as
 // ~/.config/osmium. It may not exist yet. Empty if the system doesn't say.
 std::filesystem::path configFolder();
+// Where installed fonts are: the user's own first. They may not exist.
+std::vector<std::filesystem::path> fontFolders();
+// The names of fonts for menus and the like, the best first: the system's own
+// on Windows. On Linux only KDE says (see editor/Fonts.h), and these are the
+// usual ones of others.
+std::vector<std::string> interfaceFonts();
 // The folder for what Osmium remembers by itself (which files were open,
 // unsaved text), such as ~/.local/state/osmium. The same goes for it.
 std::filesystem::path stateFolder();

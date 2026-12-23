@@ -32,6 +32,8 @@ add_library(osmium_document STATIC
     Menu.cpp
     PaletteList.h
     PaletteList.cpp
+    Fonts.h
+    Fonts.cpp
     PaneLayout.h
     PaneLayout.cpp
     PickerList.h
@@ -62,7 +64,7 @@ add_library(osmium_document STATIC
     Workspace.cpp
     Zoom.h
     Zoom.cpp)
-target_link_libraries(osmium_document PUBLIC osmium_core osmium_buffer osmium_project osmium_ui)
+target_link_libraries(osmium_document PUBLIC osmium_core osmium_buffer osmium_project osmium_text osmium_ui)
 
 add_library(osmium_editor STATIC
     AtlasTextures.h

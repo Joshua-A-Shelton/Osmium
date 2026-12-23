@@ -53,6 +53,7 @@ public:
         editor::UserFiles& userFiles;
         editor::Workspace& workspace;
         editor::PanelWidgets& panels;
+        editor::PaneArea::Finding finding;
         editor::ButtonLayout buttons;
         // The new window, by its number, that was made by dragging a tab
         // outside: it goes where the pointer is.

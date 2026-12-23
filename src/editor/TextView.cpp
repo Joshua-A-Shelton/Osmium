@@ -253,6 +253,7 @@ Result<void> TextView::draw(render::DrawList& list)
 
     const buffer::Rope& rope = state->buffer().text();
     std::span<const Cursor> cursors = state->cursors();
+    std::span<const TextRange> matches = finder ? finder->matches() : std::span<const TextRange>();
     float gutter = std::min(gutterWidth(m), bounds().width); // a pane can be narrower
     list.addRect(bounds().x, bounds().y, gutter, bounds().height, theme.gutter);
     float textLeft = bounds().x + textOffset(m);
@@ -303,6 +304,26 @@ Result<void> TextView::draw(render::DrawList& list)
         size_t start = rope.lineStart(line);
         size_t contentEnd = state->buffer().lineContentEnd(line);
         size_t breakEnd = line + 1 < rope.lineCount() ? rope.lineStart(line + 1) : rope.size();
+
+        // What was found, and before that, the part of the text it's
+        // limited to: from its edge to the end of the line.
+        if (finder && finder->limit() && finder->limit()->start < breakEnd && finder->limit()->end > start)
+        {
+            float x0 = columnX(std::clamp(finder->limit()->start, start, contentEnd));
+            float x1 = finder->limit()->end > contentEnd ? right : columnX(finder->limit()->end);
+            list.addRect(x0, top, x1 - x0, m.lineHeight, theme.hover, 0, textClip);
+        }
+        auto match = std::ranges::upper_bound(matches, start, {}, &TextRange::end);
+        for (; match != matches.end() && match->start < contentEnd; ++match)
+        {
+            float x0 = columnX(std::max(match->start, start));
+            if (x0 >= right)
+            {
+                break;
+            }
+            float x1 = columnX(std::min(match->end, contentEnd));
+            list.addRect(x0, top, x1 - x0, m.lineHeight, theme.match, 0, textClip);
+        }
 
         // Selections, behind the text. Cursors are sorted and apart, so the
         // ones touching this line are found by a binary search.

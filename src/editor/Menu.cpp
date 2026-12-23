@@ -15,7 +15,7 @@ constexpr std::string_view fileMenu[] = {
     "file.open", "project.open", "", "files.newFile", "files.newFolder", "", "file.save", "file.saveAs", "", "settings.edit", "theme.edit", "", "file.close", "window.close",
 };
 constexpr std::string_view editMenu[] = {
-    "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all",
+    "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all", "", "find.show", "find.showReplace", "find.next", "find.previous",
 };
 constexpr std::string_view viewMenu[] = {
     "palette.show", "files.toggle", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",

@@ -100,6 +100,9 @@ public:
     void deleteWordBackward();
     void deleteWordForward();
     void deleteSelections(); // for cut
+    // Replaces all of these ranges, which are in order and apart. The cursors
+    // stay where they are in the text.
+    void replaceAll(std::span<const TextRange> ranges, std::string_view text);
     // The selected text, one selection per line, for copying ("" if
     // nothing is selected).
     std::string selectedText() const;
@@ -109,6 +112,11 @@ public:
     // cursors go to it.
     bool undo();
     bool redo();
+
+    // --- Watching ---
+    // The watcher must be taken off before this goes.
+    void watch(TextWatcher& watcher);
+    void unwatch(TextWatcher& watcher);
 
 private:
     friend class Buffer;

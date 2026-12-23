@@ -152,8 +152,8 @@ std::unique_ptr<ui::Widget> AppWindow::makeWidgets()
     titleBar = &column->add(std::make_unique<editor::TitleBar>(shared.painter, theme, shared.buttons));
     titleBar->setLength(ui::Length::natural());
     panes = &column->add(
-        std::make_unique<editor::PaneArea>(shared.painter, theme, shared.workspace, shared.panels, ownNumber,
-                                           std::string(openHint)));
+        std::make_unique<editor::PaneArea>(shared.painter, theme, shared.workspace, shared.panels, shared.finding,
+                                           ownNumber, std::string(openHint)));
     status = &column->add(std::make_unique<editor::StatusLine>(shared.painter, theme));
     status->setLength(ui::Length::natural());
     windowFrame->add(std::move(column));

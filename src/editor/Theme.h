@@ -27,6 +27,7 @@ struct Theme
     render::Color border;     // around popups; buttons under the pointer
     render::Color hover;      // tabs and rows under the pointer
     render::Color selection;  // selected text and rows
+    render::Color match;      // what was found in the text
     render::Color text;
     render::Color mutedText; // inactive tabs, shortcuts, the status line
     render::Color faintText; // line numbers, hints

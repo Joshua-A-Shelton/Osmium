@@ -1,6 +1,6 @@
 #pragma once
 
-// A one-line text field (the command palette's; later search boxes and
+// A one-line text field (the command palette's, the find box's, and for
 // renaming). It's a Buffer limited to one line, so undo, word movement,
 // selections and the clipboard work as they do in a file.
 
@@ -37,6 +37,7 @@ public:
     {
         return buffer.text().text();
     }
+    void setText(std::string_view text); // not by the user: nobody is told
     void select(size_t start, size_t end) // the caret goes to the end
     {
         state.setSelection(start, end);
@@ -50,6 +51,11 @@ public:
     void setOnError(std::function<void(const Error&)> callback)
     {
         onError = std::move(callback);
+    }
+    // Called when it's given the keyboard focus.
+    void setOnFocused(std::function<void()> callback)
+    {
+        onFocused = std::move(callback);
     }
     void setCaretVisible(bool visible); // for blinking
     ui::Rect caretRect() const;
@@ -66,6 +72,7 @@ public:
     {
         return true;
     }
+    void focusGained() override;
     platform::PointerShape pointerShape(float, float) const override
     {
         return platform::PointerShape::Text;
@@ -92,6 +99,7 @@ private:
     TextState state;
     std::function<void()> onChanged;
     std::function<void(const Error&)> onError;
+    std::function<void()> onFocused;
     double leftColumn = 0; // scrolled sideways, if the text doesn't fit
     bool caretVisible = true;
     bool dragging = false;

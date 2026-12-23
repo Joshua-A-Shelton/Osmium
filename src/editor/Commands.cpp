@@ -77,6 +77,19 @@ constexpr Command commandList[] = {
     {"naming.accept", "Use This Name"},
     {"naming.cancel", "Cancel"},
 
+    {"find.show", "Find"},
+    {"find.showReplace", "Find and Replace"},
+    {"find.next", "Find Next", repeats},
+    {"find.previous", "Find Previous", repeats},
+    {"find.replace", "Replace", repeats},
+    {"find.replaceAll", "Replace All"},
+    {"find.matchCase", "Find: Match Case"},
+    {"find.wholeWords", "Find: Whole Words"},
+    {"find.inSelection", "Find: In Selection"},
+    {"find.toggleReplace", "Find: Show or Hide Replacing"},
+    {"find.otherField", "Find: Other Field"},
+    {"find.close", "Close Find"},
+
     {"edit.undo", "Undo", repeats},
     {"edit.redo", "Redo", repeats},
     {"edit.copy", "Copy"},
@@ -156,6 +169,10 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+,", "settings.edit"},
     {"Ctrl+K Ctrl+T", "theme.edit"},
     {"Ctrl+Shift+P", "palette.show"},
+    {"Ctrl+F", "find.show"},
+    {"Ctrl+H", "find.showReplace"},
+    {"F3", "find.next"},
+    {"Shift+F3", "find.previous"},
     {"F10", "menu.open"},
     {"Ctrl+Shift+W", "window.close"},
 };
@@ -251,6 +268,27 @@ constexpr DefaultKey keysInNaming[] = {
     {"Escape", "naming.cancel"},
 };
 
+// In the find box; Enter in its second field replaces.
+constexpr DefaultKey keysInFind[] = {
+    {"Enter", "find.next"},
+    {"Shift+Enter", "find.previous"},
+    {"Down", "find.next"},
+    {"Up", "find.previous"},
+};
+constexpr DefaultKey keysInReplace[] = {
+    {"Enter", "find.replace"},
+    {"Ctrl+Enter", "find.replaceAll"},
+};
+constexpr DefaultKey keysInFindBox[] = {
+    {"Escape", "find.close"},
+    {"Tab", "find.otherField"},
+    {"Shift+Tab", "find.otherField"},
+    {"Alt+C", "find.matchCase"},
+    {"Alt+W", "find.wholeWords"},
+    {"Alt+S", "find.inSelection"},
+    {"Alt+R", "find.toggleReplace"},
+};
+
 } // namespace
 
 std::span<const Command> commands()
@@ -267,7 +305,7 @@ const Command* findCommand(std::string_view name)
 bool isKeyContext(std::string_view name)
 {
     return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext ||
-           name == treeContext || name == namingContext;
+           name == treeContext || name == namingContext || name == findContext || name == replaceContext;
 }
 
 ui::Keymap defaultKeymap()
@@ -290,6 +328,10 @@ ui::Keymap defaultKeymap()
     addAll(keysInMenu, menuContext);
     addAll(keysInTree, treeContext);
     addAll(keysInNaming, namingContext);
+    addAll(keysInFind, findContext);
+    addAll(keysInReplace, replaceContext);
+    addAll(keysInFindBox, findContext);
+    addAll(keysInFindBox, replaceContext);
     return keymap;
 }
 
@@ -301,8 +343,9 @@ std::string newKeyFile()
 // "keys" is a shortcut, or several to press one after another. "context"
 // may limit it to one place: "editor" (a file's text), "field" (one-line
 // text fields), "palette" (the command palette and quick open), "menu" (an
-// open menu), "tree" (the file tree) or "naming" (while a name is typed
-// there). null as the command removes a built-in shortcut.
+// open menu), "tree" (the file tree), "naming" (while a name is typed
+// there), "find" (the find box) or "replace" (its second field). null as the
+// command removes a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
     // { "keys": "Ctrl+K Ctrl+W", "command": "file.close" },
@@ -326,6 +369,9 @@ std::string newKeyFile()
     add(keysInMenu, " (menu)");
     add(keysInTree, " (tree)");
     add(keysInNaming, " (naming)");
+    add(keysInFind, " (find)");
+    add(keysInReplace, " (replace)");
+    add(keysInFindBox, " (find, replace)");
     return text;
 }
 

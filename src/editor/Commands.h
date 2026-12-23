@@ -25,13 +25,16 @@ const Command* findCommand(std::string_view name); // null if there's none
 
 // The key contexts: a file's text, any one-line text field, the command
 // palette and quick open (the list; what's typed goes to the field in it), an
-// open menu, and the file tree (or while a name is typed in it, "naming").
+// open menu, and the file tree (or while a name is typed in it, "naming"),
+// and the find box (or its second field, "replace").
 constexpr std::string_view editorContext = "editor";
 constexpr std::string_view fieldContext = "field";
 constexpr std::string_view paletteContext = "palette";
 constexpr std::string_view menuContext = "menu";
 constexpr std::string_view treeContext = "tree";
 constexpr std::string_view namingContext = "naming";
+constexpr std::string_view findContext = "find";
+constexpr std::string_view replaceContext = "replace";
 bool isKeyContext(std::string_view name);
 
 // The built-in shortcuts.

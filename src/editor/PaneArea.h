@@ -1,7 +1,8 @@
 #pragma once
 
 // Shows the panes of one of a Workspace's windows (spec §10.5): each with its
-// tabs, and below them the active one's text or panel (§10.6); and between
+// tabs, and below them the active one's text or panel (§10.6), with the find
+// box above it if it's open; and between
 // them dividers, which can be dragged. It draws what the Workspace
 // says and turns clicks into calls on it.
 //
@@ -13,6 +14,8 @@
 // that are new, takes out ones that are gone, and updates the rest.
 
 #include "core/Error.h"
+#include "editor/FindBox.h"
+#include "editor/Finder.h"
 #include "editor/PanelWidgets.h"
 #include "editor/TabBar.h"
 #include "editor/TextPainter.h"
@@ -34,9 +37,15 @@ namespace osmium::editor {
 class PaneArea : public ui::Widget
 {
 public:
+    // What finding needs: the settings all panes share, and a worker.
+    struct Finding
+    {
+        FindSettings& settings;
+        std::function<void(Finder::Job)> runInBackground;
+    };
     // `message` is shown while nothing is open.
-    PaneArea(TextPainter& painter, const Theme& theme, Workspace& workspace, PanelWidgets& panels, uint64_t window,
-             std::string message);
+    PaneArea(TextPainter& painter, const Theme& theme, Workspace& workspace, PanelWidgets& panels, Finding finding,
+             uint64_t window, std::string message);
     ~PaneArea() override;
 
     void sync();
@@ -47,10 +56,10 @@ public:
     // one pane; or never (null). `area` is what counts as being on them when
     // a tab is dropped.
     void setTitleTabs(TabBar* tabs, const ui::Widget* area);
-    // What the window's focused pane shows, or a panel's field: it should
-    // have the keyboard.
+    // What the window's focused pane shows, or a field there: it should have
+    // the keyboard.
     ui::Widget& focusedContent() const;
-    TextField* focusedField() const; // a panel's, or null
+    TextField* focusedField() const; // a panel's or the find box's, or null
     TextView* focusedText() const; // the same, or null if it's a panel
 
     // For every pane's view, those made later included.
@@ -60,6 +69,7 @@ public:
     void setOnError(std::function<void(const Error&)> callback);
 
     Result<void> draw(render::DrawList& list) override;
+    bool runCommand(std::string_view name) override; // finding
     std::optional<ui::DropPlace> dropPlace(const ui::Drag& drag, float x, float y) const override;
     void dragMoved(const ui::Drag* drag, float x, float y) override; // shows it on the tabs
     void drop(const ui::Drag& drag, float x, float y) override;
@@ -87,6 +97,7 @@ private:
         return titleTabs && paneViews.size() == 1;
     }
     void reportTabClicks(TabBar& tabBar);
+    void finderChanged(uint64_t pane, bool moved);
     float dividerThickness() const;
     PaneLayout::Units units() const;
     PaneLayout::Places places() const; // where everything belongs now
@@ -98,6 +109,7 @@ private:
     const Theme& theme;
     Workspace& workspace;
     PanelWidgets& panels;
+    Finding finding;
     const uint64_t window; // which of the workspace's
     std::string message;
     TextViewStyle style;

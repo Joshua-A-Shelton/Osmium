@@ -15,6 +15,7 @@
 // '\r' and '\n' of a CRLF (which the cursor treats as one character).
 
 #include "buffer/Rope.h"
+#include "buffer/TextSearch.h"
 #include "editor/Document.h"
 #include "editor/TextDiff.h"
 
@@ -56,12 +57,7 @@ struct Cursor
     bool operator==(const Cursor&) const = default;
 };
 
-// A range of bytes, [start, end).
-struct TextRange
-{
-    size_t start = 0;
-    size_t end = 0;
-};
+using buffer::TextRange;
 
 // A TextState's cursors, as undo keeps them.
 struct CursorState
@@ -71,6 +67,18 @@ struct CursorState
 };
 
 class TextState;
+
+// Hears about every change to a text, as it's made: at `offset`, so many
+// bytes were replaced by so many others. (Edits are made through a TextState,
+// and so is watching.)
+class TextWatcher
+{
+public:
+    virtual void replaced(size_t offset, size_t removed, size_t inserted) = 0;
+
+protected:
+    virtual ~TextWatcher() = default;
+};
 
 class Buffer
 {
@@ -238,6 +246,14 @@ private:
     // Applies replacements (ascending) made in `by`, whose cursors become a
     // caret after each inserted text, and records them for undo.
     void apply(TextState& by, std::vector<Edit> edits, EditKind kind);
+    // Replaces several ranges (ascending, apart) by the same text, as one edit.
+    // The cursors, those of `by` too, stay where they are in the text.
+    void replaceAll(TextState& by, std::span<const TextRange> ranges, std::string_view text);
+    // Makes replacements (ascending) that aren't any cursor's.
+    std::vector<Change> replaceEach(std::vector<Replacement> replacements);
+    // Adds an edit that was made to the history, as a group of its own. Its
+    // states, kind and time are filled in here.
+    void addGroup(Group group);
     // Takes back, or makes again, one group. `by` gets the cursors that go
     // with it, even if it was made in another tab.
     bool undo(TextState& by);
@@ -255,7 +271,10 @@ private:
     {
         groupOwner = groupOwner == &by ? nullptr : groupOwner;
     }
-    void growWidest(size_t start, size_t end); // re-measure the lines over [start, end)
+    // Measures the lines that changes made in ascending order are in, each
+    // line once. `undone`: they have been taken back.
+    void measure(std::span<const Change> changes, bool undone);
+    static bool isAscending(std::span<const Change> changes);
     void findLineEnding(); // after a reload, or taking one back
     std::string normalizeLineBreaks(std::string_view text) const;
 
@@ -267,6 +286,7 @@ private:
     Clock clock;
 
     std::vector<TextState*> textStates; // every one on this buffer
+    std::vector<TextWatcher*> watchers;
 
     std::vector<Group> history;
     size_t historyPosition = 0; // groups [0, historyPosition) are applied

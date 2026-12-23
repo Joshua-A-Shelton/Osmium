@@ -1,5 +1,6 @@
 #include "editor/Buffer.h"
 
+#include "core/Characters.h"
 #include "core/Utf8.h"
 #include "editor/TextState.h"
 
@@ -13,6 +14,9 @@ namespace {
 // How typing is grouped for undo (spec §7): a pause this long starts a new
 // group.
 constexpr std::chrono::milliseconds typingPause{1000};
+
+// From this many on, replacements close to each other are made as one.
+constexpr size_t manyReplacements = 1000;
 
 enum class CharClass
 {
@@ -32,15 +36,7 @@ CharClass classify(char32_t c)
     {
         return CharClass::Newline;
     }
-    if ((c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z') || (c >= U'0' && c <= U'9') || c == U'_')
-    {
-        return CharClass::Word;
-    }
-    if (c < 0x80 || c == replacementCharacter)
-    {
-        return CharClass::Punctuation;
-    }
-    return CharClass::Word; // letters of other scripts, for the most part
+    return isWordCharacter(c) ? CharClass::Word : CharClass::Punctuation;
 }
 
 } // namespace
@@ -307,13 +303,21 @@ std::string Buffer::normalizeLineBreaks(std::string_view text) const
     return out;
 }
 
-void Buffer::growWidest(size_t start, size_t end)
+void Buffer::measure(std::span<const Change> changes, bool undone)
 {
-    size_t first = rope.lineOf(start);
-    size_t last = rope.lineOf(end);
-    for (size_t line = first; line <= last; ++line)
+    int64_t shift = 0; // how far the changes before moved the text, if they're undone
+    size_t next = 0;   // the first line that hasn't been measured yet
+    for (const Change& change : changes)
     {
-        widest = std::max(widest, columnsOf(rope.text(rope.lineStart(line), lineContentEnd(line)), tabs));
+        const std::string& text = undone ? change.removed : change.inserted;
+        size_t start = static_cast<size_t>(static_cast<int64_t>(change.offset) - (undone ? shift : 0));
+        size_t last = rope.lineOf(start + text.size());
+        for (size_t line = std::max(next, rope.lineOf(start)); line <= last; ++line)
+        {
+            widest = std::max(widest, columnsOf(rope.text(rope.lineStart(line), lineContentEnd(line)), tabs));
+        }
+        next = std::max(next, last + 1);
+        shift += static_cast<int64_t>(change.inserted.size()) - static_cast<int64_t>(change.removed.size());
     }
 }
 
@@ -321,13 +325,16 @@ void Buffer::replace(const TextState* by, size_t offset, size_t length, std::str
 {
     std::string removed = rope.text(offset, offset + length);
     rope = rope.replaced(offset, offset + length, text);
-    growWidest(offset, offset + text.size());
     for (TextState* textState : textStates)
     {
         if (textState != by)
         {
             textState->shift(offset, removed, text, by == nullptr);
         }
+    }
+    for (TextWatcher* watcher : watchers)
+    {
+        watcher->replaced(offset, length, text.size());
     }
 }
 
@@ -410,6 +417,7 @@ void Buffer::apply(TextState& by, std::vector<Edit> edits, EditKind kind)
         applied.push_back(Change{start, std::move(removed), edit.text});
         shift += static_cast<int64_t>(edit.text.size()) - static_cast<int64_t>(length);
     }
+    measure(applied, false);
     by.cursorState = std::move(after);
     settleCursors();
 
@@ -437,7 +445,75 @@ void Buffer::apply(TextState& by, std::vector<Edit> edits, EditKind kind)
     groupOwner = kind != EditKind::Other ? &by : nullptr;
 }
 
+std::vector<Buffer::Change> Buffer::replaceEach(std::vector<Replacement> replacements)
+{
+    std::vector<Change> applied;
+    applied.reserve(replacements.size());
+    int64_t shift = 0; // as in apply()
+    for (Replacement& each : replacements)
+    {
+        size_t start = static_cast<size_t>(static_cast<int64_t>(each.start) + shift);
+        size_t length = each.end - each.start;
+        std::string removed = rope.text(start, start + length);
+        replace(nullptr, start, length, each.text);
+        shift += static_cast<int64_t>(each.text.size()) - static_cast<int64_t>(length);
+        applied.push_back(Change{start, std::move(removed), std::move(each.text)});
+    }
+    measure(applied, false);
+    return applied;
+}
+
+void Buffer::addGroup(Group group)
+{
+    history.resize(historyPosition); // a new edit ends any redo
+    group.stateBefore = state;
+    group.stateAfter = nextState++;
+    group.kind = EditKind::Other;
+    group.lastEdit = clock();
+    state = group.stateAfter;
+    history.push_back(std::move(group));
+    historyPosition = history.size();
+    groupOwner = nullptr;
+}
+
+void Buffer::replaceAll(TextState& by, std::span<const TextRange> ranges, std::string_view text)
+{
+    if (ranges.empty())
+    {
+        return;
+    }
+    // Each replacement takes some time, however short it is. So if there are
+    // many, those close together become one, with what's between them.
+    size_t closest = ranges.size() > manyReplacements ? 1024 : 0;
+    std::vector<Replacement> replacements;
+    for (const TextRange& range : ranges)
+    {
+        if (!replacements.empty() && range.start - replacements.back().end < closest)
+        {
+            Replacement& last = replacements.back();
+            rope.appendText(last.end, range.start, last.text);
+            last.text += text;
+            last.end = range.end;
+            continue;
+        }
+        replacements.push_back({range.start, range.end, std::string(text)});
+    }
+    CursorState before = by.cursorState;
+    std::vector<Change> applied = replaceEach(std::move(replacements));
+    settleCursors();
+    addGroup({.changes = std::move(applied), .before = std::move(before), .after = by.cursorState});
+}
+
 // --- Undo ---------------------------------------------------------------------
+
+// Whether each change is after the ones before it. Typing that was joined to
+// one group isn't, if there are several cursors: but then it's not much.
+bool Buffer::isAscending(std::span<const Change> changes)
+{
+    return std::ranges::adjacent_find(changes, [](const Change& a, const Change& b) {
+               return b.offset < a.offset + a.inserted.size();
+           }) == changes.end();
+}
 
 bool Buffer::undo(TextState& by)
 {
@@ -447,10 +523,19 @@ bool Buffer::undo(TextState& by)
     }
     groupOwner = nullptr;
     const Group& group = history[--historyPosition];
+    bool inOrder = isAscending(group.changes);
     // Reversed, last change first: each one's offset is then valid again.
     for (auto change = group.changes.rbegin(); change != group.changes.rend(); ++change)
     {
         replace(group.before ? &by : nullptr, change->offset, change->inserted.size(), change->removed);
+        if (!inOrder)
+        {
+            measure({&*change, 1}, true);
+        }
+    }
+    if (inOrder)
+    {
+        measure(group.changes, true);
     }
     if (group.before)
     {
@@ -473,9 +558,18 @@ bool Buffer::redo(TextState& by)
     }
     groupOwner = nullptr;
     const Group& group = history[historyPosition++];
+    bool inOrder = isAscending(group.changes);
     for (const Change& change : group.changes)
     {
         replace(group.after ? &by : nullptr, change.offset, change.removed.size(), change.inserted);
+        if (!inOrder)
+        {
+            measure({&change, 1}, false);
+        }
+    }
+    if (inOrder)
+    {
+        measure(group.changes, false);
     }
     if (group.after)
     {
@@ -503,28 +597,12 @@ void Buffer::findLineEnding()
 
 void Buffer::reload(std::vector<Replacement> replacements)
 {
-    std::vector<Change> applied;
-    int64_t shift = 0; // as in apply()
-    for (Replacement& each : replacements)
-    {
-        size_t start = static_cast<size_t>(static_cast<int64_t>(each.start) + shift);
-        size_t length = each.end - each.start;
-        std::string removed = rope.text(start, start + length);
-        replace(nullptr, start, length, each.text);
-        shift += static_cast<int64_t>(each.text.size()) - static_cast<int64_t>(length);
-        applied.push_back(Change{start, std::move(removed), std::move(each.text)});
-    }
+    std::vector<Change> applied = replaceEach(std::move(replacements));
     findLineEnding();
     settleCursors();
-
-    history.resize(historyPosition);
-    uint64_t newState = nextState++;
-    history.push_back(Group{std::move(applied), {}, {}, state, newState, EditKind::Other, clock()});
-    historyPosition = history.size();
-    state = newState;
-    savedState = newState;
+    addGroup({.changes = std::move(applied)});
+    savedState = state;
     diskMatches = true;
-    groupOwner = nullptr;
 }
 
 // --- Saving -------------------------------------------------------------------

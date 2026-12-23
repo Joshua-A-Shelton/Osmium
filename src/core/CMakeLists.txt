@@ -1,5 +1,7 @@
 # core: foundations every other module may use. No SDL, no Slag (spec §6.3).
 add_library(osmium_core STATIC
+    Characters.h
+    Characters.cpp
     Error.h
     File.h
     File.cpp

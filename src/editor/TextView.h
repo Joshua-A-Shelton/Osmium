@@ -9,6 +9,7 @@
 
 #include "core/Error.h"
 #include "editor/Commands.h"
+#include "editor/Finder.h"
 #include "editor/TextPainter.h"
 #include "editor/TextState.h"
 #include "editor/Theme.h"
@@ -37,6 +38,11 @@ public:
     void setStyle(const TextViewStyle& style);
     // What to show (not owned; null for none), scrolled to where it was left.
     void setTextState(TextState* state);
+    // Whose matches to mark in the text (not owned; null for none).
+    void setFinder(const Finder* paneFinder)
+    {
+        finder = paneFinder;
+    }
     // Called after a command, typed text or the mouse moved a cursor or edited
     // the text (not for scrolling).
     void setOnChanged(std::function<void()> callback)
@@ -153,6 +159,7 @@ private:
     const Theme& theme;
     TextViewStyle style;
     TextState* state = nullptr;
+    const Finder* finder = nullptr;
     std::function<void()> onChanged;
     std::function<void()> onFocused;
     std::function<void(const Error&)> onError;

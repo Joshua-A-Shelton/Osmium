@@ -36,6 +36,22 @@ TextField::TextField(TextPainter& textPainter, const Theme& colors, std::string 
 {
 }
 
+void TextField::setText(std::string_view text)
+{
+    state.selectAll();
+    state.paste(text);
+    revealCaret();
+    requestRedraw();
+}
+
+void TextField::focusGained()
+{
+    if (onFocused)
+    {
+        onFocused();
+    }
+}
+
 void TextField::setCaretVisible(bool visible)
 {
     if (visible != caretVisible)
@@ -188,7 +204,7 @@ Result<void> TextField::draw(render::DrawList& list)
     ui::Rect caret = caretRect();
 
     const Cursor& cursor = state.primaryCursor();
-    if (cursor.hasSelection())
+    if (cursor.hasSelection() && hasFocus())
     {
         float from = columnX(cursor.start());
         list.addRect(from, caret.y, columnX(cursor.end()) - from, caret.height, theme.selection, 0, clip);

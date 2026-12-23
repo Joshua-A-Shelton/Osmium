@@ -24,11 +24,16 @@ constexpr float smallestPane = 80.0f;   // that a divider can be dragged to
 class PaneArea::PaneView : public ui::Box
 {
 public:
-    PaneView(uint64_t paneNumber, TextPainter& painter, const Theme& theme, const TextViewStyle& style)
+    PaneView(uint64_t paneNumber, TextPainter& painter, const Theme& theme, const TextViewStyle& style,
+             FindSettings& findSettings, Finder::Host finderHost)
         : Box(ui::Direction::Column), number(paneNumber), tabBar(add(std::make_unique<TabBar>(painter, theme))),
+          finder(std::make_shared<Finder>(findSettings, std::move(finderHost))),
+          findBox(add(std::make_unique<FindBox>(painter, theme, findSettings, *finder))),
           view(add(std::make_unique<TextView>(painter, theme, style)))
     {
         tabBar.setLength(ui::Length::natural());
+        findBox.setLength(ui::Length::natural());
+        view.setFinder(finder.get());
     }
 
     void showText(TextState* state, PanelWidgets& panels) // or its message, for null
@@ -38,7 +43,9 @@ public:
         {
             add(std::move(keptView));
         }
-        view.setTextState(state);
+        setText(state);
+        findBox.sync();
+        finder->update();
     }
     void showPanel(PanelKind kind, PanelWidgets& panels)
     {
@@ -48,7 +55,7 @@ public:
         }
         if (!keptView)
         {
-            view.setTextState(nullptr);
+            setText(nullptr);
             keptView = remove(view);
         }
         panel = kind;
@@ -56,7 +63,7 @@ public:
     }
     void letGoOf(PanelWidgets& panels) // of everything that isn't its own
     {
-        view.setTextState(nullptr);
+        setText(nullptr);
         letGoOfPanel(panels);
     }
     ui::Widget& content() const // the last child: the panel or the text
@@ -75,9 +82,20 @@ public:
 
     const uint64_t number;
     TabBar& tabBar;
+    const std::shared_ptr<Finder> finder;
+    FindBox& findBox;
     TextView& view;
 
 private:
+    void setText(TextState* state)
+    {
+        if (state != finder->textState())
+        {
+            findBox.leaveFields(); // another file is there to be typed in
+        }
+        view.setTextState(state);
+        finder->setTextState(state);
+    }
     void letGoOfPanel(PanelWidgets& panels)
     {
         if (panel)
@@ -185,8 +203,9 @@ private:
 };
 
 PaneArea::PaneArea(TextPainter& textPainter, const Theme& colors, Workspace& shownWorkspace,
-                   PanelWidgets& panelWidgets, uint64_t shownWindow, std::string emptyMessage)
-    : painter(textPainter), theme(colors), workspace(shownWorkspace), panels(panelWidgets), window(shownWindow),
+                   PanelWidgets& panelWidgets, Finding findingNeeds, uint64_t shownWindow, std::string emptyMessage)
+    : painter(textPainter), theme(colors), workspace(shownWorkspace), panels(panelWidgets),
+      finding(std::move(findingNeeds)), window(shownWindow),
       message(std::move(emptyMessage))
 {
     sync();
@@ -220,11 +239,36 @@ void PaneArea::sync()
             continue;
         }
         rearranged = true;
-        PaneView& added = add(std::make_unique<PaneView>(place.pane, painter, theme, style));
+        // The jobs' results reach it only while it's there, but these may
+        // still be called while it's being taken out.
+        Finder::Host finderHost = {
+            .runInBackground = finding.runInBackground,
+            .changed = [this, pane = place.pane] { finderChanged(pane, false); },
+            .moved = [this, pane = place.pane] { finderChanged(pane, true); },
+            .tell = [this](const std::string& text) { workspace.files().showMessage(text); },
+        };
+        PaneView& added = add(std::make_unique<PaneView>(place.pane, painter, theme, style, finding.settings,
+                                                         std::move(finderHost)));
         reportTabClicks(added.tabBar);
+        added.findBox.setOnFocused([this, pane = place.pane] { workspace.focusPane(pane); });
+        added.findBox.setOnChanged([this] {
+            if (onChanged)
+            {
+                onChanged();
+            }
+        });
+        added.findBox.setOnError([this](const Error& error) {
+            if (onError)
+            {
+                onError(error);
+            }
+        });
         added.view.setMessage(message);
         added.view.setCaretVisible(caretVisible);
-        added.view.setOnFocused([this, pane = place.pane] { workspace.focusPane(pane); });
+        added.view.setOnFocused([this, pane = place.pane, &box = added.findBox] {
+            box.leaveFields();
+            workspace.focusPane(pane);
+        });
         added.view.setOnChanged([this] {
             if (onChanged)
             {
@@ -358,8 +402,43 @@ ui::Widget& PaneArea::focusedContent() const
 
 TextField* PaneArea::focusedField() const
 {
-    std::optional<PanelKind> panel = focusedPaneView().shownPanel();
-    return panel ? panels.widget(*panel).openField() : nullptr;
+    const PaneView& paneView = focusedPaneView();
+    std::optional<PanelKind> panel = paneView.shownPanel();
+    return panel ? panels.widget(*panel).openField() : paneView.findBox.focusedField();
+}
+
+// The finder of that pane has something new.
+void PaneArea::finderChanged(uint64_t pane, bool moved)
+{
+    auto found = std::ranges::find(paneViews, pane, &PaneView::number);
+    if (found == paneViews.end())
+    {
+        return;
+    }
+    (*found)->findBox.requestRedraw();
+    (*found)->view.requestRedraw();
+    if (moved)
+    {
+        (*found)->view.revealCaret();
+        if (onChanged)
+        {
+            onChanged();
+        }
+    }
+}
+
+bool PaneArea::runCommand(std::string_view name)
+{
+    if (!name.starts_with("find."))
+    {
+        return false;
+    }
+    if (!focusedText())
+    {
+        workspace.focusFiles(); // from a panel: it's about the file beside it
+    }
+    PaneView& paneView = focusedPaneView();
+    return paneView.text() && paneView.findBox.runCommand(name);
 }
 
 TextView* PaneArea::focusedText() const

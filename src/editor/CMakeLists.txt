@@ -18,6 +18,8 @@ add_library(osmium_document STATIC
     Document.cpp
     FileSession.h
     FileSession.cpp
+    Finder.h
+    Finder.cpp
     Menu.h
     Menu.cpp
     PaletteList.h
@@ -47,6 +49,8 @@ add_library(osmium_editor STATIC
     AtlasTextures.cpp
     FileTreeView.h
     FileTreeView.cpp
+    FindBox.h
+    FindBox.cpp
     LineCommands.h
     LineCommands.cpp
     MenuPopup.h

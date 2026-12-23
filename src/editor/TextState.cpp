@@ -420,6 +420,21 @@ size_t samePlace(std::string_view from, size_t position, std::string_view to)
 
 } // namespace
 
+void TextState::replaceAll(std::span<const TextRange> ranges, std::string_view text)
+{
+    target.replaceAll(*this, ranges, target.normalizeLineBreaks(text));
+}
+
+void TextState::watch(TextWatcher& watcher)
+{
+    target.watchers.push_back(&watcher);
+}
+
+void TextState::unwatch(TextWatcher& watcher)
+{
+    std::erase(target.watchers, &watcher);
+}
+
 void TextState::shift(size_t offset, std::string_view removed, std::string_view inserted, bool rewritten)
 {
     size_t removedEnd = offset + removed.size();

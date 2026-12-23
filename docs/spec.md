@@ -668,7 +668,8 @@ neither SDL nor Slag, so layout and routing are unit tested.
   starts and runs ranking higher), and M4's file finder will share the
   matcher. Commands run from the palette come first until Osmium closes.
   The one-line **text field** is a `Buffer` limited to one line. Contexts
-  are now "editor", "field", "palette", "menu" and "tree".
+  are now "editor", "field", "palette", "menu", "tree", "naming", "find" and
+  "replace".
 - Themes are settings files of the same format. Light and dark ship
   built-in.
 - **Settings and themes, decided (2026-12-21):** a theme names its colors
@@ -1376,6 +1377,38 @@ How that's built:
 - Measured (2026-12-22): listing takes 0.7 ms for Osmium's 196 files, 44 ms
   for 35,000, and 0.3 to 1 s for 208,000. Matching those takes 20 to 40 ms.
 
+#### Find and replace in a file
+
+- **Decided: a box between a pane's tabs and its text**, with a second row
+  for replacing. Ctrl+F opens it and Ctrl+H opens both rows; F3 and Shift+F3
+  go on and back, also without the box. In the box: Enter, Shift+Enter, Tab
+  to the other field, Alt+C matches case, Alt+W finds whole words, Alt+S only
+  looks in the selection, Alt+R shows or hides the second row. In the second
+  field Enter replaces, and Ctrl+Enter replaces all.
+- **Decided: it jumps while the user types**, to the first match after where
+  the cursor was. All matches are marked, and the box shows "3 of 12".
+  Escape closes it, with the current match selected.
+- **Decided: what's searched for is shared** by all panes and windows, with
+  the options and the replacement. Each pane has a box of its own, which
+  stays open when another tab is shown.
+- **Decided: replacing all** goes through the whole file, or the selection.
+  That's switched on by itself if several lines are selected when the box
+  opens. It's one step for undo.
+- One selected line, or part of it, becomes what's searched for.
+- **Searching is always done on a worker**, on a snapshot. One search runs at
+  a time; Enter and the others wait for it. The text is read in blocks of
+  256 KB. Without matching case, both sides are made small letters first,
+  which never changes how many bytes they take (Latin, Greek, Cyrillic).
+- An edit moves the matches along at once, and then they're searched for
+  again. So the marks don't flicker, however large the file is.
+- At most a million matches are found, to look through or to replace at
+  once; the box shows a "+" then, and the status line says so.
+- With more than 1000 to replace, those close to each other are replaced
+  together with what's between them, as each replacement takes some time.
+- `Finder` finds and replaces, `FindBox` is the box, and `buffer/TextSearch`
+  searches, for find in files too.
+- Still to come: our own regex engine.
+
 #### Order of work
 
 **Decided:** in steps, each with its own walkthrough. The first of the
@@ -1389,14 +1422,12 @@ three agreed on is split here, as docking makes it larger.
    2026-12-22.)*
 
 The rest of milestone 4 follows in this order (**decided**): quick open
-*(built 2026-12-22)*, find in a file, find in files, session restore with recent folders and
+*(built 2026-12-22)*, find in a file *(plain text built 2026-12-22)*, find in files, session restore with recent folders and
 the project's own settings, then UTF-16 and zoom.
 
-Decided already for **find in a file**: the find box is a row between the
-pane's tabs and its text, with a second one for replacing. Searching always
-runs on the worker pool, on a snapshot of the text. First comes plain text
-with whole words and matching case, then **our own regex engine**, whose
-time grows in step with the text (so no backreferences).
+**Decided** for searching: first plain text, with whole words and matching
+case, then **our own regex engine**, whose time grows in step with the text
+(so no backreferences).
 
 ## 11. Code style and conventions
 
@@ -1600,6 +1631,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | One folder per Osmium, read as it's expanded; ignored files dimmed; a double click opens; changed files reload if unedited; the code calls it the project | §10.6 | 2026-12-22 |
 | M4 starts with the folder, then quick open, find in a file, find in files; own regex engine after plain search; searching on workers | §10.6 | 2026-12-22 |
 | Quick open: the palette's box; listed each time it opens; recent files first; matching on a worker | §10.6 | 2026-12-22 |
+| Find in a file: jumps while typing; text and options shared, a box per pane; replacing in the file or the selection | §10.6 | 2026-12-22 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 
 ### 15.2 Open

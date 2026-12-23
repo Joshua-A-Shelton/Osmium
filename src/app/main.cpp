@@ -490,12 +490,14 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         auto found = std::ranges::find(windows, number, &AppWindow::number);
         return found != windows.end() && !(*found)->isClosed() ? found->get() : nullptr;
     });
+    editor::FindSettings findSettings;
     AppWindow::Shared shared = {
         .renderer = **renderer,
         .painter = painter,
         .userFiles = userFiles,
         .workspace = workspace,
         .panels = panels,
+        .finding = {findSettings, runInBackground},
         .buttons = desktopButtons(),
         .tornOff = {},
         .recentCommands = {},

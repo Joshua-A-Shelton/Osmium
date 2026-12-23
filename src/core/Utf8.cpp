@@ -57,14 +57,14 @@ char32_t decodeUtf8(std::string_view text, size_t& offset)
         }
         value = (value << 6) | (next & 0x3F);
     }
-    bool surrogate = value >= 0xD800 && value <= 0xDFFF;
-    if (value < smallest || value > 0x10FFFF || surrogate)
+    if (value < smallest || value > 0x10FFFF)
     {
         ++offset;
         return replacementCharacter;
     }
     offset += length;
-    return value;
+    bool surrogate = value >= 0xD800 && value <= 0xDFFF;
+    return surrogate ? replacementCharacter : value;
 }
 
 void appendUtf8(std::string& text, char32_t character)

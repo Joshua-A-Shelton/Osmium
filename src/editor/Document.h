@@ -3,6 +3,7 @@
 // A file's text and what the view needs to know about it. Loaded on a
 // worker thread (spec §6.2) and handed to the main thread whole.
 
+#include "buffer/Encoding.h"
 #include "buffer/Rope.h"
 #include "core/Error.h"
 #include "core/File.h"
@@ -30,6 +31,7 @@ struct Document
     buffer::Rope text;
     // Taken from the first line break (LF for a file with none).
     LineEnding lineEnding = LineEnding::Lf;
+    buffer::Encoding encoding = buffer::Encoding::Utf8; // of the file; the text is UTF-8
     // The widest line, in columns (tabs expanded): how far the view may
     // scroll sideways. Measured when the file is loaded.
     size_t widestLine = 0;

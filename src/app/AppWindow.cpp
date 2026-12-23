@@ -254,8 +254,9 @@ void AppWindow::refresh()
     {
         detail += std::format("{} cursors   ", view->state.cursors().size());
     }
-    detail += std::format("Ln {}, Col {}   {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
-                          buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF");
+    detail += std::format("Ln {}, Col {}   {}   {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
+                          buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF",
+                          buffer::encodingName(buffer.encoding()));
     status->setDetail(std::move(detail));
 }
 

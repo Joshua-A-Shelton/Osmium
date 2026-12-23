@@ -223,3 +223,26 @@ TEST_CASE("backup: a project's own, and of two with the same file only the later
     UnsavedBackup::remove(std::move(ours[0]));
     CHECK(UnsavedBackup::findLeftovers(f.all).size() == 2);
 }
+
+TEST_CASE("backup: the encoding to save in is kept, too")
+{
+    using osmium::buffer::Encoding;
+    BackupFixture f;
+    f.load("a");
+    f.session.changeEncoding(f.workspace.activeTab()->view()->file.number, Encoding::Utf16Be);
+    f.runAll();
+    CHECK(f.pass(2s)); // it's all that has changed
+    f.backup.reset();
+    std::vector<UnsavedBackup::Leftover> leftovers = UnsavedBackup::findLeftovers(f.all);
+    REQUIRE(leftovers.size() == 1);
+    std::filesystem::path copy = leftovers[0].copies[0].path;
+    CHECK(UnsavedBackup::read(copy)->text == "A");
+    f.workspace.restore(std::nullopt, {{f.file("b"), [copy] { return UnsavedBackup::read(copy); }}}, [] {});
+    f.runAll();
+    for (const auto& file : f.session.files())
+    {
+        CHECK(file->buffer.encoding() == Encoding::Utf16Be);
+        CHECK(file->buffer.modified());
+    }
+    CHECK(f.session.files().size() == 2);
+}

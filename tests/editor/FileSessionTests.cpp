@@ -682,3 +682,57 @@ TEST_CASE("session: files that are deleted here are closed, unless they have edi
     CHECK(f.buffer().modified());
     CHECK(f.session.files().size() == 1);
 }
+
+TEST_CASE("session: a file keeps its encoding")
+{
+    using namespace std::string_view_literals;
+    using osmium::buffer::Encoding;
+    Fixture f;
+    auto write = [&](std::string_view bytes) { std::ofstream(f.file("a"), std::ios::binary) << bytes; };
+    write("\xFF\xFEh\0\r\0\n\0"sv);
+    f.load("a");
+    CHECK(f.text() == "h\r\n");
+    CHECK(f.buffer().encoding() == Encoding::Utf16Le);
+    CHECK(f.buffer().lineEnding() == LineEnding::Crlf);
+    CHECK(!f.buffer().modified());
+    f.type("\xE2\x86\x92");
+    f.save();
+    f.runAll();
+    CHECK(f.onDisk("a") == "\xFF\xFE\x92\x21h\0\r\0\n\0"sv);
+    CHECK(!f.buffer().modified());
+
+    // Another encoding is a change like any other, until it's saved.
+    uint64_t number = f.workspace.activeTab()->view()->file.number;
+    f.session.changeEncoding(number, Encoding::Utf8Bom);
+    f.runAll();
+    CHECK(f.buffer().modified());
+    f.session.changeEncoding(number, Encoding::Utf16Le);
+    f.runAll();
+    CHECK(!f.buffer().modified());
+    f.session.changeEncoding(number, Encoding::Utf8Bom);
+    f.runAll();
+    f.save();
+    f.runAll();
+    CHECK(f.onDisk("a") == "\xEF\xBB\xBF\xE2\x86\x92h\r\n");
+    CHECK(!f.buffer().modified());
+    CHECK(f.askedOverwrite == 0);
+
+    // Another program writes the same text in another encoding, and longer.
+    write("\xE2\x86\x92h\r\n");
+    std::filesystem::path folders[] = {f.folder};
+    f.session.foldersChanged(folders);
+    f.runAll();
+    CHECK(f.buffer().encoding() == Encoding::Utf8);
+    CHECK(!f.buffer().modified());
+
+    // With damaged text in it, it can't be changed.
+    write("\xFF\xFE\x00\xD8"sv);
+    f.session.foldersChanged(folders);
+    f.runAll();
+    CHECK(f.buffer().encoding() == Encoding::Utf16Le);
+    f.session.changeEncoding(number, Encoding::Utf8);
+    f.runAll();
+    CHECK(f.buffer().encoding() == Encoding::Utf16Le);
+    REQUIRE(f.session.message());
+    CHECK(f.session.message()->isError);
+}

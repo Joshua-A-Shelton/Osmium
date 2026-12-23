@@ -18,6 +18,7 @@
 #include "core/WorkerPool.h"
 #include "editor/ButtonImages.h"
 #include "editor/DesktopTheme.h"
+#include "editor/EncodingList.h"
 #include "editor/FileTreeView.h"
 #include "editor/FolderReplace.h"
 #include "editor/FolderSearch.h"
@@ -839,6 +840,20 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
              }
          }},
         {"file.saveAs", saveAsDialog},
+        {"file.encoding",
+         [&](AppWindow& from) {
+             const editor::Tab* tab = workspace.fileTab();
+             if (!tab)
+             {
+                 session.showMessage("There's no file open to change the encoding of");
+                 return;
+             }
+             const editor::FileSession::File& file = tab->view()->file;
+             from.openPicker(std::make_shared<editor::EncodingList>(file.buffer.encoding()), "file.encoding",
+                             [&, number = file.number](const std::string& choice) {
+                                 session.changeEncoding(number, *buffer::encodingNamed(choice));
+                             });
+         }},
         {"file.close", [&](AppWindow&) { workspace.closeTab(workspace.focusedPane().active); }},
         {"file.nextRecent", [&](AppWindow&) { workspace.switchRecent(true); }},
         {"file.previousRecent", [&](AppWindow&) { workspace.switchRecent(false); }},

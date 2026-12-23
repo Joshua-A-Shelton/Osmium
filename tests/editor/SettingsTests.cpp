@@ -383,3 +383,16 @@ TEST_CASE("user files: a project's settings go on top, but only those about edit
     files.setProject({});
     CHECK(files.kindOf(project / ".osmium" / "settings.json") == UserFiles::Kind::None);
 }
+
+TEST_CASE("user files: can have a byte order mark, or be UTF-16")
+{
+    using namespace std::string_view_literals;
+    Folder folder;
+    UserFiles files(folder.path);
+    folder.write("settings.json", "\xEF\xBB\xBF{\"editor.tabWidth\": 7}");
+    CHECK(files.loadSettings().empty());
+    CHECK(files.settings().tabWidth == 7);
+    folder.write("settings.json", std::string("\xFF\xFE{\0}\0"sv));
+    CHECK(files.loadSettings().empty());
+    CHECK(files.settings() == Settings{});
+}

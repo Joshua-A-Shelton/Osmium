@@ -87,12 +87,13 @@ public:
             FileStamp stamp;
             std::filesystem::path realPath;
             uint64_t version = 0; // another one for each
+            buffer::Encoding encoding = buffer::Encoding::Utf8;
         } onDisk;
         bool checking = false; // whether that's still so
         bool checkAgain = false;
 
         File(uint64_t fileNumber, const Document& document, size_t columns)
-            : number(fileNumber), buffer(document, columns), onDisk{document.text, document.stamp, document.realPath}
+            : number(fileNumber), buffer(document, columns), onDisk{document.text, document.stamp, document.realPath, 0, document.encoding}
         {
         }
     };
@@ -136,6 +137,7 @@ public:
     {
         std::string text;
         uint64_t diskHash = 0; // hashOf() what was on disk then
+        std::optional<buffer::Encoding> encoding = std::nullopt; // to save it in, if it's known
     };
     struct ToOpen
     {
@@ -163,6 +165,10 @@ public:
     // Saves a file to a new path, which becomes its path. Refused if that
     // file is gone, or the path belongs to another open file.
     void saveAs(uint64_t number, const std::filesystem::path& path);
+
+    // Has a file saved in another encoding from now on. If that would lose
+    // something, it only says so. Checking that takes a moment.
+    void changeEncoding(uint64_t number, buffer::Encoding encoding);
 
     // --- Changes on disk ---
     // The folders of the open files, and of what they link to.

@@ -381,6 +381,26 @@ Requirements the rope must meet:
 - Undo/redo with sensible grouping.
 - Large files (§1's 100 MB and 1 GB budgets): see §7.2.
 
+**Encodings, decided and built (2026-12-23).** In memory all text is UTF-8;
+`buffer/Encoding.h` converts a file when it's read and when it's written.
+
+- There are four: UTF-8, UTF-8 with a byte order mark (BOM), UTF-16 LE and
+  UTF-16 BE. They're told **only by the BOM** the file starts with; nothing
+  is guessed. Everything else is opened as UTF-8, with a mark for each
+  invalid byte.
+- **A file is saved in the encoding it had.** The BOM isn't part of the text
+  that's shown and edited, and saving writes it again.
+- The status line shows the encoding. `file.encoding` (Ctrl+K Ctrl+E, and in
+  the File menu) changes it, which counts as an unsaved change until the
+  file is saved, but isn't in the undo history.
+- **Damaged text is kept.** Half of a UTF-16 pair is three bytes in memory,
+  shown as one U+FFFD, and saved as it was. A file with an odd number of
+  bytes isn't taken for UTF-16. Changing between UTF-8 and UTF-16 is refused
+  if something invalid in the text would be lost.
+- Finding and replacing in files work in UTF-16 files too, and those stay
+  what they were. Positions in the results are the UTF-8 text's.
+- The backup of unsaved text (§10.7) is UTF-8, with the encoding noted.
+
 ### 7.2 Large files **[Open]**
 
 A rope normally loads the whole file into its leaves, so a 1 GB file
@@ -1512,7 +1532,7 @@ three agreed on is split here, as docking makes it larger.
 The rest of milestone 4 follows in this order (**decided**): quick open
 *(built 2026-12-22)*, find in a file *(plain text built 2026-12-22)*, find in files
 *(plain text built 2026-12-22)*, session restore *(built 2026-12-22, §10.7)* with recent folders and
-the project's own settings, then UTF-16 and zoom.
+the project's own settings, then UTF-16 *(built 2026-12-23, §7.1)* and zoom.
 
 **Decided** for searching: first plain text, with whole words and matching
 case, then **our own regex engine**, whose time grows in step with the text
@@ -1794,6 +1814,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Sessions: one for each folder, in the system's state folder; unsaved text backed up while typing, asked about after a crash; one Osmium per session | §10.7 | 2026-12-22 |
 | A start screen with recent folders and New Project; reopening the last folder is a setting, off by default | §10.7 | 2026-12-22 |
 | Project settings: `.osmium/settings.json`, only about editing | §10.2 | 2026-12-22 |
+| Encodings: files keep theirs, told only by the byte order mark; it can be changed; damaged UTF-16 is kept as it was | §7.1 | 2026-12-23 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 
 ### 15.2 Open

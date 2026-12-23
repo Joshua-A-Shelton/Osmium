@@ -18,6 +18,8 @@ add_library(osmium_document STATIC
     DesktopTheme.cpp
     Document.h
     Document.cpp
+    EncodingList.h
+    EncodingList.cpp
     FileSession.h
     FileSession.cpp
     Finder.h

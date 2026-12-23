@@ -138,3 +138,22 @@ TEST_CASE("file replace: on disk")
     CHECK(Folder::read(file) == "- a b a");
     CHECK(!replaceInFile(folder.path / "missing", what, offsets));
 }
+
+TEST_CASE("file replace: in a UTF-16 file, which stays one")
+{
+    using namespace std::string_view_literals;
+    Folder folder;
+    std::string_view before = "\xFF\xFE\x92\x21" "a\0b\0\n\0a\0"sv;
+    std::filesystem::path file = folder.write("wide", before);
+    Replacing what{.query = {.text = "a"}, .replacement = "\xC3\xA9"};
+    SearchedFile searched = searchFile(file, what.query, never);
+    CHECK(show(searched.found) == "0:\xE2\x86\x92" "ab@3 | 1:a@6"); // offsets are the UTF-8 text's
+    Result<std::optional<Replaced>> replaced = replaceInFile(file, what, searched.found.matches);
+    REQUIRE(replaced);
+    REQUIRE(*replaced);
+    CHECK(Folder::read(file) == "\xFF\xFE\x92\x21\xE9\0b\0\n\0\xE9\0"sv);
+    Result<bool> restored = restoreFile(file, what, **replaced);
+    REQUIRE(restored);
+    CHECK(*restored);
+    CHECK(Folder::read(file) == before);
+}

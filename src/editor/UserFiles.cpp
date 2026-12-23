@@ -1,5 +1,6 @@
 #include "editor/UserFiles.h"
 
+#include "buffer/Encoding.h"
 #include "core/File.h"
 #include "core/Json.h"
 #include "editor/Commands.h"
@@ -34,7 +35,9 @@ std::optional<Json> readJson(const std::filesystem::path& path, std::vector<std:
         problems.push_back(sentence(bytes.error().message));
         return std::nullopt;
     }
-    Result<Json> json = Json::parse({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
+    std::string_view raw(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    std::string converted;
+    Result<Json> json = Json::parse(buffer::decode(raw, buffer::encodingOf(raw), converted));
     if (!json)
     {
         problems.push_back(std::format("{}, {}", nameText(path), json.error().message));

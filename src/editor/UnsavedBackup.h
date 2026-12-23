@@ -101,6 +101,7 @@ private:
         uint64_t onDisk = 0;
         std::filesystem::path path;
         std::filesystem::path project;
+        buffer::Encoding encoding = buffer::Encoding::Utf8;
         bool operator==(const Version&) const = default;
     };
     struct Entry

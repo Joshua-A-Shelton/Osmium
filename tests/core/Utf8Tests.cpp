@@ -33,7 +33,7 @@ TEST_CASE("utf8: invalid bytes become U+FFFD one byte at a time")
     CHECK(decodeAll("\xC3") == std::u32string(1, bad));               // truncated at the end
     CHECK(decodeAll("\xE2\x86x") == std::u32string{bad, bad, U'x'});  // truncated mid-text
     CHECK(decodeAll("\xC0\xAF") == std::u32string{bad, bad});         // overlong '/'
-    CHECK(decodeAll("\xED\xA0\x80") == std::u32string{bad, bad, bad}); // a surrogate
+    CHECK(decodeAll("\xED\xA0\x80") == std::u32string(1, bad));       // a surrogate is one
     CHECK(decodeAll("\xF4\x90\x80\x80") == std::u32string(4, bad));   // past U+10FFFF
     CHECK(decodeAll("\xFF") == std::u32string(1, bad));
 }

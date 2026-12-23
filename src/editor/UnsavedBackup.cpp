@@ -24,11 +24,13 @@ constexpr size_t bytesPerSecond = 20'000'000;
 // While typing goes on without one, a copy is made after so many pauses.
 constexpr int mostPauses = 10;
 
-std::string headerOf(const std::filesystem::path& file, const std::filesystem::path& project, uint64_t diskHash)
+std::string headerOf(const std::filesystem::path& file, const std::filesystem::path& project,
+                     buffer::Encoding encoding, uint64_t diskHash)
 {
     return Json(Json::Object{
                     {"file", Json(pathText(file))},
                     {"folder", Json(pathText(project))},
+                    {"encoding", Json(buffer::encodingName(encoding))}, // to save it in: the copy is UTF-8
                     {"disk", Json(std::format("{:016x}", diskHash))}, // more digits than a number has here
                 })
                .write(false) +
@@ -129,7 +131,7 @@ void UnsavedBackup::update(std::span<const std::unique_ptr<FileSession::File>> f
             continue;
         }
         Entry& entry = entries[file->number];
-        Version version = {buffer.version(), file->onDisk.version, buffer.path(), project};
+        Version version = {buffer.version(), file->onDisk.version, buffer.path(), project, buffer.encoding()};
         if (entry.wanted == version)
         {
             continue;
@@ -251,7 +253,8 @@ void UnsavedBackup::writeDue(std::span<const std::unique_ptr<FileSession::File>>
                 std::filesystem::remove(task.copy, ignored);
                 continue;
             }
-            std::string header = headerOf(task.version->path, task.version->project, hashOf(task.onDisk));
+            std::string header = headerOf(task.version->path, task.version->project, task.version->encoding,
+                                          hashOf(task.onDisk));
             std::vector<std::string_view> pieces = task.text.chunks(0, task.text.size());
             pieces.insert(pieces.begin(), header);
             if (Result<void> written = writeFile(task.copy, pieces); !written)
@@ -368,6 +371,10 @@ Result<FileSession::UnsavedText> UnsavedBackup::read(const std::filesystem::path
     {
         const std::string& digits = *hash->string();
         std::from_chars(digits.data(), digits.data() + digits.size(), unsaved.diskHash, 16);
+    }
+    if (const Json* encoding = header->find("encoding"); encoding && encoding->string())
+    {
+        unsaved.encoding = buffer::encodingNamed(*encoding->string());
     }
     return unsaved;
 }

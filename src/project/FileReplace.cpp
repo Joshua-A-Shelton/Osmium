@@ -1,5 +1,6 @@
 #include "project/FileReplace.h"
 
+#include "buffer/Encoding.h"
 #include "core/File.h"
 
 #include <algorithm>
@@ -22,14 +23,17 @@ Result<bool> rewrite(const std::filesystem::path& path,
     {
         return std::unexpected(bytes.error());
     }
-    std::optional<std::string> text =
-        change(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+    std::string_view raw(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    buffer::Encoding encoding = buffer::encodingOf(raw);
+    std::string converted;
+    std::optional<std::string> text = change(buffer::decode(raw, encoding, converted));
     if (!text || fileStamp(path) != before) // or another program was faster
     {
         return false;
     }
     std::string_view pieces[] = {*text};
-    if (Result<void> written = writeFile(path, pieces); !written)
+    // In the encoding it was in.
+    if (Result<void> written = writeFile(path, buffer::encode(pieces, encoding, converted)); !written)
     {
         return std::unexpected(written.error());
     }

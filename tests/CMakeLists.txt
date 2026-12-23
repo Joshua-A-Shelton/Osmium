@@ -13,6 +13,7 @@ add_executable(osmium_tests
     core/FileTests.cpp
     core/JsonTests.cpp
     core/FuzzyTests.cpp
+    buffer/EncodingTests.cpp
     buffer/RopeTests.cpp
     buffer/TextSearchTests.cpp
     editor/DocumentTests.cpp
@@ -21,6 +22,7 @@ add_executable(osmium_tests
     editor/TextStateTests.cpp
     editor/PaneLayoutTests.cpp
     editor/WorkspaceTests.cpp
+    editor/EncodingListTests.cpp
     editor/FileSessionTests.cpp
     editor/FinderTests.cpp
     editor/FolderSearchTests.cpp

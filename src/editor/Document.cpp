@@ -4,6 +4,7 @@
 #include "core/Utf8.h"
 
 #include <algorithm>
+#include <string>
 #include <system_error>
 
 namespace osmium::editor {
@@ -55,8 +56,15 @@ Result<Document> loadDocument(const std::filesystem::path& path, size_t tabWidth
     {
         return std::unexpected(bytes.error());
     }
-    std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    std::string_view raw(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     Document document;
+    document.encoding = buffer::encodingOf(raw);
+    std::string converted;
+    std::string_view text = buffer::decode(raw, document.encoding, converted);
+    if (text.data() == converted.data())
+    {
+        *bytes = {}; // not both at once while the rope is built
+    }
     document.path = path;
     document.stamp = stamp;
     std::error_code error;

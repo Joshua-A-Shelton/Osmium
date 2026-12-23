@@ -19,7 +19,7 @@ namespace osmium::project {
 // texts and the matches are in the FileMatches.
 struct FoundLine
 {
-    uint64_t offset;     // in the file: where the text that's shown begins
+    uint64_t offset;     // in the file's text, as UTF-8: where the text that's shown begins
     uint32_t number;     // from 0
     uint32_t textStart;  // in FileMatches::text
     uint32_t firstMatch; // in FileMatches::matches
@@ -30,7 +30,7 @@ struct FileMatches
 {
     size_t index = 0; // in the FileList
     std::vector<FoundLine> lines;
-    std::vector<uint64_t> matches; // where they start in the file; all are as long as the query
+    std::vector<uint64_t> matches; // where they start in that text; all are as long as the query
     std::string text;              // the lines' texts, one after another
 
     std::string_view textOf(size_t line) const;
@@ -48,7 +48,7 @@ struct SearchedFile
     bool isMissed = false; // it couldn't be read, or is too large to look at
 };
 // A file that isn't text (it has a zero byte near its start, as git decides
-// it) has no matches.
+// it; for UTF-16, a zero character) has no matches.
 SearchedFile searchFile(const std::filesystem::path& path, const buffer::SearchQuery& query,
                         const std::atomic<bool>& cancelled, size_t most = buffer::mostMatches);
 

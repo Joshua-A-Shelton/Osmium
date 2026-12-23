@@ -43,7 +43,7 @@ CharClass classify(char32_t c)
 
 Buffer::Buffer(Document document, size_t tabWidth, Clock clockFunction)
     : rope(std::move(document.text)), filePath(std::move(document.path)), ending(document.lineEnding),
-      tabs(tabWidth), widest(document.widestLine), clock(std::move(clockFunction))
+      fileEncoding(document.encoding), savedEncoding(document.encoding), tabs(tabWidth), widest(document.widestLine), clock(std::move(clockFunction))
 {
 }
 
@@ -603,9 +603,14 @@ void Buffer::edit(std::vector<Replacement> replacements)
     addGroup({.changes = std::move(applied)});
 }
 
-void Buffer::reload(std::vector<Replacement> replacements)
+void Buffer::reload(std::vector<Replacement> replacements, buffer::Encoding encoding)
 {
-    edit(std::move(replacements));
+    if (!replacements.empty()) // else only the encoding is another one
+    {
+        edit(std::move(replacements));
+    }
+    fileEncoding = encoding;
+    savedEncoding = encoding;
     savedState = state;
     diskMatches = true;
 }
@@ -615,12 +620,13 @@ void Buffer::reload(std::vector<Replacement> replacements)
 Buffer::SaveSnapshot Buffer::snapshotForSave(const std::filesystem::path& path)
 {
     groupOwner = nullptr;
-    return SaveSnapshot{rope, path, state};
+    return SaveSnapshot{rope, path, state, fileEncoding};
 }
 
 void Buffer::markSaved(const SaveSnapshot& snapshot)
 {
     savedState = snapshot.state;
+    savedEncoding = snapshot.encoding;
     diskMatches = true;
     filePath = snapshot.path;
 }

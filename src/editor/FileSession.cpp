@@ -214,6 +214,7 @@ FileSession::Loaded FileSession::loadWithUnsaved(const ToOpen& file, size_t colu
         // It's gone, but its text isn't.
         logWarning("{}", result.document.error().message);
         result.document = Document{.path = file.path, .text = {}, .stamp = {}, .realPath = {}};
+        result.document->encoding = unsaved->encoding.value_or(buffer::Encoding::Utf8);
         result.changes = differences("", unsaved->text);
         result.diskChanged = true;
     }
@@ -244,6 +245,7 @@ uint64_t FileSession::addLoaded(const std::filesystem::path& path, const Loaded&
         {
             file->buffer.edit(std::move(edits));
         }
+        file->buffer.setEncoding(loaded.unsaved->encoding.value_or(file->buffer.encoding()));
         if (isNew && loaded.diskChanged)
         {
             // Not what the edits are based on, and that text is lost. With
@@ -339,15 +341,20 @@ Result<FileSession::SaveResult> FileSession::write(const SaveRequest& request,
             {
                 return std::unexpected(bytes.error());
             }
-            std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-            if (text != expected->text.text() && text != request.snapshot.text.text())
+            std::string_view raw(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+            buffer::Encoding encoding = buffer::encodingOf(raw);
+            std::string decoded;
+            std::string_view text = buffer::decode(raw, encoding, decoded);
+            if (!(encoding == expected->encoding && text == expected->text.text()) &&
+                !(encoding == request.snapshot.encoding && text == request.snapshot.text.text()))
             {
                 return SaveResult{.conflict = true, .stamp = {}, .realPath = {}};
             }
         }
     }
     std::vector<std::string_view> chunks = request.snapshot.text.chunks(0, request.snapshot.text.size());
-    if (Result<void> written = writeFile(path, chunks); !written)
+    std::string converted;
+    if (Result<void> written = writeFile(path, buffer::encode(chunks, request.snapshot.encoding, converted)); !written)
     {
         return std::unexpected(written.error());
     }
@@ -371,7 +378,8 @@ void FileSession::saveFinished(const Result<SaveResult>& written)
         if (File* file = find(done.number))
         {
             file->buffer.markSaved(done.snapshot);
-            file->onDisk = {done.snapshot.text, written->stamp, written->realPath, file->onDisk.version + 1};
+            file->onDisk = {done.snapshot.text, written->stamp, written->realPath, file->onDisk.version + 1,
+                            done.snapshot.encoding};
             host.watch();
         }
     }
@@ -515,7 +523,8 @@ FileSession::CheckResult FileSession::look(const std::filesystem::path& path, co
     result.document = std::move(*loaded);
     result.stamp = result.document.stamp;
     result.changes = differences(known.text.text(), result.document.text.text());
-    result.kind = result.changes.empty() ? Kind::Same : Kind::Changed;
+    bool isSame = result.changes.empty() && result.document.encoding == known.encoding;
+    result.kind = isSame ? Kind::Same : Kind::Changed;
     return result;
 }
 
@@ -561,9 +570,9 @@ void FileSession::checked(uint64_t number, uint64_t version, const CheckResult& 
     case Kind::Changed:
         if (!buffer.hasEdits())
         {
-            buffer.reload(found.changes);
+            buffer.reload(found.changes, found.document.encoding);
             // Shares what it can with the buffer, unlike the one just read.
-            file->onDisk = {buffer.text(), found.stamp, found.document.realPath, version + 1};
+            file->onDisk = {buffer.text(), found.stamp, found.document.realPath, version + 1, found.document.encoding};
             host.watch();
             host.changed();
         }
@@ -641,6 +650,35 @@ void FileSession::renamed(const std::filesystem::path& from, const std::filesyst
     }
     host.watch();
     host.changed();
+}
+
+void FileSession::changeEncoding(uint64_t number, buffer::Encoding encoding)
+{
+    File* file = find(number);
+    if (!file || file->buffer.encoding() == encoding)
+    {
+        return;
+    }
+    host.runInBackground([this, number, encoding, from = file->buffer.encoding(),
+                          text = file->buffer.text()]() -> std::function<void()> {
+        bool possible = buffer::canConvert(text.chunks(0, text.size()), from, encoding);
+        return [this, number, encoding, from, possible] {
+            File* changed = find(number);
+            if (!changed || changed->buffer.encoding() != from)
+            {
+                return;
+            }
+            if (!possible)
+            {
+                showMessage(std::format("{} has damaged characters in it, which would be lost in {}",
+                                        pathText(changed->buffer.path().filename()), buffer::encodingName(encoding)),
+                            true);
+                return;
+            }
+            changed->buffer.setEncoding(encoding);
+            host.changed();
+        };
+    });
 }
 
 // --- Closing and quitting -----------------------------------------------------

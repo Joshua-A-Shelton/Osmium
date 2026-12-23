@@ -1,5 +1,6 @@
 #include "project/FileSearch.h"
 
+#include "buffer/Encoding.h"
 #include "core/File.h"
 
 #include <algorithm>
@@ -100,7 +101,9 @@ SearchedFile searchFile(const std::filesystem::path& path, const buffer::SearchQ
     {
         return {.found = {}, .isMissed = true};
     }
-    std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    std::string_view raw(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    std::string converted;
+    std::string_view text = buffer::decode(raw, buffer::encodingOf(raw), converted);
     if (text.substr(0, binaryCheck).contains('\0'))
     {
         return {};

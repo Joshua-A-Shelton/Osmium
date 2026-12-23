@@ -155,10 +155,20 @@ public:
     {
         return hasEdits() || !diskMatches;
     }
-    // Whether the text differs from what was last read or written.
+    // Whether the text, or its encoding, differs from what was last read or
+    // written.
     bool hasEdits() const
     {
-        return state != savedState;
+        return state != savedState || fileEncoding != savedEncoding;
+    }
+    // What the file is written in. Changing it isn't part of the undo history.
+    buffer::Encoding encoding() const
+    {
+        return fileEncoding;
+    }
+    void setEncoding(buffer::Encoding encoding)
+    {
+        fileEncoding = encoding;
     }
     // Whether that is still what's on disk: not if the file was deleted, or
     // changed by another program. Returns what it was before.
@@ -169,7 +179,7 @@ public:
     // Takes over what another program wrote: `changes` lead there from the
     // text as it is now, which must have no edits. Every cursor and view stays
     // where it is, as far as possible, and it can be undone.
-    void reload(std::vector<Replacement> changes);
+    void reload(std::vector<Replacement> changes, buffer::Encoding encoding);
     // The same for text that hasn't been saved: an edit, but nobody's cursor
     // made it.
     void edit(std::vector<Replacement> changes);
@@ -186,6 +196,7 @@ public:
         buffer::Rope text;
         std::filesystem::path path;
         uint64_t state = 0;
+        buffer::Encoding encoding = buffer::Encoding::Utf8;
     };
     // Also ends the current undo group, so undo can return to exactly the
     // saved text.
@@ -284,6 +295,8 @@ private:
     buffer::Rope rope;
     std::filesystem::path filePath;
     LineEnding ending;
+    buffer::Encoding fileEncoding;
+    buffer::Encoding savedEncoding;
     size_t tabs;
     size_t widest;
     Clock clock;

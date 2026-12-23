@@ -4,7 +4,7 @@
 // atlas. Each page is a square image that the renderer mirrors in a GPU
 // texture; the atlas tracks which part of each page changed, so only that
 // part is uploaded. Pages are added as they fill up; nothing is removed
-// (eviction comes later).
+// but everything at once.
 
 #include "core/Error.h"
 #include "text/SkylinePacker.h"
@@ -82,6 +82,9 @@ public:
     }
     // Call once the changed regions have been uploaded.
     void clearDirty();
+    // Starts over. A new page's empty texels aren't marked as changed, so a GPU
+    // copy of an old one can be used for it.
+    void clear();
     // Texels taken by glyphs so far, padding included, across all pages.
     uint64_t usedTexels() const
     {

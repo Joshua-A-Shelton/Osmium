@@ -59,6 +59,11 @@ public:
     {
         onError = std::move(callback);
     }
+    // Called for the wheel with Ctrl held, instead of scrolling.
+    void setOnZoom(std::function<void(float notches)> callback)
+    {
+        onZoom = std::move(callback);
+    }
     // Carets are hidden for half of each blink.
     void setCaretVisible(bool visible)
     {
@@ -163,6 +168,7 @@ private:
     std::function<void()> onChanged;
     std::function<void()> onFocused;
     std::function<void(const Error&)> onError;
+    std::function<void(float notches)> onZoom;
     DragUnit dragUnit = DragUnit::None;
     TextRange dragOrigin; // the word or line the drag started on
     bool caretVisible = true;

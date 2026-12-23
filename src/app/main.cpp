@@ -74,6 +74,7 @@ constexpr std::chrono::milliseconds exactSleep{3};
 // How long after a change the folder's session is written, for the case that
 // Osmium doesn't end as it should.
 constexpr std::chrono::seconds sessionDelay{5};
+constexpr std::chrono::seconds zoomDelay(1); // after the last change, until it's saved
 
 // A file's contents, or nothing if it can't be read.
 std::string textOf(const std::filesystem::path& path)
@@ -161,6 +162,8 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     editor::SessionStore store(stateFolder);
     std::optional<FileLock> folderLock; // without it, the folder's session is another Osmium's
     std::optional<Clock::time_point> sessionDue;
+    editor::Zoom zoom = store.zoom();
+    std::optional<Clock::time_point> zoomDue; // to be saved
     int restoring = 0; // until it's 0, there's no whole session to save
     editor::UnsavedBackup backup(
         {
@@ -670,6 +673,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     auto applySettings = [&] {
         readButtons(); // the theme may be the desktop's now, or not any more
         session.setTabWidth(userFiles.settings().tabWidth);
+        painter.sizesChanged();
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
             window->applySettings();
@@ -717,6 +721,26 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         }
     };
 
+    // --- Zoom ---
+    auto saveZoom = [&] {
+        if (std::exchange(zoomDue, std::nullopt))
+        {
+            store.saveZoom(zoom);
+        }
+    };
+    auto zoomBy = [&](std::string_view command) {
+        return [&, command](AppWindow&) {
+            editor::Zoom before = std::exchange(zoom, *editor::zoomAfter(command, zoom));
+            if (zoom != before)
+            {
+                applySettings();
+                zoomDue = Clock::now() + zoomDelay;
+            }
+            bool isText = command.starts_with("zoom.text");
+            session.showMessage(std::format("{}: {}%", isText ? "Text zoom" : "Zoom", isText ? zoom.text : zoom.everything));
+        };
+    };
+
     // --- The commands no widget or window carries out ---
     auto quit = [&] {
         if (folderReplace.isRunning())
@@ -726,6 +750,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         }
         session.whenAllHandled([&] {
             saveSession(true);
+            saveZoom();
             backup.discardAtEnd();
             running = false;
         });
@@ -809,6 +834,11 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
              from.openPicker(quickOpen.open(currentFile()), "file.quickOpen",
                              [&](const std::string& choice) { session.open(quickOpen.fileOf(choice)); });
          }},
+        {"zoom.in", zoomBy("zoom.in")},
+        {"zoom.out", zoomBy("zoom.out")},
+        {"zoom.textIn", zoomBy("zoom.textIn")},
+        {"zoom.textOut", zoomBy("zoom.textOut")},
+        {"zoom.reset", zoomBy("zoom.reset")},
         {"files.toggle", [&](AppWindow&) { workspace.togglePanel(PanelKind::Files); }},
         {"files.focus", [&](AppWindow&) { workspace.focusPanel(PanelKind::Files); }},
         {"files.newFile", inFileTree("files.newFile")},
@@ -899,6 +929,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .finding = {findSettings, runInBackground},
         .buttonImages = buttonImages,
         .buttons = desktopButtons(),
+        .zoom = zoom,
         .tornOff = {},
         .recentCommands = {},
         .dragLeaves = {},
@@ -1135,8 +1166,12 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {
             saveSession(false);
         }
+        if (zoomDue && *zoomDue <= now)
+        {
+            saveZoom();
+        }
         std::optional<Clock::time_point> workDue;
-        for (std::optional<Clock::time_point> due : {folderSearch.startsAt(), backup.dueAt(), sessionDue})
+        for (std::optional<Clock::time_point> due : {folderSearch.startsAt(), backup.dueAt(), sessionDue, zoomDue})
         {
             workDue = due && (!workDue || *due < *workDue) ? due : workDue;
         }

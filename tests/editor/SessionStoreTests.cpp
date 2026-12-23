@@ -296,3 +296,17 @@ TEST_CASE("store: folders and their sessions")
     CHECK(!nowhere.save(one, {}));
     std::filesystem::remove_all(state);
 }
+
+TEST_CASE("session store: the zoom is remembered")
+{
+    Fixture f;
+    SessionStore store(f.folder / "state");
+    CHECK(store.zoom() == Zoom{});
+    store.saveZoom({150, 90});
+    CHECK(SessionStore(f.folder / "state").zoom() == Zoom{150, 90});
+    std::ofstream(f.folder / "state" / "zoom.json") << R"({"everything": 5000, "text": "x"})";
+    CHECK(store.zoom() == Zoom{}); // it makes no sense
+    SessionStore nowhere("");
+    nowhere.saveZoom({150, 90});
+    CHECK(nowhere.zoom() == Zoom{});
+}

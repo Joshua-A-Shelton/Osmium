@@ -23,6 +23,7 @@
 #include "editor/TitleBar.h"
 #include "editor/UserFiles.h"
 #include "editor/Workspace.h"
+#include "editor/Zoom.h"
 #include "platform/Platform.h"
 #include "render/FramePacer.h"
 #include "render/Renderer.h"
@@ -60,7 +61,8 @@ public:
         editor::PanelWidgets& panels;
         editor::PaneArea::Finding finding;
         editor::ButtonImages& buttonImages;
-        editor::ButtonLayout buttons; // applySettings() after changing these or the images
+        editor::ButtonLayout buttons; // applySettings() after changing these or the images,
+        const editor::Zoom& zoom;     // or this
         // The new window, by its number, that was made by dragging a tab
         // outside: it goes where the pointer is.
         std::optional<uint64_t> tornOff;
@@ -181,6 +183,8 @@ private:
     void openMenu(size_t index);
     void showMenu(std::vector<editor::MenuRow> rows, const ui::Rect& anchor);
     void closeMenu();
+    void zoomByWheel(float notches);
+    float scale() const; // the display's, and the zoom
     editor::TextField* focusedField() const; // the picker's or a panel's, or null
     void updateFrame();
     void showStart(bool on);
@@ -227,6 +231,8 @@ private:
     // Each file it shows, and which version of its text. An edit in another
     // window can change them.
     std::vector<std::pair<uint64_t, uint64_t>> shownVersions;
+
+    float zoomNotches = 0; // of the wheel, that aren't a whole step yet
 
     bool caretOn = true;
     Clock::time_point nextBlink;

@@ -275,6 +275,12 @@ void PaneArea::sync()
                 onChanged();
             }
         });
+        added.view.setOnZoom([this](float notches) {
+            if (onZoom)
+            {
+                onZoom(notches);
+            }
+        });
         added.view.setOnError([this](const Error& error) {
             if (onError)
             {
@@ -619,6 +625,11 @@ void PaneArea::setCaretVisible(bool visible)
 void PaneArea::setOnChanged(std::function<void()> callback)
 {
     onChanged = std::move(callback);
+}
+
+void PaneArea::setOnZoom(std::function<void(float notches)> callback)
+{
+    onZoom = std::move(callback);
 }
 
 void PaneArea::setOnError(std::function<void(const Error&)> callback)

@@ -40,6 +40,11 @@ bool TextView::handleEvent(const platform::Event& event)
         return true;
     case EventType::Wheel:
     {
+        if (event.modifiers.ctrl && !event.modifiers.shift && !event.modifiers.alt && onZoom)
+        {
+            onZoom(event.wheelY);
+            return true;
+        }
         // Shift turns vertical scrolling into sideways.
         float x = event.wheelX;
         float y = event.wheelY;

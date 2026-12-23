@@ -59,7 +59,9 @@ add_library(osmium_document STATIC
     UserFiles.h
     UserFiles.cpp
     Workspace.h
-    Workspace.cpp)
+    Workspace.cpp
+    Zoom.h
+    Zoom.cpp)
 target_link_libraries(osmium_document PUBLIC osmium_core osmium_buffer osmium_project osmium_ui)
 
 add_library(osmium_editor STATIC

@@ -30,6 +30,15 @@ void TextPainter::preloadAscii(float pixelSize)
     glyphs.preloadAscii(pixelSize);
 }
 
+void TextPainter::sizesChanged()
+{
+    constexpr size_t manyPages = 4; // of 1 MB; one is plenty at usual sizes
+    if (glyphs.atlas().pageCount() > manyPages)
+    {
+        glyphs.clear(); // the textures are kept for the new pages
+    }
+}
+
 Result<void> TextPainter::drawLine(render::DrawList& list, std::string_view text, const LineMetrics& m,
                                    size_t tabWidth, double x, float baseline, float left, float right,
                                    render::Color color, uint16_t clip)

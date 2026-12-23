@@ -165,6 +165,12 @@ constexpr Command commandList[] = {
     {"select.fileStart", "Select to File Start", repeats},
     {"select.fileEnd", "Select to File End", repeats},
 
+    {"zoom.in", "Zoom In", repeats},
+    {"zoom.out", "Zoom Out", repeats},
+    {"zoom.textIn", "Zoom In Text Only", repeats},
+    {"zoom.textOut", "Zoom Out Text Only", repeats},
+    {"zoom.reset", "Reset Zoom"},
+
     {"scroll.up", "Scroll Up", repeats},
     {"scroll.down", "Scroll Down", repeats},
 };
@@ -215,6 +221,13 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+K Ctrl+F", "search.toggle"},
     {"F4", "search.next"},
     {"Shift+F4", "search.previous"},
+    {"Ctrl+Shift+=", "zoom.in"}, // where + needs Shift
+    {"Ctrl+=", "zoom.in"},
+    {"Ctrl+-", "zoom.out"},
+    {"Ctrl+K Ctrl+Shift+=", "zoom.textIn"},
+    {"Ctrl+K Ctrl+=", "zoom.textIn"},
+    {"Ctrl+K Ctrl+-", "zoom.textOut"},
+    {"Ctrl+0", "zoom.reset"},
     {"F10", "menu.open"},
     {"Ctrl+Shift+W", "window.close"},
 };

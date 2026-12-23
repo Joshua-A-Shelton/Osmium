@@ -42,6 +42,10 @@ public:
     // Every printable ASCII character at `pixelSize`, at every subpixel step.
     void preloadAscii(float pixelSize);
 
+    // Forgets every glyph, for when other sizes are needed from now on. They
+    // are all in other places afterwards.
+    void clear();
+
     GlyphAtlas& atlas()
     {
         return glyphAtlas;

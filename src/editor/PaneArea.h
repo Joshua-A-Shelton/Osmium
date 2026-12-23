@@ -67,6 +67,7 @@ public:
     void setCaretVisible(bool visible);
     void setOnChanged(std::function<void()> callback); // as TextView's
     void setOnError(std::function<void(const Error&)> callback);
+    void setOnZoom(std::function<void(float notches)> callback); // as TextView's
 
     Result<void> draw(render::DrawList& list) override;
     bool runCommand(std::string_view name) override; // finding
@@ -116,6 +117,7 @@ private:
     bool caretVisible = true;
     std::function<void()> onChanged;
     std::function<void(const Error&)> onError;
+    std::function<void(float notches)> onZoom;
 
     std::vector<PaneView*> paneViews; // in the order of PaneLayout::panes()
     std::vector<Divider*> dividers;   // on top of the panes

@@ -114,6 +114,7 @@ AppWindow::AppWindow(Shared& sharedParts, uint64_t number, platform::Window wind
     panes->setOnChanged([this] { shared.changed(); });
     panes->setOnError(
         [this](const Error& error) { shared.workspace.files().showMessage(sentence(error.message), true); });
+    panes->setOnZoom([this](float notches) { zoomByWheel(notches); });
     titleBar->setMenuShown(isMain());
     titleBar->menuBar().setOnOpen([this](size_t index) { openMenu(index); });
     titleBar->setOnButton([this](editor::WindowButton button) {
@@ -320,8 +321,9 @@ void AppWindow::applySettings()
         return;
     }
     const editor::Settings& settings = shared.userFiles.settings();
+    tree.setDisplayScale(scale());
     editor::TextViewStyle style;
-    style.fontSize = static_cast<float>(settings.fontSize);
+    style.fontSize = editor::textSize(settings, shared.zoom);
     style.lineSpacing = static_cast<float>(settings.lineHeight);
     style.tabWidth = settings.tabWidth;
     panes->setStyle(style);
@@ -336,6 +338,25 @@ void AppWindow::applySettings()
     refresh();
     updateInputArea();
     tree.requestRedraw(); // the colors
+}
+
+float AppWindow::scale() const
+{
+    return systemWindow.displayScale() * editor::zoomScale(shared.zoom);
+}
+
+// A touchpad scrolls by fractions of a notch.
+void AppWindow::zoomByWheel(float notches)
+{
+    zoomNotches += notches;
+    for (; zoomNotches >= 1; zoomNotches -= 1)
+    {
+        runCommand("zoom.textOut");
+    }
+    for (; zoomNotches <= -1; zoomNotches += 1)
+    {
+        runCommand("zoom.textIn");
+    }
 }
 
 // The window was maximized or restored, or has another title bar.
@@ -401,7 +422,7 @@ bool AppWindow::carryFrom(const AppWindow& from, float grabbedAt)
     }
     // Its tab is the only one, at the left end of the top row.
     constexpr float halfRow = 16.0f; // logical pixels
-    return platform::startWindowDrag(from.systemWindow, systemWindow, grabbedAt, halfRow * systemWindow.displayScale());
+    return platform::startWindowDrag(from.systemWindow, systemWindow, grabbedAt, halfRow * scale());
 }
 
 void AppWindow::setInvisible(bool on)
@@ -631,7 +652,7 @@ void AppWindow::handleEvent(const platform::Event& event)
         updateFrame();
         break;
     case EventType::DisplayScaleChanged:
-        tree.setDisplayScale(systemWindow.displayScale());
+        tree.setDisplayScale(scale());
         break;
     case EventType::FocusGained:
         focused = true;

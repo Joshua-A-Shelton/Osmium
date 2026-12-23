@@ -650,8 +650,14 @@ Key toKey(SDL_Keycode code)
     case SDLK_END: return Key::End;
     case SDLK_PAGEUP: return Key::PageUp;
     case SDLK_PAGEDOWN: return Key::PageDown;
-    case SDLK_MINUS: return Key::Minus;
-    case SDLK_EQUALS: return Key::Equals;
+    case SDLK_KP_0: return Key::Digit0;
+    case SDLK_MINUS:
+    case SDLK_KP_MINUS: return Key::Minus;
+    case SDLK_EQUALS:
+    // Where + has a key of its own, it stands for the one that has = and + on
+    // it elsewhere: "Ctrl+=" is meant as "Ctrl and plus".
+    case SDLK_PLUS:
+    case SDLK_KP_PLUS: return Key::Equals;
     case SDLK_LEFTBRACKET: return Key::LeftBracket;
     case SDLK_RIGHTBRACKET: return Key::RightBracket;
     case SDLK_SEMICOLON: return Key::Semicolon;

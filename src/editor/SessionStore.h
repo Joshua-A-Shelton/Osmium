@@ -1,8 +1,8 @@
 #pragma once
 
-// What Osmium remembers of the folders that were open (spec §10.7), in its
-// state folder:
+// What Osmium remembers (spec §10.7), in its state folder:
 //
+//   zoom.json                    Zoom.h
 //   recent.json                  the folders, the latest first
 //   folders/<name>-<hash>/       one for each of them:
 //     session.json               SavedSession.h
@@ -14,6 +14,7 @@
 #include "core/Error.h"
 #include "core/FileLock.h"
 #include "editor/SavedSession.h"
+#include "editor/Zoom.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -35,6 +36,10 @@ public:
     // `stateFolder` may be empty (the system doesn't give one): then nothing
     // is remembered.
     explicit SessionStore(std::filesystem::path stateFolder);
+
+    // --- Zoom ---
+    Zoom zoom() const;
+    void saveZoom(const Zoom& zoom);
 
     // --- Recent folders ---
     // As they're on disk now: another Osmium may have added some.

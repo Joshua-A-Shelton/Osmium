@@ -713,6 +713,20 @@ neither SDL nor Slag, so layout and routing are unit tested.
   (Ctrl+,) and `theme.edit` (Ctrl+K Ctrl+T) open them, first making ones
   that list every default.
 
+**Zoom, decided and built (2026-12-23).** It comes on top of the settings,
+which it doesn't change.
+
+- **Everything**: Ctrl+= and Ctrl+-. It multiplies the display's scale for
+  all widgets, so text, tabs, menus, panels and the title bar grow together.
+- **Only the files' text**: Ctrl+K Ctrl+= and Ctrl+K Ctrl+-, or **Ctrl+wheel**
+  over a file.
+- Ctrl+0 brings both back to 100%. The steps go from 50% to 300%.
+- It's the same in all windows, and remembered in the state folder
+  (`zoom.json`, §10.7), whatever folder is open.
+- A changed size means new glyph images. If the atlas has more than four
+  pages (4 MB) by then, it starts over, so going through many sizes doesn't
+  fill the memory.
+
 ### 10.3 Rendering
 
 **Decided (2026-12-19): full redraw, with geometry cached by the UI.**
@@ -1532,7 +1546,7 @@ three agreed on is split here, as docking makes it larger.
 The rest of milestone 4 follows in this order (**decided**): quick open
 *(built 2026-12-22)*, find in a file *(plain text built 2026-12-22)*, find in files
 *(plain text built 2026-12-22)*, session restore *(built 2026-12-22, §10.7)* with recent folders and
-the project's own settings, then UTF-16 *(built 2026-12-23, §7.1)* and zoom.
+the project's own settings, then UTF-16 *(built 2026-12-23, §7.1)* and zoom *(built 2026-12-23, §10.2)*.
 
 **Decided** for searching: first plain text, with whole words and matching
 case, then **our own regex engine**, whose time grows in step with the text
@@ -1814,6 +1828,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Sessions: one for each folder, in the system's state folder; unsaved text backed up while typing, asked about after a crash; one Osmium per session | §10.7 | 2026-12-22 |
 | A start screen with recent folders and New Project; reopening the last folder is a setting, off by default | §10.7 | 2026-12-22 |
 | Project settings: `.osmium/settings.json`, only about editing | §10.2 | 2026-12-22 |
+| Zoom: of everything, or only the files' text (also Ctrl+wheel); the same in all windows; remembered, but not in the settings | §10.2 | 2026-12-23 |
 | Encodings: files keep theirs, told only by the byte order mark; it can be changed; damaged UTF-16 is kept as it was | §7.1 | 2026-12-23 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 

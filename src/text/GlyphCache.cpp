@@ -97,6 +97,13 @@ void CoverageGlyphCache::preloadAscii(float pixelSize)
     }
 }
 
+void CoverageGlyphCache::clear()
+{
+    glyphs.clear();
+    asciiTables.clear();
+    glyphAtlas.clear();
+}
+
 MsdfGlyphCache::MsdfGlyphCache(const Font& sourceFont, float texelsPerEm, float range)
     : font(sourceFont), emTexels(texelsPerEm), distanceRange(range), glyphAtlas(4)
 {

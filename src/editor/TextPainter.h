@@ -39,6 +39,11 @@ public:
     // few at a time as they first appear.
     void preloadAscii(float pixelSize);
 
+    // The sizes in use may have changed: forgets the glyphs if there are many,
+    // most likely of sizes that aren't needed any more. Not while drawing, and
+    // every window must be drawn anew.
+    void sizesChanged();
+
     // Draws one line of text (UTF-8, tabs expanded) with its first column
     // at x, skipping what lies outside [left, right). x is a double because
     // a long line scrolled sideways starts millions of pixels to the left.

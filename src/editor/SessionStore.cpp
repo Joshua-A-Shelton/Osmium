@@ -87,6 +87,38 @@ std::filesystem::path SessionStore::folderFor(const std::filesystem::path& folde
     return stateFolder / "folders" / std::format("{}-{:016x}", name, hash);
 }
 
+// --- Zoom -------------------------------------------------------------------------
+
+Zoom SessionStore::zoom() const
+{
+    Zoom zoom;
+    std::optional<Json> json = stateFolder.empty() ? std::nullopt : readJson(stateFolder / "zoom.json");
+    auto read = [&](std::string_view name, int& percent) {
+        const Json* value = json ? json->find(name) : nullptr;
+        if (value && value->number() && *value->number() >= smallestZoom && *value->number() <= largestZoom)
+        {
+            percent = static_cast<int>(*value->number());
+        }
+    };
+    read("everything", zoom.everything);
+    read("text", zoom.text);
+    return zoom;
+}
+
+void SessionStore::saveZoom(const Zoom& zoom)
+{
+    if (stateFolder.empty())
+    {
+        return;
+    }
+    Json json(Json::Object{{"everything", Json(static_cast<double>(zoom.everything))},
+                           {"text", Json(static_cast<double>(zoom.text))}});
+    if (Result<void> written = writeText(stateFolder / "zoom.json", json.write()); !written)
+    {
+        logWarning("{}", written.error().message);
+    }
+}
+
 // --- Recent folders -------------------------------------------------------------------
 
 std::vector<std::filesystem::path> SessionStore::recentFolders() const

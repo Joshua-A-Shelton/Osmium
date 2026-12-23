@@ -90,6 +90,12 @@ Result<AtlasGlyph> GlyphAtlas::add(uint32_t width, uint32_t height, int32_t left
     return glyph;
 }
 
+void GlyphAtlas::clear()
+{
+    pages.clear();
+    used = 0;
+}
+
 void GlyphAtlas::clearDirty()
 {
     for (Page& page : pages)

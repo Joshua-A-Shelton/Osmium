@@ -180,3 +180,20 @@ TEST_CASE("caches: preloading ASCII fits in one page")
     CHECK(o.width > 0);
     CHECK(msdf.atlas().bytesPerTexel() == 4);
 }
+
+TEST_CASE("caches: clearing starts over at the first page")
+{
+    Result<Font> font = Font::loadFile(regularPath);
+    REQUIRE(font.has_value());
+    CoverageGlyphCache cache(*font);
+    AtlasGlyph first = cache.characterGlyph(U'a', 20.0f, 0);
+    cache.preloadAscii(150.0f);
+    CHECK(cache.atlas().pageCount() > 1);
+    cache.clear();
+    CHECK(cache.atlas().pageCount() == 0);
+    AtlasGlyph again = cache.characterGlyph(U'a', 20.0f, 0);
+    CHECK(again.page == first.page);
+    CHECK(again.x == first.x);
+    CHECK(again.width == first.width);
+    CHECK(cache.atlas().pageCount() == 1);
+}

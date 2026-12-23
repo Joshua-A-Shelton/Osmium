@@ -7,10 +7,12 @@
 #include "buffer/Rope.h"
 #include "core/Error.h"
 #include "core/File.h"
+#include "editor/Indentation.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string_view>
 
 namespace osmium::editor {
@@ -35,6 +37,7 @@ struct Document
     // The widest line, in columns (tabs expanded): how far the view may
     // scroll sideways. Measured when the file is loaded.
     size_t widestLine = 0;
+    std::optional<FoundIndentation> indentation; // what its lines have
     // Of the file as it was read; and its real path, if it's reached by a
     // link. For noticing changes to it.
     FileStamp stamp;

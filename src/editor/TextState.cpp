@@ -11,7 +11,7 @@ TextState::TextState(Buffer& buffer) : target(buffer)
 }
 
 TextState::TextState(const TextState& other)
-    : scroll(other.scroll), target(other.target), cursorState(other.cursorState)
+    : scroll(other.scroll), target(other.target), cursorState(other.cursorState), closers(other.closers)
 {
     target.textStates.push_back(this);
 }
@@ -284,10 +284,40 @@ void TextState::type(std::string_view text)
     insert(text, Buffer::EditKind::Typing, false);
 }
 
-void TextState::paste(std::string_view text)
+std::vector<TextRange> TextState::paste(std::string_view text)
 {
     target.endGroup(*this);
+    // Each text's start is what the edits before it moved it to; its end is
+    // where the cursor is left.
+    std::vector<size_t> between; // how much text is before each, after the last one
+    size_t replacedEnd = 0;
+    for (const Cursor& c : cursorState.cursors)
+    {
+        between.push_back(c.start() - replacedEnd);
+        replacedEnd = c.end();
+    }
     insert(text, Buffer::EditKind::Other, true);
+    std::vector<TextRange> pasted;
+    size_t before = 0; // where the last one ended
+    for (size_t i = 0; i < cursorState.cursors.size() && i < between.size(); ++i)
+    {
+        size_t end = cursorState.cursors[i].head;
+        pasted.push_back({std::min(before + between[i], end), end});
+        before = end;
+    }
+    return pasted;
+}
+
+void TextState::editEach(Buffer::EditKind kind, const std::function<CursorEdit(const Cursor&)>& edit)
+{
+    std::vector<Buffer::Edit> edits;
+    for (size_t i = 0; i < cursorState.cursors.size(); ++i)
+    {
+        CursorEdit one = edit(cursorState.cursors[i]);
+        edits.push_back({one.start, one.end, std::move(one.text), i == cursorState.primary, one.cursor});
+    }
+    std::ranges::stable_sort(edits, {}, &Buffer::Edit::start);
+    target.apply(*this, std::move(edits), kind);
 }
 
 void TextState::newline()
@@ -316,8 +346,9 @@ void TextState::insertTab()
     {
         const Cursor& c = cursorState.cursors[i];
         size_t column = target.columnOf(c.start());
-        size_t width = target.tabWidth();
-        edits.push_back(Buffer::Edit{c.start(), c.end(), std::string(width - column % width, ' '),
+        Indentation indentation = target.indentation();
+        size_t spaces = indentation.width - column % indentation.width;
+        edits.push_back(Buffer::Edit{c.start(), c.end(), indentation.tabs ? "\t" : std::string(spaces, ' '),
                                      i == cursorState.primary});
     }
     target.apply(*this, std::move(edits), Buffer::EditKind::Typing);
@@ -426,6 +457,48 @@ void TextState::replaceAll(std::span<const TextRange> ranges, const buffer::Repl
     target.replaceAll(*this, ranges, [&](size_t index) {
         return std::string(target.normalizeLineBreaks(replacer.textFor(before, ranges[index])));
     });
+}
+
+void TextState::replaceAll(std::span<const TextRange> ranges, const std::function<std::string(size_t index)>& textFor)
+{
+    target.replaceAll(*this, ranges, textFor);
+}
+
+// --- Closing brackets and quotes that weren't typed ------------------------------
+
+void TextState::addCloser(size_t offset)
+{
+    constexpr size_t most = 100; // older ones are typed over, or forgotten
+    if (closers.size() == most)
+    {
+        closers.erase(closers.begin());
+    }
+    closers.push_back(offset);
+}
+
+bool TextState::isAddedCloser(size_t offset) const
+{
+    return std::ranges::contains(closers, offset);
+}
+
+void TextState::stepOverClosers()
+{
+    for (Cursor& cursor : cursorState.cursors)
+    {
+        std::erase(closers, cursor.head);
+        ++cursor.head;
+        cursor = Cursor{cursor.head, cursor.head, std::nullopt};
+    }
+    normalize();
+}
+
+void TextState::shiftClosers(size_t offset, size_t removed, size_t inserted)
+{
+    std::erase_if(closers, [&](size_t closer) { return closer >= offset && closer < offset + removed; });
+    for (size_t& closer : closers)
+    {
+        closer += closer >= offset ? inserted - removed : 0; // unsigned, but it comes out right
+    }
 }
 
 void TextState::watch(TextWatcher& watcher)

@@ -8,11 +8,16 @@
 
 namespace osmium::editor {
 
-const std::string_view languageFileHelp = R"json(// A language: how its text is colored. It applies as soon as this file is
+const std::string_view languageFileHelp = R"json(// A language: how its text is colored and edited. It applies as soon as this file is
 // saved. The file's name is the language's; with the name of one that Osmium
 // comes with, it's used instead of that.
 //
 // "files" has patterns for the names of its files, where * is any text.
+//
+// "comment" has what starts a comment that ends with the line, and what starts
+// and ends any other. One of the two is enough for switching comments on and
+// off. "pairs" are the characters that belong together: brackets, for
+// indenting and for marking the other one, and quotes, which are only closed.
 //
 // "states" says what's what. The text is always in one of them, first in
 // "main". A state is a list of rules, and the first one that matches where the
@@ -44,6 +49,8 @@ namespace {
 constexpr std::string_view cpp = R"json({
     "files": ["*.cpp", "*.cc", "*.cxx", "*.c++", "*.c", "*.h", "*.hh", "*.hpp", "*.hxx", "*.h++", "*.inl", "*.ipp",
               "*.tpp", "*.ixx", "*.cppm", "*.ino"],
+    "comment": { "line": "//", "block": ["/*", "*/"] },
+    "pairs": ["()", "[]", "{}", "\"\"", "''"],
 
     "states": {
         "main": [
@@ -128,6 +135,8 @@ constexpr std::string_view cpp = R"json({
 
 constexpr std::string_view cSharp = R"json({
     "files": ["*.cs", "*.csx"],
+    "comment": { "line": "//", "block": ["/*", "*/"] },
+    "pairs": ["()", "[]", "{}", "\"\"", "''"],
 
     "states": {
         "main": [
@@ -246,6 +255,8 @@ constexpr std::string_view cSharp = R"json({
 
 constexpr std::string_view json = R"json({
     "files": ["*.json", "*.jsonc"],
+    "comment": { "line": "//", "block": ["/*", "*/"] },
+    "pairs": ["[]", "{}", "\"\""],
 
     "states": {
         "main": [
@@ -257,7 +268,11 @@ constexpr std::string_view json = R"json({
             { "match": "\\w+", "words": { "keyword": ["true", "false", "null"] } }
         ],
         "comment": { "color": "comment", "end": "*/" },
-        "unfinished": { "color": "string", "endsWithLine": true }
+        "unfinished": {
+            "color": "string",
+            "endsWithLine": true,
+            "rules": [{ "match": "\\\\.", "color": "escape" }]
+        }
     }
 }
 )json";
@@ -270,6 +285,8 @@ std::string newLanguageFile(std::string_view pattern)
 {
     // As text in JSON.
     return std::string(languageFileHelp) + "{\n    \"files\": [" + Json(pattern).write(false) + R"json(],
+    "comment": { "line": "//", "block": ["/*", "*/"] },
+    "pairs": ["()", "[]", "{}", "\"\""],
 
     "states": {
         "main": [

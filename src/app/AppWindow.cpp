@@ -259,8 +259,8 @@ void AppWindow::refresh()
     {
         detail += std::format("{} cursors   ", view->state.cursors().size());
     }
-    detail += std::format("Ln {}, Col {}      {}      {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
-                          buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF",
+    detail += std::format("Ln {}, Col {}      {}      {}      {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
+                          editor::indentationName(buffer.indentation()), buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF",
                           buffer::encodingName(buffer.encoding()));
     status->setDetail(std::move(detail));
 }
@@ -331,6 +331,7 @@ void AppWindow::applySettings()
     style.fontSize = editor::textSize(settings, shared.zoom);
     style.lineSpacing = static_cast<float>(settings.lineHeight);
     style.tabWidth = settings.tabWidth;
+    style.closePairs = settings.closePairs;
     panes->setStyle(style);
     systemWindow.setOwnTitleBar(settings.ownTitleBar);
     titleBar->setOwn(settings.ownTitleBar);

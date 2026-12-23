@@ -10,6 +10,8 @@
 #                    in columns.
 #   osmium_editor:   the views that draw them.
 add_library(osmium_document STATIC
+    Brackets.h
+    Brackets.cpp
     BuiltInLanguages.cpp
     Buffer.h
     Buffer.cpp
@@ -33,6 +35,10 @@ add_library(osmium_document STATIC
     Highlighter.cpp
     Highlighting.h
     Highlighting.cpp
+    Indentation.h
+    Indentation.cpp
+    IndentationList.h
+    IndentationList.cpp
     Language.h
     Language.cpp
     Languages.h
@@ -67,6 +73,8 @@ add_library(osmium_document STATIC
     TextState.cpp
     Theme.h
     Theme.cpp
+    Typing.h
+    Typing.cpp
     UnsavedBackup.h
     UnsavedBackup.cpp
     UserFiles.h

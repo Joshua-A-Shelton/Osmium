@@ -40,6 +40,14 @@ public:
             {
                 readFiles(value);
             }
+            else if (name == "comment")
+            {
+                readComment(value);
+            }
+            else if (name == "pairs")
+            {
+                readPairs(value);
+            }
             else if (name != "states")
             {
                 add(value, std::format("there's nothing called \"{}\" in a language", name));
@@ -86,6 +94,40 @@ private:
         if (!value.array())
         {
             add(value, "\"files\" must be a list, such as [\"*.cpp\"]");
+        }
+    }
+
+    void readComment(const Json& value)
+    {
+        const Json* line = value.find("line");
+        const Json* block = value.find("block");
+        auto isMark = [](const Json& mark) { return mark.string() && !mark.string()->empty(); };
+        bool isRight = value.object() && value.object()->size() == size_t(line != nullptr) + size_t(block != nullptr) &&
+                       (!line || isMark(*line)) &&
+                       (!block || (block->array() && block->array()->size() == 2 && std::ranges::all_of(*block->array(), isMark)));
+        if (!isRight)
+        {
+            add(value, R"("comment" must be such as { "line": "//", "block": ["/*", "*/"] })");
+            return;
+        }
+        language.lineComment = line ? *line->string() : "";
+        language.blockCommentStart = block ? *block->array()->front().string() : "";
+        language.blockCommentEnd = block ? *block->array()->back().string() : "";
+    }
+
+    void readPairs(const Json& value)
+    {
+        if (!value.array())
+        {
+            add(value, "\"pairs\" must be a list, such as [\"()\", \"[]\"]");
+            return;
+        }
+        for (const Json& pair : *value.array())
+        {
+            bool isRight = pair.string() && pair.string()->size() == 2 &&
+                           std::ranges::all_of(*pair.string(), [](char c) { return c > ' ' && c < 0x7F; });
+            isRight ? language.pairs.push_back({pair.string()->front(), pair.string()->back()})
+                    : add(pair, "a pair must be two characters, such as \"()\"");
         }
     }
 

@@ -75,6 +75,7 @@ Result<Document> loadDocument(const std::filesystem::path& path, size_t tabWidth
     {
         document.lineEnding = LineEnding::Crlf;
     }
+    document.indentation = findIndentation(text);
     size_t start = 0;
     while (start <= text.size())
     {

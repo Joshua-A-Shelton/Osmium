@@ -37,7 +37,8 @@ namespace osmium::editor {
 class PaneArea : public ui::Widget
 {
 public:
-    // What finding needs: the settings all panes share, and a worker.
+    // What finding needs: the settings all panes share, and a worker (which
+    // is for matching brackets too).
     struct Finding
     {
         FindSettings& settings;
@@ -99,7 +100,8 @@ private:
         return titleTabs && paneViews.size() == 1;
     }
     void reportTabClicks(TabBar& tabBar);
-    void finderChanged(uint64_t pane, bool moved);
+    // The finder of that pane, or what matches its brackets, has something new.
+    void textChanged(uint64_t pane, bool moved);
     float dividerThickness() const;
     PaneLayout::Units units() const;
     PaneLayout::Places places() const; // where everything belongs now

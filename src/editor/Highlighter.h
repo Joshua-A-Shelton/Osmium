@@ -58,6 +58,14 @@ public:
 
     // The file's language; null for none. Several files may share the lexer.
     void setLexer(std::shared_ptr<Lexer> lexer);
+    const Language* language() const // null for none
+    {
+        return lexer ? &lexer->itsLanguage() : nullptr;
+    }
+    std::shared_ptr<Lexer> anotherLexer() const // for another thread; only if it has a language
+    {
+        return lexer->another();
+    }
 
     // What a line of the text consists of; nothing if that isn't known (yet).
     // `text` is the line, or its beginning.

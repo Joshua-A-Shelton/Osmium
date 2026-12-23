@@ -30,6 +30,10 @@ public:
     ~Lexer();
     // For another thread. Their states mean the same.
     std::shared_ptr<Lexer> another() const;
+    const Language& itsLanguage() const
+    {
+        return *language;
+    }
     bool isLike(const Lexer& other) const // whether they do
     {
         return states == other.states;

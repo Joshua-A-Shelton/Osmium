@@ -1,11 +1,13 @@
 #pragma once
 
 // A language, as a file describes it (spec §8.4): which files are in it, and
-// how to tell the parts of its text apart, for coloring. Reading one is here;
-// Lexer.h is what goes by it.
+// how to tell the parts of its text apart, for coloring; and what editing it
+// needs to know. Reading one is here; Lexer.h and Typing.h are what goes by it.
 //
 //   {
 //       "files": ["*.toy"],
+//       "comment": { "line": "//", "block": ["/*", "*/"] },
+//       "pairs": ["()", "{}", "\"\""],
 //       "states": {
 //           "main": [
 //               { "match": "/\\*", "color": "comment", "push": "comment" },
@@ -47,6 +49,11 @@ enum class TextKind : uint8_t
     Number,
     Directive,
 };
+// Not for what's in comments and strings: brackets there don't count.
+constexpr bool isCode(TextKind kind)
+{
+    return kind != TextKind::Comment && kind != TextKind::String && kind != TextKind::Escape;
+}
 
 struct LanguageRule
 {
@@ -72,10 +79,26 @@ struct LanguageState
     std::vector<std::shared_ptr<const LanguageRule>> rules; // the first that matches counts
 };
 
+// Characters that belong together: brackets, or a quote and itself.
+struct LanguagePair
+{
+    char open;
+    char close;
+    bool isQuote() const
+    {
+        return open == close;
+    }
+    bool operator==(const LanguagePair&) const = default;
+};
+
 struct Language
 {
     std::string name;
     std::vector<std::string> files; // patterns for their names
+    std::string lineComment;        // what starts one; empty if there's no such thing
+    std::string blockCommentStart;  // both or neither
+    std::string blockCommentEnd;
+    std::vector<LanguagePair> pairs;
     std::vector<LanguageState> states; // the first is "main"
 };
 

@@ -350,6 +350,23 @@ Result<void> TextView::draw(render::DrawList& list)
             list.addRect(x0, top, x1 - x0, m.lineHeight, theme.match, 0, textClip);
         }
 
+        // The bracket at the cursor and its other one, or it alone in another
+        // color if there's none.
+        const BracketMatcher::Match* pair = brackets && brackets->match() ? &*brackets->match() : nullptr;
+        for (std::optional<size_t> bracket : {pair ? std::optional(pair->offset) : std::nullopt,
+                                              pair ? pair->partner : std::nullopt})
+        {
+            if (bracket && *bracket >= start && *bracket < contentEnd)
+            {
+                float x0 = columnX(*bracket);
+                render::Color color = pair->isKnown && !pair->partner ? theme.error : theme.mutedText;
+                float edge = std::max(1.0f, std::round(displayScale()));
+                list.addRect(x0, top, m.advance, m.lineHeight, color, 0, textClip);
+                list.addRect(x0 + edge, top + edge, m.advance - 2 * edge, m.lineHeight - 2 * edge, theme.background, 0,
+                             textClip);
+            }
+        }
+
         // Selections, behind the text. Cursors are sorted and apart, so the
         // ones touching this line are found by a binary search.
         auto first = std::lower_bound(cursors.begin(), cursors.end(), start,

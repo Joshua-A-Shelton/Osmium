@@ -8,6 +8,7 @@
 // frame, so the cost of a frame doesn't depend on the file's size.
 
 #include "core/Error.h"
+#include "editor/Brackets.h"
 #include "editor/Commands.h"
 #include "editor/Finder.h"
 #include "editor/Highlighter.h"
@@ -23,13 +24,14 @@
 
 namespace osmium::editor {
 
-// Sizes; the colors are the Theme's.
+// Sizes, and how typing works; the colors are the Theme's.
 struct TextViewStyle
 {
     float fontSize = 14.0f;   // in logical units: multiplied by the display scale
     float lineSpacing = 1.4f; // line height, as a multiple of the font size
     size_t tabWidth = 4;
     float caretWidth = 2.0f; // logical units
+    bool closePairs = true; // as the setting
 };
 
 class TextView : public ui::Widget
@@ -40,12 +42,17 @@ public:
 
     void setStyle(const TextViewStyle& style);
     // What to show (not owned; null for none), scrolled to where it was left.
-    // `fileHighlighter` colors it, and goes with it.
+    // `fileHighlighter` colors it, and goes with it (null only if it is).
     void setTextState(TextState* state, Highlighter* fileHighlighter);
     // Whose matches to mark in the text (not owned; null for none).
     void setFinder(const Finder* paneFinder)
     {
         finder = paneFinder;
+    }
+    // Which brackets to mark, and to go to (the same).
+    void setBrackets(BracketMatcher* paneBrackets)
+    {
+        brackets = paneBrackets;
     }
     // Called after a command, typed text or the mouse moved a cursor or edited
     // the text (not for scrolling).
@@ -171,6 +178,7 @@ private:
     TextState* state = nullptr;
     Highlighter* highlighter = nullptr;
     const Finder* finder = nullptr;
+    BracketMatcher* brackets = nullptr;
     std::function<void()> onChanged;
     std::function<void()> onFocused;
     std::function<void(const Error&)> onError;

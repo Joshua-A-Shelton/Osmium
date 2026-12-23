@@ -533,8 +533,8 @@ use less memory, and are trivial to write for the owner's language.
   file in front, and first makes it: a copy of the built-in one, or for an
   unknown kind of file a small example. It applies when saved in Osmium, and
   mistakes are reported with their line. The format is explained at its top.
-  Comment marks and bracket pairs come with the editing helpers, the server
-  with M6 (§8.2 was written before this).
+  It also has the comment marks and pairs the editing helpers go by (§8.5).
+  The server comes with M6 (§8.2 was written before this).
 - **Only the state each line starts in is kept**: 4 bytes a line. Lines are
   read again whenever they're drawn. After an edit, states are found again
   from there until one is what it was before: up to 256 KB at once, the rest
@@ -552,6 +552,43 @@ use less memory, and are trivial to write for the owner's language.
 Measured on Osmium's own sources: about 155 MB/s, so a file of 100 MB takes
 0.65 s on a worker; the lines in sight take 0.01 ms a frame; loading the
 languages takes 0.4 ms at startup.
+
+### 8.5 Editing helpers
+
+**Decided and built (2026-12-23).** They go by a language file's `"comment"`
+and `"pairs"` (§8.4). A file without a language, or a language without those,
+is edited as before. Brackets in strings and comments never count.
+
+- **Indentation is the file's own**: when it's opened, its lines (the first
+  256 KB) tell tabs or spaces, and how many. One that doesn't say follows
+  `editor.insertSpaces` (true) and `editor.tabWidth`; a project can set both.
+  The status line shows it, and `file.indentation` (Ctrl+K Ctrl+I) chooses
+  another, for as long as the file is open.
+- **Closing pairs** are added where nothing follows: before a blank, a closing
+  bracket or the line's end, and not in strings or comments. A quote isn't
+  closed right after a letter, a digit or another quote. Typing a closing one
+  that was added steps over it; one that was typed isn't. Backspace in an empty
+  pair takes both. A selection goes between the two. `editor.closePairs` turns
+  it all off; it's the user's, not a project's.
+- **Enter** goes one level deeper if a bracket of the line is still open, and
+  after the line that closes one, back to where the opening one's statement
+  began. Between a pair, the closing one gets a line of its own. A **closing
+  bracket** typed first in its line goes to its opening one's level.
+- **Pasted lines** are moved to the level they land in: the cursor's column, or
+  at a line's start what the lines above say (labels and directives aren't
+  asked). They're all moved by as much, so they keep their shape; what a string
+  goes on in, and directives, stay. That's an **undo step of its own**: one undo
+  leaves the text as it was copied, the next takes it out. More than 256 KB is
+  pasted as it is.
+- **Tab** with a selection over several lines indents them, **Shift+Tab**
+  outdents the cursors' lines. **Ctrl+/** makes the lines comments, all in one
+  column, or if they all are, text again; with block comments if the language
+  has no others.
+- **The bracket at the cursor** and its other one have a frame; one without
+  another has it in the error color. **Ctrl+Shift+\** goes there and back. The
+  32 KB nearest are searched at once, the rest by a worker, from the file's start.
+
+In a 30 MB file, typing a bracket or Enter takes well under a millisecond.
 
 ## 9. Plugins
 
@@ -721,7 +758,7 @@ neither SDL nor Slag, so layout and routing are unit tested.
   on top of the user's.
 - **Project settings, decided and built (2026-12-22):**
   `.osmium/settings.json` in the opened folder. It may only have settings
-  about **editing** (so far `editor.tabWidth`); the theme, fonts and window
+  about **editing** (so far `editor.tabWidth` and `editor.insertSpaces`); the theme, fonts and window
   stay the user's, and a project that sets them gets a message.
   `project.settings` (Ctrl+K Ctrl+,) opens the file, and makes it if it's
   missing. Saved in Osmium, it applies at once; changed by another program,
@@ -1806,7 +1843,7 @@ workspaces), M5 (the editing helpers, column selection) and M6
 | M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests. **Decided (2026-12-21):** built **all at once**; an **`editor::Buffer`** in the GPU-free `osmium_document` library holds the text, cursors, undo log and saved state, and saves (the view draws it); the model holds **multiple cursors and selections from the start**; undo as in §7; **saving** writes a temporary file beside the original and renames it over, falling back to writing in place where a rename would break something (hard links, an owner or permissions that can't be kept, a folder that can't be written), a symlink's target is what's written (Vim's `backupcopy=auto` approach), and a **read-only file is refused** with an error (Save As still works); the **caret blinks** whenever the window has focus (a small, deliberate exception to idle CPU, §1); with **unsaved changes**, closing the file or quitting asks: save, discard or cancel (a system message box) (opening asked too, until tabs arrived in M3; saves write the text as it was when asked for, in order); a **kill signal** (SIGTERM, or Ctrl+C in the terminal) quits at once, without asking |
 | M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21). The fifth was **panes, tearable tabs and windows** (§10.5, built 2026-12-22). The **minimap** moved to M5 (2026-12-22) |
 | M4 | Workspace | File tree, file watcher, quick open, find and replace in file, find in files, `.gitignore`; recent files and workspaces; **session restore**, with unsaved changes; opening UTF-16 files; font and UI zoom |
-| M5 | Highlighting | **First step built 2026-12-23: lexers and colors (§8.4).** Next the editing helpers, column selection, and the minimap. Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
+| M5 | Highlighting | **First step built 2026-12-23: lexers and colors (§8.4).** **The editing helpers, too (§8.5).** Next column selection and the minimap. Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
 | M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C#; **notifications** for problems (§5.1), as servers are the first to need them |
 | M7 | Terminal | PTY, VT parser, terminal panel |
 | M8 | Tasks | Task definitions, CMake and dotnet presets, problem matchers |
@@ -1925,6 +1962,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Encodings: files keep theirs, told only by the byte order mark; it can be changed; damaged UTF-16 is kept as it was | §7.1 | 2026-12-23 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 | Lexers: regex rules in states; the state of each line kept, lines colored as they're shown; one file per language; few guesses | §8.4 | 2026-12-23 |
+| Editing helpers: indented as the file is; pairs closed only where nothing follows; levels by brackets; pasted lines moved as an undo step of their own; the pair at the cursor marked | §8.5 | 2026-12-23 |
 
 ### 15.2 Open
 

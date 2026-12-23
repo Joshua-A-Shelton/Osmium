@@ -4,6 +4,8 @@
 #include "editor/TextView.h"
 
 #include "editor/LineCommands.h"
+#include "editor/Typing.h"
+#include "platform/Platform.h"
 
 #include <algorithm>
 #include <iterator>
@@ -83,11 +85,16 @@ void TextView::changed()
     }
 }
 
-// The commands that need more than one line, or the view itself. The rest
-// are in LineCommands.
+// The commands that need more than one line, the language, or the view
+// itself. The rest are in LineCommands.
 const TextView::Action TextView::actions[] = {
-    {"edit.newline", [](TextView& v) { v.state->newline(); }},
-    {"edit.tab", [](TextView& v) { v.state->insertTab(); }},
+    {"edit.newline", [](TextView& v) { breakLine(*v.state, *v.highlighter); }},
+    {"edit.deleteLeft", [](TextView& v) { deleteLeft(*v.state, *v.highlighter, v.style.closePairs); }},
+    {"edit.paste", [](TextView& v) { pasteText(*v.state, *v.highlighter, platform::clipboardText()); }},
+    {"edit.tab", [](TextView& v) { indent(*v.state); }},
+    {"edit.outdent", [](TextView& v) { outdent(*v.state); }},
+    {"edit.comment", [](TextView& v) { toggleComment(*v.state, *v.highlighter); }},
+    {"cursor.bracket", [](TextView& v) { v.brackets ? v.brackets->goToPartner() : void(); }},
     {"cursor.up", [](TextView& v) { v.state->moveLines(-1, false); }},
     {"cursor.down", [](TextView& v) { v.state->moveLines(1, false); }},
     {"cursor.pageUp", [](TextView& v) { v.state->moveLines(-static_cast<long>(v.pageLines()), false); }},
@@ -135,7 +142,7 @@ bool TextView::handleText(const std::string& text)
     {
         return false;
     }
-    state->type(text);
+    typeText(*state, *highlighter, text, style.closePairs);
     changed();
     return true;
 }

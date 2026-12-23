@@ -24,6 +24,7 @@
 #include "editor/FolderSearch.h"
 #include "editor/Fonts.h"
 #include "editor/Highlighting.h"
+#include "editor/IndentationList.h"
 #include "editor/PanelWidgets.h"
 #include "editor/QuickOpen.h"
 #include "editor/RecentFolders.h"
@@ -251,6 +252,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         },
         userFiles.settings().tabWidth);
     editor::FileSession& session = workspace.files();
+    session.setInsertSpaces(userFiles.settings().insertSpaces);
     editor::Highlighting highlighting({.runInBackground = runInBackground, .changed = refreshShown}, session,
                                       userFiles.languages());
     updateColors = [&] { highlighting.update(); };
@@ -702,6 +704,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     auto applySettings = [&] {
         readButtons(); // the theme may be the desktop's now, or not any more
         session.setTabWidth(userFiles.settings().tabWidth);
+        session.setInsertSpaces(userFiles.settings().insertSpaces);
         painter.sizesChanged();
         textPainter.sizesChanged();
         bool isNew = false;
@@ -928,6 +931,24 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
              from.openPicker(std::make_shared<editor::EncodingList>(file.buffer.encoding()), "file.encoding",
                              [&, number = file.number](const std::string& choice) {
                                  session.changeEncoding(number, *buffer::encodingNamed(choice));
+                             });
+         }},
+        {"file.indentation",
+         [&](AppWindow& from) {
+             const editor::Tab* tab = workspace.fileTab();
+             if (!tab)
+             {
+                 session.showMessage("There's no file open to change the indentation of");
+                 return;
+             }
+             const editor::FileSession::File& file = tab->view()->file;
+             from.openPicker(std::make_shared<editor::IndentationList>(file.buffer.indentation()), "file.indentation",
+                             [&, number = file.number](const std::string& choice) {
+                                 if (editor::FileSession::File* chosen = session.find(number))
+                                 {
+                                     chosen->buffer.setIndentation(*editor::indentationNamed(choice));
+                                     refreshShown();
+                                 }
                              });
          }},
         {"file.close", [&](AppWindow&) { workspace.closeTab(workspace.focusedPane().active); }},

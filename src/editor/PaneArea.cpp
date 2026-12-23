@@ -25,15 +25,17 @@ class PaneArea::PaneView : public ui::Box
 {
 public:
     PaneView(uint64_t paneNumber, TextPainter& painter, TextPainter& textPainter, const Theme& theme, const TextViewStyle& style,
-             FindSettings& findSettings, Finder::Host finderHost)
+             FindSettings& findSettings, Finder::Host finderHost, BracketMatcher::Host bracketHost)
         : Box(ui::Direction::Column), number(paneNumber), tabBar(add(std::make_unique<TabBar>(painter, theme))),
           finder(std::make_shared<Finder>(findSettings, std::move(finderHost))),
+          brackets(std::make_shared<BracketMatcher>(std::move(bracketHost))),
           findBox(add(std::make_unique<FindBox>(painter, theme, findSettings, *finder))),
           view(add(std::make_unique<TextView>(textPainter, painter, theme, style)))
     {
         tabBar.setLength(ui::Length::natural());
         findBox.setLength(ui::Length::natural());
         view.setFinder(finder.get());
+        view.setBrackets(brackets.get());
     }
 
     void showText(FileView* file, PanelWidgets& panels) // or its message, for null
@@ -46,6 +48,7 @@ public:
         setText(file);
         findBox.sync();
         finder->update();
+        brackets->update(file ? &file->state : nullptr, file ? &file->file.highlighter : nullptr);
     }
     void showPanel(PanelKind kind, PanelWidgets& panels)
     {
@@ -83,6 +86,7 @@ public:
     const uint64_t number;
     TabBar& tabBar;
     const std::shared_ptr<Finder> finder;
+    const std::shared_ptr<BracketMatcher> brackets;
     FindBox& findBox;
     TextView& view;
 
@@ -96,6 +100,10 @@ private:
         }
         view.setTextState(state, file ? &file->file.highlighter : nullptr);
         finder->setTextState(state);
+        if (!state)
+        {
+            brackets->update(nullptr, nullptr);
+        }
     }
     void letGoOfPanel(PanelWidgets& panels)
     {
@@ -244,12 +252,17 @@ void PaneArea::sync()
         // still be called while it's being taken out.
         Finder::Host finderHost = {
             .runInBackground = finding.runInBackground,
-            .changed = [this, pane = place.pane] { finderChanged(pane, false); },
-            .moved = [this, pane = place.pane] { finderChanged(pane, true); },
+            .changed = [this, pane = place.pane] { textChanged(pane, false); },
+            .moved = [this, pane = place.pane] { textChanged(pane, true); },
             .tell = [this](const std::string& text) { workspace.files().showMessage(text); },
         };
+        BracketMatcher::Host bracketHost = {
+            .runInBackground = finding.runInBackground,
+            .changed = [this, pane = place.pane] { textChanged(pane, false); },
+            .moved = [this, pane = place.pane] { textChanged(pane, true); },
+        };
         PaneView& added = add(std::make_unique<PaneView>(place.pane, painter, textPainter, theme, style, finding.settings,
-                                                         std::move(finderHost)));
+                                                         std::move(finderHost), std::move(bracketHost)));
         reportTabClicks(added.tabBar);
         added.findBox.setOnFocused([this, pane = place.pane] { workspace.focusPane(pane); });
         added.findBox.setOnChanged([this] {
@@ -419,8 +432,7 @@ std::string PaneArea::findProblem() const
     return focusedPaneView().findBox.problem();
 }
 
-// The finder of that pane has something new.
-void PaneArea::finderChanged(uint64_t pane, bool moved)
+void PaneArea::textChanged(uint64_t pane, bool moved)
 {
     auto found = std::ranges::find(paneViews, pane, &PaneView::number);
     if (found == paneViews.end())

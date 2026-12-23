@@ -11,9 +11,11 @@
 
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace osmium::editor {
 
@@ -91,12 +93,22 @@ public:
     // Each edit replaces every cursor's selection. Line breaks in `text`
     // become the file's own.
     void type(std::string_view text); // typing: grouped for undo
+    // Any edit: for each cursor, what it replaces by which text, and where
+    // it is in that text afterwards.
+    struct CursorEdit
+    {
+        size_t start;
+        size_t end;
+        std::string text;
+        std::optional<Cursor> cursor = {}; // else it's at the end
+    };
+    void editEach(Buffer::EditKind kind, const std::function<CursorEdit(const Cursor&)>& edit);
     // A group of its own. If there are several cursors and `text` has
     // exactly one line per cursor, each cursor gets its own line (pasting
-    // what several cursors copied).
-    void paste(std::string_view text);
+    // what several cursors copied). Returns where the text is now.
+    std::vector<TextRange> paste(std::string_view text);
     void newline();     // a line break, then the current line's indentation
-    void insertTab();   // spaces to the next tab stop
+    void insertTab();   // a tab, or spaces to the next stop, as the file has it
     void deleteBackward(); // the selection, else the character before
     void deleteForward();  // the selection, else the character after
     void deleteWordBackward();
@@ -105,9 +117,19 @@ public:
     // Replaces all of these ranges, which are in order and apart, as the
     // replacer has it. The cursors stay where they are in the text.
     void replaceAll(std::span<const TextRange> ranges, const buffer::Replacer& replacer);
+    // The same, each by the text for its index.
+    void replaceAll(std::span<const TextRange> ranges, const std::function<std::string(size_t index)>& textFor);
     // The selected text, one selection per line, for copying ("" if
     // nothing is selected).
     std::string selectedText() const;
+
+    // --- Closing brackets and quotes that weren't typed ---
+    // They were added right after an opening one. Typing one steps over it;
+    // until then, they're known by where they are.
+    void addCloser(size_t offset);
+    bool isAddedCloser(size_t offset) const;
+    // Moves every cursor past the one it's at, as a part of the typing.
+    void stepOverClosers();
 
     // --- Undo ---
     // The file's latest change, even if it was made in another tab. The
@@ -132,6 +154,7 @@ private:
     void normalize();
     // `spread`: one line of `text` to each cursor, if the counts match.
     void insert(std::string_view text, Buffer::EditKind kind, bool spread);
+    void shiftClosers(size_t offset, size_t removed, size_t inserted); // for any edit
     void deleteRanges(const std::function<TextRange(const Cursor&)>& range);
     // Another TextState replaced `removed`, at `offset`, by `inserted`. With
     // `rewritten` another program did: what's there now is probably the same
@@ -140,6 +163,7 @@ private:
 
     Buffer& target;
     CursorState cursorState;
+    std::vector<size_t> closers; // the added ones; the latest last
 };
 
 } // namespace osmium::editor

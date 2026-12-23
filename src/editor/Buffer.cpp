@@ -43,7 +43,8 @@ CharClass classify(char32_t c)
 
 Buffer::Buffer(Document document, size_t tabWidth, Clock clockFunction)
     : rope(std::move(document.text)), filePath(std::move(document.path)), ending(document.lineEnding),
-      fileEncoding(document.encoding), savedEncoding(document.encoding), tabs(tabWidth), widest(document.widestLine), clock(std::move(clockFunction))
+      fileEncoding(document.encoding), savedEncoding(document.encoding), tabs(tabWidth), widest(document.widestLine),
+      ownIndentation(document.indentation), clock(std::move(clockFunction))
 {
 }
 
@@ -331,6 +332,7 @@ void Buffer::replace(const TextState* by, size_t offset, size_t length, std::str
         {
             textState->shift(offset, removed, text, by == nullptr);
         }
+        textState->shiftClosers(offset, length, text.size());
     }
     for (TextWatcher* watcher : watchers)
     {
@@ -385,6 +387,7 @@ void Buffer::apply(TextState& by, std::vector<Edit> edits, EditKind kind)
         {
             merged.back().end = std::max(merged.back().end, edit.end);
             merged.back().primary = merged.back().primary || edit.primary;
+            merged.back().cursor.reset();
             continue;
         }
         merged.push_back(std::move(edit));
@@ -408,12 +411,12 @@ void Buffer::apply(TextState& by, std::vector<Edit> edits, EditKind kind)
         size_t length = edit.end - edit.start;
         std::string removed = rope.text(start, start + length);
         replace(&by, start, length, edit.text);
-        size_t caret = start + edit.text.size();
+        Cursor inText = edit.cursor.value_or(Cursor{edit.text.size(), edit.text.size(), std::nullopt});
         if (edit.primary)
         {
             after.primary = after.cursors.size();
         }
-        after.cursors.push_back(Cursor{caret, caret, std::nullopt});
+        after.cursors.push_back(Cursor{start + inText.head, start + inText.anchor, std::nullopt});
         applied.push_back(Change{start, std::move(removed), edit.text});
         shift += static_cast<int64_t>(edit.text.size()) - static_cast<int64_t>(length);
     }

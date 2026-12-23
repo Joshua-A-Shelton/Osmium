@@ -108,6 +108,21 @@ public:
     }
     // Measures every line again, so it takes a moment for a huge file.
     void setTabWidth(size_t columns);
+    // What one level of indentation is: as the file has it, or if its lines
+    // don't say, these spaces or a tab.
+    Indentation indentation() const
+    {
+        bool useTabs = ownIndentation ? ownIndentation->tabs : !spacesUsually;
+        return {.tabs = useTabs, .width = ownIndentation && !useTabs ? ownIndentation->width : tabs};
+    }
+    void setIndentation(const FoundIndentation& chosen)
+    {
+        ownIndentation = chosen;
+    }
+    void setSpacesUsually(bool on)
+    {
+        spacesUsually = on;
+    }
     // The widest line seen, in columns: how far the view may scroll
     // sideways. Measured at load, then grown by edits (it doesn't shrink
     // until the file is opened again).
@@ -218,6 +233,15 @@ public:
         filePath = path;
     }
 
+    // Edits of one kind made in a row are one group for undo, but Other ones
+    // are a group each.
+    enum class EditKind
+    {
+        Typing,
+        Deleting,
+        Other,
+    };
+
     // For tests.
     size_t undoGroupCount() const
     {
@@ -227,12 +251,6 @@ public:
 private:
     friend class TextState; // edits, and is told about others' edits
 
-    enum class EditKind
-    {
-        Typing,
-        Deleting,
-        Other,
-    };
     // One replacement of an edit; `primary`: made by the primary cursor.
     struct Edit
     {
@@ -240,6 +258,8 @@ private:
         size_t end;
         std::string text;
         bool primary;
+        // Where the cursor is in the text afterwards, if not at its end.
+        std::optional<Cursor> cursor = {};
     };
     // One replacement as it happened, for undo: at `offset` (valid when it
     // was applied, after the group's earlier changes), `removed` became
@@ -266,7 +286,7 @@ private:
     char32_t characterBefore(size_t offset) const; // the character ending at offset
 
     // Applies replacements (ascending) made in `by`, whose cursors become a
-    // caret after each inserted text, and records them for undo.
+    // caret after each inserted text (or as the edit has it), and records them for undo.
     void apply(TextState& by, std::vector<Edit> edits, EditKind kind);
     // Replaces several ranges (ascending, apart) as one edit, each by the
     // text for its index. The cursors, those of `by` too, stay where they are
@@ -309,6 +329,8 @@ private:
     buffer::Encoding savedEncoding;
     size_t tabs;
     size_t widest;
+    std::optional<FoundIndentation> ownIndentation;
+    bool spacesUsually = true;
     Clock clock;
 
     std::vector<TextState*> textStates; // every one on this buffer

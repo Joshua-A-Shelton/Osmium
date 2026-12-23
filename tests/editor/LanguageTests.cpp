@@ -118,6 +118,29 @@ TEST_CASE("language: mistakes")
     CHECK(problemsOf(R"({"states": {"main": {"end": "x"}}})") == Problems{"line 1: the state \"main\" can't end"});
 }
 
+TEST_CASE("language: comments and pairs")
+{
+    Language language;
+    auto read = [&](std::string_view marks) {
+        language = {};
+        return readLanguage(Json::parse("{\"states\": {\"main\": []}, " + std::string(marks) + "}").value(), language);
+    };
+    CHECK(read(R"("comment": {"block": ["<!--", "-->"]}, "pairs": ["<>", "''"])") == Problems{});
+    CHECK(language.lineComment.empty());
+    CHECK(language.blockCommentStart == "<!--");
+    CHECK(language.blockCommentEnd == "-->");
+    CHECK(language.pairs == std::vector<LanguagePair>{{'<', '>'}, {'\'', '\''}});
+    CHECK(!language.pairs[0].isQuote());
+    CHECK(language.pairs[1].isQuote());
+    for (std::string_view wrong : {R"("//")", R"({"line": ""})", R"({"block": ["/*"]})", R"({"lines": "//"})"})
+    {
+        CHECK(read("\"comment\": " + std::string(wrong)).size() == 1);
+    }
+    CHECK(read(R"-("pairs": "()")-").size() == 1);
+    CHECK(read(R"("pairs": ["(", "[]", 1])").size() == 2);
+    CHECK(language.pairs.size() == 1);
+}
+
 TEST_CASE("languages: the user's come first")
 {
     Folder folder;

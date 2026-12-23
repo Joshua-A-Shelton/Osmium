@@ -106,6 +106,15 @@ void FileSession::setTabWidth(size_t columns)
     }
 }
 
+void FileSession::setInsertSpaces(bool on)
+{
+    insertSpaces = on;
+    for (const std::unique_ptr<File>& file : fileList)
+    {
+        file->buffer.setSpacesUsually(on);
+    }
+}
+
 void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load, const Result<Document>& loaded,
                                size_t columns, const std::function<void(uint64_t)>& shown)
 {
@@ -126,6 +135,7 @@ void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load,
     {
         fileList.push_back(std::make_unique<File>(++lastNumber, *loaded, columns));
         fileList.back()->buffer.setTabWidth(tabWidth); // it may have changed meanwhile
+        fileList.back()->buffer.setSpacesUsually(insertSpaces);
         file = fileList.back().get();
         host.opened(file->number);
         host.watch();
@@ -239,6 +249,7 @@ uint64_t FileSession::addLoaded(const std::filesystem::path& path, const Loaded&
         fileList.push_back(std::make_unique<File>(++lastNumber, *loaded.document, columns));
         file = fileList.back().get();
         file->buffer.setTabWidth(tabWidth); // it may have changed meanwhile
+        file->buffer.setSpacesUsually(insertSpaces);
     }
     if (loaded.unsaved)
     {

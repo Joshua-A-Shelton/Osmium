@@ -60,7 +60,9 @@ constexpr Setting settingList[] = {
      "a number from 6 to 72", [](const Json& v, Settings& s) { return setNumber(v, 6, 72, s.fontSize); }},
     {"editor.lineHeight", "1.4", "The height of a line, as a multiple of the text's size: 1 to 3.",
      "a number from 1 to 3", [](const Json& v, Settings& s) { return setNumber(v, 1, 3, s.lineHeight); }},
-    {"editor.tabWidth", "4", "How many columns a tab takes, and how many spaces the Tab key types: 1 to 16.",
+    {"editor.tabWidth", "4",
+     "How many columns a tab takes: 1 to 16. Also how many spaces the Tab key\n"
+     "types, in a file that isn't indented yet.",
      "a whole number from 1 to 16",
      [](const Json& v, Settings& s) {
          double width = 0;
@@ -72,6 +74,22 @@ constexpr Setting settingList[] = {
          return true;
      },
      true},
+    {"editor.insertSpaces", "true",
+     "Whether to indent with spaces (or else tabs) in a file that isn't indented\n"
+     "yet. Any other goes on as it is.",
+     "true or false",
+     [](const Json& v, Settings& s) {
+         s.insertSpaces = v.boolean() ? *v.boolean() : s.insertSpaces;
+         return v.boolean() != nullptr;
+     },
+     true},
+    {"editor.closePairs", "true",
+     "Whether typing an opening bracket or quote also adds the closing one.",
+     "true or false",
+     [](const Json& v, Settings& s) {
+         s.closePairs = v.boolean() ? *v.boolean() : s.closePairs;
+         return v.boolean() != nullptr;
+     }},
     {"editor.caretBlink", "true", "Whether the caret blinks.", "true or false",
      [](const Json& v, Settings& s) {
          s.caretBlink = v.boolean() ? *v.boolean() : s.caretBlink;

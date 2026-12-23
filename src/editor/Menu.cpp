@@ -12,10 +12,10 @@ namespace osmium::editor {
 namespace {
 
 constexpr std::string_view fileMenu[] = {
-    "file.open", "project.open", "project.openRecent", "project.new", "", "files.newFile", "files.newFolder", "", "file.save", "file.saveAs", "file.encoding", "", "settings.edit", "project.settings", "theme.edit", "language.edit", "", "file.close", "window.close",
+    "file.open", "project.open", "project.openRecent", "project.new", "", "files.newFile", "files.newFolder", "", "file.save", "file.saveAs", "file.encoding", "file.indentation", "", "settings.edit", "project.settings", "theme.edit", "language.edit", "", "file.close", "window.close",
 };
 constexpr std::string_view editMenu[] = {
-    "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all", "", "find.show", "find.showReplace", "find.next", "find.previous",
+    "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all", "edit.comment", "", "find.show", "find.showReplace", "find.next", "find.previous",
     "", "search.show", "search.showReplace", "search.undoReplace",
 };
 constexpr std::string_view viewMenu[] = {
@@ -24,7 +24,7 @@ constexpr std::string_view viewMenu[] = {
 };
 constexpr std::string_view goMenu[] = {
     "file.quickOpen", "", "file.nextRecent", "file.previousRecent", "files.focus", "", "search.next", "search.previous", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
-    "", "cursor.fileStart", "cursor.fileEnd",
+    "", "cursor.bracket", "cursor.fileStart", "cursor.fileEnd",
 };
 constexpr std::string_view helpMenu[] = {
     "keys.edit",

@@ -109,7 +109,9 @@ public:
 
     FileSession(Host host, size_t tabWidth);
 
-    void setTabWidth(size_t columns); // of the open files, and those opened later
+    // For the open files, and those opened later.
+    void setTabWidth(size_t columns);
+    void setInsertSpaces(bool on); // to indent those whose lines don't say
     FileSession(const FileSession&) = delete; // jobs refer back to it
     FileSession& operator=(const FileSession&) = delete;
 
@@ -277,6 +279,7 @@ private:
 
     Host host;
     size_t tabWidth;
+    bool insertSpaces = true;
 
     std::vector<std::unique_ptr<File>> fileList;
     uint64_t lastNumber = 0;

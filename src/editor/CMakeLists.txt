@@ -14,6 +14,8 @@ add_library(osmium_document STATIC
     Buffer.cpp
     Commands.h
     Commands.cpp
+    DesktopTheme.h
+    DesktopTheme.cpp
     Document.h
     Document.cpp
     FileSession.h
@@ -36,6 +38,8 @@ add_library(osmium_document STATIC
     QuickOpen.cpp
     Settings.h
     Settings.cpp
+    Svg.h
+    Svg.cpp
     TextDiff.h
     TextDiff.cpp
     TextState.h
@@ -51,6 +55,8 @@ target_link_libraries(osmium_document PUBLIC osmium_core osmium_buffer osmium_pr
 add_library(osmium_editor STATIC
     AtlasTextures.h
     AtlasTextures.cpp
+    ButtonImages.h
+    ButtonImages.cpp
     FileTreeView.h
     FileTreeView.cpp
     FindBox.h

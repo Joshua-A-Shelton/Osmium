@@ -10,6 +10,7 @@
 // main.cpp's, and reaches them through AppWindow::Shared.
 
 #include "core/Error.h"
+#include "editor/ButtonImages.h"
 #include "editor/Menu.h"
 #include "editor/MenuPopup.h"
 #include "editor/PaneArea.h"
@@ -54,7 +55,8 @@ public:
         editor::Workspace& workspace;
         editor::PanelWidgets& panels;
         editor::PaneArea::Finding finding;
-        editor::ButtonLayout buttons;
+        editor::ButtonImages& buttonImages;
+        editor::ButtonLayout buttons; // applySettings() after changing these or the images
         // The new window, by its number, that was made by dragging a tab
         // outside: it goes where the pointer is.
         std::optional<uint64_t> tornOff;
@@ -197,6 +199,7 @@ private:
     bool closed = false;
     bool focused = false; // has the keyboard, says the system
     bool minimized = false;
+    bool roundCorners = false; // drawn by us, that is
     bool hidden = false; // on another desktop, for example
     bool invisible = false; // while its tab is over another window
     // Each file it shows, and which version of its text. An edit in another

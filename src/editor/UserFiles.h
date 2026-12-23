@@ -20,6 +20,7 @@
 #include "ui/Keymap.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,6 +53,14 @@ public:
     // Whether the desktop is dark, for the "system" theme. Loads the theme
     // that calls for.
     std::vector<std::string> setSystemDark(bool dark);
+    // The same for the "desktop" theme: the desktop's own colors, or nothing
+    // if it has none.
+    std::vector<std::string> setDesktopTheme(std::optional<Theme> theme);
+    // Whether the theme is the desktop's own.
+    bool showsDesktopTheme() const
+    {
+        return desktopTheme && loadedTheme == "desktop";
+    }
 
     // What a file that was just saved calls for loading again.
     enum class Kind
@@ -72,6 +81,8 @@ public:
 private:
     std::filesystem::path themePath(std::string_view name) const;
     std::string themeName() const; // the one the settings call for
+    // One that has no file: a built-in one, or the desktop's.
+    std::optional<Theme> knownTheme(std::string_view name) const;
     std::vector<std::string> loadTheme();
     Result<std::filesystem::path> makeIfMissing(std::filesystem::path path, const std::string& contents) const;
 
@@ -81,6 +92,7 @@ private:
     std::string loadedTheme; // currentTheme's name
     ui::Keymap currentKeymap;
     bool systemDark = true;
+    std::optional<Theme> desktopTheme;
 };
 
 } // namespace osmium::editor

@@ -28,6 +28,8 @@ add_executable(osmium_tests
     editor/PaletteListTests.cpp
     editor/QuickOpenTests.cpp
     editor/SettingsTests.cpp
+    editor/DesktopThemeTests.cpp
+    editor/SvgTests.cpp
     project/FileListTests.cpp
     project/FileSearchTests.cpp
     project/FolderWatcherTests.cpp
@@ -39,6 +41,7 @@ add_executable(osmium_tests
     ui/OverlayTests.cpp
     ui/KeymapTests.cpp
     render/FramePacerTests.cpp
+    render/QuadTests.cpp
     # These are plain CPU code; the rest of render needs a GPU.
     ${PROJECT_SOURCE_DIR}/src/render/FramePacer.cpp
     ${PROJECT_SOURCE_DIR}/src/render/Quad.cpp)

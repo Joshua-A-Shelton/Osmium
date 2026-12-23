@@ -135,8 +135,8 @@ TEST_CASE("settings: a new file changes nothing, and what it lists are the defau
     CHECK(settingsFrom(newSettingsFile(), settings).empty());
     CHECK(settings == Settings{});
     std::string all = uncommented(newSettingsFile());
-    CHECK(parsed(all).object()->size() == 8);
-    settings = {"x", "x", "x", 20, 2, 2, false, false};
+    CHECK(parsed(all).object()->size() == 9);
+    settings = {"x", "x", "x", 20, 2, 2, false, false, 0};
     CHECK(settingsFrom(all, settings).empty());
     CHECK(settings == Settings{});
 }
@@ -204,6 +204,8 @@ TEST_CASE("theme: the built-in ones are readable")
         CHECK(contrast(t.accent, t.popup) >= 4.5);
         CHECK(contrast(t.accent, t.selection) >= 4);
         CHECK(contrast(t.error, t.panel) >= 4.5);
+        CHECK(contrast(t.titleText, t.titleBar) >= 7);
+        CHECK(contrast(t.inactiveTitleText, t.inactiveTitleBar) >= 4);
     }
 }
 
@@ -247,6 +249,41 @@ TEST_CASE("user files: the theme follows the system, or the settings")
     CHECK(background(files) == lightBackground); // the system's
     folder.write("settings.json", R"({"theme": "../settings"})");
     CHECK(files.loadSettings().size() == 1);
+}
+
+TEST_CASE("user files: the desktop's own colors, unless the settings name a theme")
+{
+    Folder folder;
+    UserFiles files(folder.path);
+    files.setSystemDark(true);
+    CHECK(!files.showsDesktopTheme());
+    Theme own = darkTheme();
+    own.background = *parseColor("#0B0B0A");
+    CHECK(files.setDesktopTheme(own).empty());
+    CHECK(files.showsDesktopTheme());
+    CHECK(background(files) == "#0B0B0A");
+    files.setSystemDark(false); // the desktop's colors are what they are
+    CHECK(background(files) == "#0B0B0A");
+
+    // A theme of one's own that starts from it has its colors.
+    auto made = files.themeFile();
+    REQUIRE(made);
+    CHECK(made->filename() == "my-desktop.json");
+    folder.write("settings.json", R"({"theme": "my-desktop"})");
+    CHECK(files.loadSettings().empty());
+    CHECK(background(files) == "#0B0B0A");
+    CHECK(colorText(files.theme().text) == colorText(darkTheme().text));
+    CHECK(!files.showsDesktopTheme());
+
+    folder.write("settings.json", R"({"theme.light": "light"})");
+    CHECK(files.loadSettings().empty());
+    CHECK(background(files) == lightBackground);
+    CHECK(!files.showsDesktopTheme());
+    files.setSystemDark(true);
+    CHECK(files.showsDesktopTheme());
+    files.setDesktopTheme(std::nullopt);
+    CHECK(background(files) == darkBackground);
+    CHECK(!files.showsDesktopTheme());
 }
 
 TEST_CASE("user files: one that can't be read keeps what there was")

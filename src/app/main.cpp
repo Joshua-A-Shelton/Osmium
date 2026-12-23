@@ -15,6 +15,8 @@
 #include "core/File.h"
 #include "core/Log.h"
 #include "core/WorkerPool.h"
+#include "editor/ButtonImages.h"
+#include "editor/DesktopTheme.h"
 #include "editor/FileTreeView.h"
 #include "editor/FolderReplace.h"
 #include "editor/FolderSearch.h"
@@ -65,19 +67,19 @@ using app::AppWindow;
 // waiting for events, which can end a little late.
 constexpr std::chrono::milliseconds exactSleep{3};
 
+// A file's contents, or nothing if it can't be read.
+std::string textOf(const std::filesystem::path& path)
+{
+    Result<std::vector<std::byte>> file = readFile(path);
+    return file ? std::string(reinterpret_cast<const char*>(file->data()), file->size()) : std::string();
+}
+
 // The title bar's buttons, in the desktop's order. KDE and others keep it
 // in GTK's settings; without those it's the usual one.
 editor::ButtonLayout desktopButtons()
 {
-    std::string settings;
-    if (std::filesystem::path config = platform::configFolder(); !config.empty())
-    {
-        if (Result<std::vector<std::byte>> file = readFile(config.parent_path() / "gtk-3.0" / "settings.ini"))
-        {
-            settings.assign(reinterpret_cast<const char*>(file->data()), file->size());
-        }
-    }
-    return editor::readButtonLayout(settings);
+    std::filesystem::path config = platform::configFolder();
+    return editor::readButtonLayout(config.empty() ? "" : textOf(config.parent_path() / "gtk-3.0" / "settings.ini"));
 }
 
 // In one way of writing it: absolute, without "." and "..", or a slash at the
@@ -116,11 +118,26 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     // The user's settings, theme and shortcuts. Mistakes in them are shown
     // once there's a status line.
     editor::UserFiles userFiles(platform::configFolder());
+    // The desktop's own colors and buttons, on KDE. Used if the theme is to
+    // be the desktop's.
+    const std::filesystem::path kdeFolder = platform::kdeConfigFolder();
+    std::string colorScheme;
+    editor::ButtonImages buttonImages(**renderer);
+    auto readColors = [&] { // false if they're the same as before
+        std::string before = kdeFolder.empty() ? "" : std::exchange(colorScheme, textOf(kdeFolder / "kdeglobals"));
+        return colorScheme != before;
+    };
+    auto readButtons = [&] {
+        return buttonImages.load(userFiles.showsDesktopTheme() ? kdeFolder / "gtk-3.0" / "assets" : std::filesystem::path());
+    };
+    readColors();
+    userFiles.setDesktopTheme(editor::readColorScheme(colorScheme));
     std::vector<std::string> startProblems = userFiles.setSystemDark(platform::systemPrefersDark());
     for (auto load : {&editor::UserFiles::loadSettings, &editor::UserFiles::loadKeys})
     {
         std::ranges::move((userFiles.*load)(), std::back_inserter(startProblems));
     }
+    readButtons();
 
     // The open files, and the windows, panes and tabs they're in. Jobs run
     // on the pool, and what they return comes back to the main thread. (Not
@@ -131,6 +148,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::function<void(const std::filesystem::path&)> reloadUserFile; // these are set below
     std::function<void()> changed;
     std::function<void()> watchFolders;
+    std::function<void()> desktopChanged;
     std::function<void()> stopNaming;
     std::function<void()> fileInFront;
     std::function<void()> searchOpenFiles = [] {};
@@ -292,6 +310,11 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                     folders.push_back(change.folder);
                 }
                 session.foldersChanged(folders);
+                if (!kdeFolder.empty() &&
+                    std::ranges::any_of(folders, [&](const auto& folder) { return isWithin(folder, kdeFolder); }))
+                {
+                    desktopChanged();
+                }
             });
         });
     if (!watcher)
@@ -303,6 +326,11 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {
             std::vector<std::filesystem::path> folders = project.foldersToWatch();
             std::ranges::move(session.foldersToWatch(), std::back_inserter(folders));
+            if (!kdeFolder.empty())
+            {
+                folders.insert(folders.end(),
+                               {kdeFolder, kdeFolder / "gtk-3.0", kdeFolder / "gtk-3.0" / "assets"});
+            }
             (*watcher)->setFolders(folders, project.tree() ? project.tree()->folder() : std::filesystem::path());
         }
     };
@@ -452,6 +480,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
 
     // --- The user's own files ---
     auto applySettings = [&] {
+        readButtons(); // the theme may be the desktop's now, or not any more
         session.setTabWidth(userFiles.settings().tabWidth);
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
@@ -635,6 +664,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .workspace = workspace,
         .panels = panels,
         .finding = {findSettings, runInBackground},
+        .buttonImages = buttonImages,
         .buttons = desktopButtons(),
         .tornOff = {},
         .recentCommands = {},
@@ -649,6 +679,23 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             },
         .changed = changed,
     };
+    // Something in KDE's configuration folder changed. Programs write their
+    // settings there all the time, so mostly it's nothing to do with this.
+    desktopChanged = [&] {
+        bool newColors = readColors();
+        if (newColors)
+        {
+            report(userFiles.setDesktopTheme(editor::readColorScheme(colorScheme)));
+        }
+        editor::ButtonLayout buttons = desktopButtons();
+        bool newButtons = readButtons();
+        if (newColors || newButtons || buttons != shared.buttons)
+        {
+            shared.buttons = std::move(buttons);
+            applySettings();
+        }
+    };
+    watchFolders();
     if (platform::canDragWindows())
     {
         shared.dragLeaves = [&](AppWindow& from, std::unique_ptr<ui::Drag> drag) {

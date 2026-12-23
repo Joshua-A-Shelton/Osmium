@@ -36,6 +36,18 @@ struct TabBarStyle
     float lineSpacing = 2.4f; // the bar's height, as a multiple of the font size
 };
 
+// For a bar that isn't the usual color.
+struct BarColors
+{
+    render::Color back;
+    render::Color text;
+    // Under the pointer: it's put over `back`.
+    render::Color hover() const
+    {
+        return {text.r, text.g, text.b, 0.12f};
+    }
+};
+
 class TabBar : public ui::Widget
 {
 public:
@@ -50,6 +62,12 @@ public:
     explicit TabBar(TextPainter& painter, const Theme& theme, TabBarStyle style = {});
 
     void setTabs(std::vector<Tab> tabs, uint64_t activeId);
+    // Colors to use instead of the theme's, for all but the active tab. They
+    // must stay where they are.
+    void setColors(const BarColors* colors)
+    {
+        ownColors = colors;
+    }
     // Whether its pane has the focus: the active tab is marked more clearly.
     void setFocused(bool focused);
     void setOnActivate(std::function<void(uint64_t id)> callback)
@@ -115,6 +133,7 @@ private:
     TextPainter& painter;
     const Theme& theme;
     TabBarStyle style;
+    const BarColors* ownColors = nullptr;
     std::function<void(uint64_t)> onActivate;
     std::function<void(uint64_t)> onClose;
     std::vector<Tab> tabs;

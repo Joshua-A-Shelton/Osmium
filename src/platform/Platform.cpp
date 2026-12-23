@@ -17,6 +17,15 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+// After windows.h, which it needs.
+#include <dwmapi.h>
+#undef near // from 16-bit days
+#endif
+
 namespace osmium::platform {
 
 namespace {
@@ -268,6 +277,9 @@ Result<Window> Window::create(const WindowDesc& desc)
     {
         flags |= SDL_WINDOW_BORDERLESS;
     }
+#if !defined(_WIN32)
+    flags |= desc.transparent ? SDL_WINDOW_TRANSPARENT : 0;
+#endif
     bool atPointer = desc.atPointer && std::string_view(SDL_GetCurrentVideoDriver()) != "wayland";
     if (atPointer)
     {
@@ -359,6 +371,7 @@ Result<NativeWindowHandle> Window::nativeHandle() const
         return fail(ErrorCode::Platform, std::format("unsupported video driver '{}'", driver));
     }
 
+    handle.transparent = (SDL_GetWindowFlags(window) & SDL_WINDOW_TRANSPARENT) != 0;
     if (handle.window == 0)
     {
         return fail(ErrorCode::Platform, std::format("no native window handle from the '{}' driver", driver));
@@ -388,6 +401,23 @@ void Window::setOwnTitleBar(bool own)
     {
         logWarning("couldn't change the title bar: {}", SDL_GetError());
     }
+}
+
+bool Window::setSystemCorners([[maybe_unused]] bool round, [[maybe_unused]] uint32_t borderColor)
+{
+#if defined(_WIN32)
+    HWND handle = static_cast<HWND>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    DWM_WINDOW_CORNER_PREFERENCE corners = round ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
+    // Windows 10 doesn't know these.
+    bool done = SUCCEEDED(DwmSetWindowAttribute(handle, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners)));
+    COLORREF color = RGB(borderColor >> 16 & 0xFF, borderColor >> 8 & 0xFF, borderColor & 0xFF);
+    color = round ? color : DWMWA_COLOR_DEFAULT;
+    DwmSetWindowAttribute(handle, DWMWA_BORDER_COLOR, &color, sizeof(color));
+    return done && round;
+#else
+    return false;
+#endif
 }
 
 void Window::setMoveArea(std::function<bool(float x, float y)> contains)
@@ -1028,6 +1058,27 @@ std::filesystem::path configFolder()
     }
 #endif
     return base.empty() ? base : base / "osmium";
+}
+
+std::filesystem::path kdeConfigFolder()
+{
+#if defined(_WIN32)
+    return {};
+#else
+    // A list, such as "KDE" or "ubuntu:GNOME". What's left of KDE's settings
+    // is no use on another desktop.
+    const char* desktops = SDL_getenv("XDG_CURRENT_DESKTOP");
+    for (std::string_view rest = desktops ? desktops : ""; !rest.empty();)
+    {
+        std::string_view name = rest.substr(0, rest.find(':'));
+        if (name == "KDE")
+        {
+            return configFolder().parent_path();
+        }
+        rest.remove_prefix(std::min(rest.size(), name.size() + 1));
+    }
+    return {};
+#endif
 }
 
 Result<void> setClipboardText(const std::string& text)

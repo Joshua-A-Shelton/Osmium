@@ -104,6 +104,7 @@ Result<std::unique_ptr<WindowRenderer>> WindowRenderer::create(Renderer& rendere
     // --- Swapchain ---
     // Two images and a frame latency of one keep input latency low: a frame
     // rendered now is on screen at the next refresh (spec §10.3).
+    created->transparent = window.transparent && device->supportsTransparentSwapchain(toSlag(window));
     slag::Result<slag::Swapchain*> swapchain = device->createSwapchain({
         .window = toSlag(window),
         .queue = renderer.queue,
@@ -112,6 +113,7 @@ Result<std::unique_ptr<WindowRenderer>> WindowRenderer::create(Renderer& rendere
         .minImageCount = 2,
         .format = swapchainFormat,
         .presentMode = slag::PresentMode::Fifo,
+        .transparent = created->transparent,
         .debugName = "window",
     });
     if (!swapchain)
@@ -494,7 +496,7 @@ Result<FrameOutcome> WindowRenderer::drawFrame(platform::PixelSize size, Color c
         .view = magnify ? (linear ? offscreenSrgbView : offscreenView) : swapchainView,
         .loadOp = slag::LoadOp::Clear,
         .storeOp = slag::StoreOp::Store,
-        .clearValue = {.color = {clear.r, clear.g, clear.b, clear.a}},
+        .clearValue = {.color = {clear.r, clear.g, clear.b, 1}}, // the window is only see-through where it's cut
     };
     QuadPushConstants push = {
         .quads = quadSlot(index),
@@ -514,7 +516,16 @@ Result<FrameOutcome> WindowRenderer::drawFrame(platform::PixelSize size, Color c
         commandBuffer->bindPipeline(linear ? renderer.linearPipeline : renderer.srgbPipeline);
         commandBuffer->pushConstants(&push, sizeof(push));
         // Six vertices (two triangles) per quad, one instance per quad.
-        commandBuffer->draw(6, static_cast<uint32_t>(drawList.quads().size()));
+        auto count = static_cast<uint32_t>(drawList.quads().size());
+        uint32_t cuts = drawList.cutCount();
+        commandBuffer->draw(6, count - cuts);
+        if (cuts > 0)
+        {
+            commandBuffer->bindPipeline(linear ? renderer.linearCutPipeline : renderer.srgbCutPipeline);
+            push.firstQuad = count - cuts;
+            commandBuffer->pushConstants(&push, sizeof(push));
+            commandBuffer->draw(6, cuts);
+        }
     }
     commandBuffer->endRendering();
     commandBuffer->writeTimestamp(timestampPool, index * 2 + 1);

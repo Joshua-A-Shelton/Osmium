@@ -42,11 +42,14 @@ struct Setting
 constexpr Setting settingList[] = {
     {"theme", "\"system\"",
      "The theme: \"dark\", \"light\", the name of a file in the themes folder,\n"
-     "or \"system\" to follow the desktop's light or dark.",
+     "or \"system\" to follow the desktop.",
      "the name of a theme", [](const Json& v, Settings& s) { return setText(v, s.theme); }},
-    {"theme.light", "\"light\"", "Which theme \"system\" uses when the desktop is light, and when it's dark.",
+    {"theme.light", "\"desktop\"",
+     "Which theme \"system\" uses when the desktop is light, and when it's dark.\n"
+     "\"desktop\" is made of the desktop's own colors and title bar buttons. Only\n"
+     "KDE has those: elsewhere, it's \"light\" or \"dark\".",
      "the name of a theme", [](const Json& v, Settings& s) { return setText(v, s.lightTheme); }},
-    {"theme.dark", "\"dark\"", "", "the name of a theme",
+    {"theme.dark", "\"desktop\"", "", "the name of a theme",
      [](const Json& v, Settings& s) { return setText(v, s.darkTheme); }},
     {"editor.fontSize", "14", "The text's size, in pixels (before the display's scaling): 6 to 72.",
      "a number from 6 to 72", [](const Json& v, Settings& s) { return setNumber(v, 6, 72, s.fontSize); }},
@@ -80,6 +83,10 @@ constexpr Setting settingList[] = {
          s.ownTitleBar = *v.string() == "osmium";
          return true;
      }},
+    {"window.cornerRadius", "6",
+     "How round the window's corners are with Osmium's title bar: 0 (square) to 32.\n"
+     "Windows has its own size for this, so there only 0 makes a difference.",
+     "a number from 0 to 32", [](const Json& v, Settings& s) { return setNumber(v, 0, 32, s.cornerRadius); }},
 };
 
 } // namespace

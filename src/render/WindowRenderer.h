@@ -59,6 +59,13 @@ public:
     WindowRenderer(const WindowRenderer&) = delete;
     WindowRenderer& operator=(const WindowRenderer&) = delete;
 
+    // Whether what's behind the window shows where nothing opaque is drawn. If
+    // not, DrawList::roundCorners makes the corners black.
+    bool isTransparent() const
+    {
+        return transparent;
+    }
+
     // Shows a magnifier on every following frame, or none (nullopt). While
     // one is shown, frames are drawn into an offscreen texture first.
     void setMagnifier(std::optional<Magnifier> view)
@@ -151,6 +158,7 @@ private:
     // GPU timing: two timestamps per frame, around the draw.
     slag::QueryPool* timestampPool = nullptr;
     uint64_t timestampFrequency = 0; // ticks per second
+    bool transparent = false;
     uint64_t gpuDrawTime = 0;
 };
 

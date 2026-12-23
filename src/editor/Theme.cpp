@@ -31,6 +31,10 @@ constexpr ThemeColor colorList[] = {
     {"accent", &Theme::accent, "the active tab's mark, matched letters"},
     {"caret", &Theme::caret, "the caret"},
     {"error", &Theme::error, "error messages"},
+    {"titleBar", &Theme::titleBar, "the title bar"},
+    {"titleText", &Theme::titleText, "the menu and title in it"},
+    {"inactiveTitleBar", &Theme::inactiveTitleBar, "the same, while another window is in use"},
+    {"inactiveTitleText", &Theme::inactiveTitleText, ""},
 };
 
 } // namespace
@@ -52,6 +56,10 @@ Theme darkTheme()
         .accent = hex(0x7AA2F7),
         .caret = hex(0xE8EAF0),
         .error = hex(0xF06A6A),
+        .titleBar = hex(0x16171C),
+        .titleText = hex(0xD8DAE0),
+        .inactiveTitleBar = hex(0x16171C),
+        .inactiveTitleText = hex(0x9A9EB0),
     };
 }
 
@@ -72,6 +80,10 @@ Theme lightTheme()
         .accent = hex(0x2459C4),
         .caret = hex(0x16171C),
         .error = hex(0xB42323),
+        .titleBar = hex(0xE8E9EE),
+        .titleText = hex(0x24262E),
+        .inactiveTitleBar = hex(0xE8E9EE),
+        .inactiveTitleText = hex(0x565A6B),
     };
 }
 
@@ -159,6 +171,11 @@ std::vector<std::string> readTheme(const Json& file, Theme& theme)
 
 std::string newThemeFile(std::string_view name, std::string_view base)
 {
+    return newThemeFile(name, base, builtInTheme(base).value_or(darkTheme()));
+}
+
+std::string newThemeFile(std::string_view name, std::string_view base, const Theme& colors)
+{
     std::string text = std::format(R"(// A theme. To use it, put this in settings.json (Ctrl+,):
 //     "theme": "{0}"
 // It applies as soon as this file is saved.
@@ -171,11 +188,16 @@ std::string newThemeFile(std::string_view name, std::string_view base)
 
 )",
                                    name, base);
-    const Theme theme = builtInTheme(base).value_or(darkTheme());
+    const Theme baseColors = builtInTheme(base).value_or(darkTheme());
     for (const ThemeColor& color : colorList)
     {
-        text += std::format("    // {:<28} // {}\n", std::format("\"{}\": \"{}\",", color.name, colorText(theme.*color.color)),
-                            color.description);
+        std::string value = colorText(colors.*color.color);
+        bool given = value != colorText(baseColors.*color.color);
+        std::string entry = std::format("\"{}\": \"{}\",", color.name, value);
+        text += std::format("    {}{:<{}}", given ? "" : "// ", entry, given ? 34 : 31);
+        text += color.description.empty() ? "" : std::format(" // {}", color.description);
+        text.erase(text.find_last_not_of(' ') + 1);
+        text += '\n';
     }
     return text + "}\n";
 }

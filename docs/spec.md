@@ -677,7 +677,9 @@ neither SDL nor Slag, so layout and routing are unit tested.
   window. A user's theme is `themes/<name>.json` in the configuration
   folder; it starts from a built-in **base** and gives only what it
   changes. The "theme" setting is **"system"** by default: the desktop's
-  light or dark, with a theme to use for each. `settings.json` holds the
+  light or dark, with a theme to use for each. Both are "desktop" unless
+  changed: the desktop's own colors (§10.5), or Osmium's "light" and "dark"
+  where it has none. `settings.json` holds the
   user's settings; the workspace layer comes with M4. Built: font size,
   line height, tab width, caret blinking, themes. Files apply when saved
   in Osmium; one that isn't valid JSON changes nothing. `settings.edit`
@@ -992,12 +994,47 @@ desktop draws nothing around the window. What we could take from it on KDE:
 | Which buttons, and their order | Yes, easily | KDE writes them into GTK's settings |
 | The buttons themselves | Yes, with some work | KDE exports the current theme's buttons as SVG files for GTK programs, one for each state (pointer over it, pressed, window inactive). They use a small part of SVG: paths, strokes, gradients. We'd write a reader for that part; no new dependency |
 | The border | Only imitated | The app would have to read the theme's own files, which works for one kind of theme only (Aurorae), and draw the border inside its window |
-| The glow or shadow outside | Not for now | Slag's windows are opaque and SDL counts the whole surface as the window. KWin has a protocol for shadows, but we'd have to call it ourselves |
+| The glow or shadow outside | Not for now | SDL counts the whole surface as the window. KWin has a protocol for shadows, but we'd have to call it ourselves |
 
 Our own simple buttons first, in the desktop's order, with the
 colors of Osmium's theme and a thin border. Then, as a step of its own, a
 setting that uses the desktop's buttons and title bar colors. For the
 desktop's border and glow, there's the system's title bar.
+
+**The desktop's colors and buttons, decided and built (2026-12-22):** on
+KDE, by default, and for the **whole window**, not only the title bar.
+They're a theme called "desktop"; naming another one in the settings turns
+them off, buttons included. On other desktops and on Windows it's Osmium's
+light or dark.
+
+- **Colors** (`DesktopTheme`) come from the color scheme in `kdeglobals`:
+  its View colors for the text, Window for panels, `[WM]` for the title
+  bar. A theme has one text color for all of the window, and KDE has one
+  for each kind of surface. So colors that wouldn't be readable together
+  are moved closer to ones that are; selections, which KDE makes strong and
+  gives a text color of their own, are toned down. Found text, hover and
+  borders are mixed from others.
+- **Buttons** (`ButtonImages`, `Svg`): the 24 files KDE exports to
+  `gtk-3.0/assets`. KDE stretches each to a square, but the real size can be
+  told from the scaling in the file. The reader knows what Aurorae themes
+  and Breeze use. If a file is missing or has anything else in it, all
+  buttons are the plain ones.
+- **Changes** are followed at once: the folder watcher also watches those
+  folders. The button order too.
+
+**Round corners, decided and built (2026-12-22),** with our own title bar,
+unless the window is maximized. `"window.cornerRadius"` is in logical
+pixels: 6 by default, which is what KDE's Forge theme has, and 0 for
+square ones.
+
+- **On Wayland** we draw them. The window's swapchain is transparent, which
+  Slag had to learn (`SwapchainDesc::transparent`, its ADR 0076). The last
+  thing in a frame are four quads that take away what's outside the corners
+  (`DrawList::roundCorners`), and the thin border follows them.
+- **On Windows 11** the system does it, and draws the border: it only has
+  one size, so there the setting only turns it off. Windows 10 stays square.
+- **On X11** they stay square: SDL makes transparent windows only for OpenGL
+  there. We'd have to find the right visual with libX11 ourselves.
 
 #### What changes underneath
 
@@ -1175,7 +1212,7 @@ Each step works on its own and gets its own walkthrough:
    dropped tab's window opens under the pointer, except on Wayland. A new
    window is 960x720.
 6. **Live tearing** between windows. **Built (2026-12-22).**
-7. **The desktop's buttons and colors** (optional).
+7. **The desktop's buttons and colors. Built (2026-12-22).**
 
 Not in this design: restoring windows and panes at the next start, tearing
 off panels other than files, and dragging tabs to or from other programs.
@@ -1678,6 +1715,8 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Quick open: the palette's box; listed each time it opens; recent files first; matching on a worker | §10.6 | 2026-12-22 |
 | Find in a file: jumps while typing; text and options shared, a box per pane; replacing in the file or the selection | §10.6 | 2026-12-22 |
 | Find in files: a Search panel, searching while typing; replaces on disk after asking, with an undo | §10.6 | 2026-12-22 |
+| On KDE, the desktop's own colors for the whole window and its title bar buttons, by default; our own small SVG reader | §10.5 | 2026-12-22 |
+| Round window corners with our own title bar, 6 px by default; a change to Slag for transparent windows | §10.5 | 2026-12-22 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 
 ### 15.2 Open
@@ -1698,4 +1737,3 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | 16 | Switch the Slag pin from `metal` to `master` once merged | §12.2 | Check at each milestone |
 | 17 | Which GPU on multi-GPU machines: Slag's default `HighPerformance` (used in M0) or `LowPower` (integrated GPU, less power; but the monitor may hang off the discrete GPU) | §10.3 | Keep default; revisit if power matters |
 | 19 | D3D12 Agility SDK (Microsoft license, pulled in by Slag on Windows): accept for Osmium's Windows builds | §4 | Decide before M11 |
-| 23 | Title bar buttons and colors taken from the desktop's theme | §10.5 | Possible on KDE; an optional last step |

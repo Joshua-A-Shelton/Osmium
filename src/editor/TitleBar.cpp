@@ -19,8 +19,8 @@ constexpr std::string_view foldedTitle = "≡";
 
 // --- MenuBar ----------------------------------------------------------------------
 
-MenuBar::MenuBar(TextPainter& textPainter, const Theme& colors, TitleBarStyle barStyle)
-    : painter(textPainter), theme(colors), style(barStyle)
+MenuBar::MenuBar(TextPainter& textPainter, const BarColors& barColors, TitleBarStyle barStyle)
+    : painter(textPainter), colors(barColors), style(barStyle)
 {
 }
 
@@ -133,11 +133,13 @@ Result<void> MenuBar::draw(render::DrawList& list)
         ui::Rect area = titleRect(i);
         if (open == i || hover == i)
         {
-            list.addRect(area.x, area.y, area.width, area.height, open == i ? theme.selection : theme.hover, 0, clip);
+            render::Color back = colors.hover();
+            back.a *= open == i ? 2.0f : 1.0f;
+            list.addRect(area.x, area.y, area.width, area.height, back, 0, clip);
         }
         if (Result<void> drawn = painter.drawLine(list, titleOf(i), m, tabWidth,
                                                   std::round(area.x + titlePadding * m.advance), area.y + m.baseline,
-                                                  bounds().x, bounds().x + bounds().width, theme.text, clip);
+                                                  bounds().x, bounds().x + bounds().width, colors.text, clip);
             !drawn)
         {
             return drawn;
@@ -148,21 +150,67 @@ Result<void> MenuBar::draw(render::DrawList& list)
 
 // --- WindowButtons ----------------------------------------------------------------
 
-WindowButtons::WindowButtons(TextPainter& textPainter, const Theme& colors, TitleBarStyle barStyle,
-                             std::vector<WindowButton> shown)
-    : painter(textPainter), theme(colors), style(barStyle), buttons(std::move(shown))
+WindowButtons::WindowButtons(TextPainter& textPainter, const Theme& windowColors, const BarColors& barColors,
+                             ButtonImages& buttonImages, TitleBarStyle barStyle)
+    : painter(textPainter), theme(windowColors), colors(barColors), images(buttonImages), style(barStyle)
 {
+}
+
+void WindowButtons::setButtons(std::vector<WindowButton> shown)
+{
+    buttons = std::move(shown);
+    hover.reset();
+    pressed.reset();
+    requestLayout();
+}
+
+void WindowButtons::setBarHeight(float height)
+{
+    barHeight = height;
+}
+
+void WindowButtons::setWindowFocused(bool focused)
+{
+    windowFocused = focused;
+}
+
+ui::Size WindowButtons::imageSize(size_t index) const
+{
+    ui::Size size = images.size(buttons[index]);
+    float scale = std::min(displayScale(), barHeight / size.height);
+    return {std::round(size.width * scale), std::round(size.height * scale)};
+}
+
+float WindowButtons::buttonWidth(size_t index) const
+{
+    if (!images.available())
+    {
+        return std::round(style.buttonWidth * displayScale());
+    }
+    // Ones as high as the bar are made to be side by side.
+    ui::Size size = imageSize(index);
+    bool fillsBar = size.height >= 0.9f * barHeight;
+    return size.width + (fillsBar ? 0 : std::round(style.buttonSpacing * displayScale()));
 }
 
 ui::Size WindowButtons::naturalSize() const
 {
-    return {std::round(style.buttonWidth * displayScale()) * static_cast<float>(buttons.size()), 0};
+    float width = 0;
+    for (size_t i = 0; i < buttons.size(); ++i)
+    {
+        width += buttonWidth(i);
+    }
+    return {width, 0};
 }
 
 ui::Rect WindowButtons::buttonRect(size_t index) const
 {
-    float width = std::round(style.buttonWidth * displayScale());
-    return {bounds().x + width * static_cast<float>(index), bounds().y, width, bounds().height};
+    float x = bounds().x;
+    for (size_t i = 0; i < index; ++i)
+    {
+        x += buttonWidth(i);
+    }
+    return {x, bounds().y, buttonWidth(index), bounds().height};
 }
 
 std::optional<size_t> WindowButtons::buttonAt(float x, float y) const
@@ -208,10 +256,12 @@ bool WindowButtons::handleEvent(const platform::Event& event)
     {
     case EventType::MouseDown:
         pressed = event.button == platform::MouseButton::Left ? at : std::nullopt;
+        requestRedraw();
         return true;
     case EventType::MouseUp:
     {
         std::optional<size_t> released = std::exchange(pressed, std::nullopt);
+        requestRedraw();
         if (released && released == at && onPress)
         {
             onPress(buttons[*at]);
@@ -228,73 +278,97 @@ bool WindowButtons::handleEvent(const platform::Event& event)
 
 Result<void> WindowButtons::draw(render::DrawList& list)
 {
-    float scale = displayScale();
-    float line = std::max(1.0f, std::round(scale));
-    float size = std::round(10.0f * scale);
     for (size_t i = 0; i < buttons.size(); ++i)
     {
-        ui::Rect area = buttonRect(i);
-        bool isClose = buttons[i] == WindowButton::Close;
-        render::Color back = theme.panel;
-        render::Color color = theme.text;
-        if (hover == i)
+        if (!images.available())
         {
-            back = isClose ? theme.error : theme.hover;
-            color = isClose ? theme.background : theme.text;
-            list.addRect(area.x, area.y, area.width, area.height, back);
-        }
-        float x = std::round(area.x + (area.width - size) / 2.0f);
-        float y = std::round(area.y + (area.height - size) / 2.0f);
-        auto square = [&](float left, float top, float side) {
-            list.addRect(left, top, side, side, color);
-            list.addRect(left + line, top + line, side - 2.0f * line, side - 2.0f * line, back);
-        };
-        switch (buttons[i])
-        {
-        case WindowButton::Minimize:
-            list.addRect(x, std::round(area.y + area.height / 2.0f), size, line, color);
-            break;
-        case WindowButton::Maximize:
-            if (maximized) // two windows, one behind the other
-            {
-                float offset = 2.0f * line;
-                square(x + offset, y, size - offset);
-                square(x, y + offset, size - offset);
-            }
-            else
-            {
-                square(x, y, size);
-            }
-            break;
-        case WindowButton::Close:
-        {
-            // The one with slanted lines, so it comes from the font.
-            LineMetrics m = painter.metrics(18.0f * scale, 1.0f);
-            float baseline = std::round(area.y + (area.height - m.lineHeight) / 2.0f) + m.baseline;
-            uint16_t clip = list.addClip(area.x, area.y, area.width, area.height);
-            if (Result<void> drawn = painter.drawLine(list, "×", m, tabWidth,
-                                                      std::round(area.x + (area.width - m.advance) / 2.0f), baseline,
-                                                      area.x, area.x + area.width, color, clip);
-                !drawn)
+            if (Result<void> drawn = drawPlain(list, i); !drawn)
             {
                 return drawn;
             }
-            break;
+            continue;
         }
+        ui::Rect area = buttonRect(i);
+        ui::Size size = imageSize(i);
+        ButtonImages::Look look = {.maximized = maximized,
+                                   .inactive = !windowFocused,
+                                   .hovered = hover == i,
+                                   .pressed = pressed == i && hover == i};
+        Result<void> drawn = images.draw(list, buttons[i], look,
+                                         {std::round(area.x + (area.width - size.width) / 2.0f),
+                                          std::round(area.y + (area.height - size.height) / 2.0f), size.width,
+                                          size.height});
+        if (!drawn)
+        {
+            return drawn;
         }
+    }
+    return {};
+}
+
+Result<void> WindowButtons::drawPlain(render::DrawList& list, size_t index)
+{
+    float scale = displayScale();
+    float line = std::max(1.0f, std::round(scale));
+    float size = std::round(10.0f * scale);
+    ui::Rect area = buttonRect(index);
+    bool isClose = buttons[index] == WindowButton::Close;
+    render::Color color = colors.text;
+    if (hover == index)
+    {
+        color = isClose ? theme.background : color;
+        list.addRect(area.x, area.y, area.width, area.height, isClose ? theme.error : colors.hover());
+    }
+    float x = std::round(area.x + (area.width - size) / 2.0f);
+    float y = std::round(area.y + (area.height - size) / 2.0f);
+    auto square = [&](float left, float top, float side) {
+        list.addRect(left, top, side, line, color);
+        list.addRect(left, top + side - line, side, line, color);
+        list.addRect(left, top + line, line, side - 2.0f * line, color);
+        list.addRect(left + side - line, top + line, line, side - 2.0f * line, color);
+    };
+    switch (buttons[index])
+    {
+    case WindowButton::Minimize:
+        list.addRect(x, std::round(area.y + area.height / 2.0f), size, line, color);
+        break;
+    case WindowButton::Maximize:
+        if (maximized) // two windows, and of the one behind only what shows
+        {
+            float offset = 2.0f * line;
+            float side = size - offset;
+            square(x, y + offset, side);
+            list.addRect(x + offset, y, side, line, color);
+            list.addRect(x + size - line, y + line, line, side - line, color);
+        }
+        else
+        {
+            square(x, y, size);
+        }
+        break;
+    case WindowButton::Close:
+    {
+        // The one with slanted lines, so it comes from the font.
+        LineMetrics m = painter.metrics(18.0f * scale, 1.0f);
+        float baseline = std::round(area.y + (area.height - m.lineHeight) / 2.0f) + m.baseline;
+        uint16_t clip = list.addClip(area.x, area.y, area.width, area.height);
+        return painter.drawLine(list, "×", m, tabWidth, std::round(area.x + (area.width - m.advance) / 2.0f), baseline,
+                                area.x, area.x + area.width, color, clip);
+    }
     }
     return {};
 }
 
 // --- TitleBar ---------------------------------------------------------------------
 
-TitleBar::TitleBar(TextPainter& textPainter, const Theme& colors, const ButtonLayout& buttons, TitleBarStyle barStyle)
-    : painter(textPainter), theme(colors), style(barStyle),
-      left(&add(std::make_unique<WindowButtons>(textPainter, colors, barStyle, buttons.left))),
+TitleBar::TitleBar(TextPainter& textPainter, const Theme& windowColors, ButtonImages& images, TitleBarStyle barStyle)
+    : painter(textPainter), theme(windowColors), style(barStyle), colors(),
+      left(&add(std::make_unique<WindowButtons>(textPainter, windowColors, colors, images, barStyle))),
       menu(&add(std::make_unique<MenuBar>(textPainter, colors, barStyle))),
-      tabs(&add(std::make_unique<TabBar>(textPainter, colors))),
-      right(&add(std::make_unique<WindowButtons>(textPainter, colors, barStyle, buttons.right)))
+      tabs(&add(std::make_unique<TabBar>(textPainter, windowColors))),
+      right(&add(std::make_unique<WindowButtons>(textPainter, windowColors, colors, images, barStyle)))
 {
+    tabs->setColors(&colors);
     for (WindowButtons* each : {left, right})
     {
         each->setOnPress([this](WindowButton button) {
@@ -304,6 +378,13 @@ TitleBar::TitleBar(TextPainter& textPainter, const Theme& colors, const ButtonLa
             }
         });
     }
+}
+
+void TitleBar::setButtons(const ButtonLayout& buttons)
+{
+    left->setButtons(buttons.left);
+    right->setButtons(buttons.right);
+    requestLayout();
 }
 
 LineMetrics TitleBar::metrics() const
@@ -324,6 +405,8 @@ ui::Size TitleBar::naturalSize() const
 void TitleBar::layout()
 {
     const ui::Rect& bar = bounds();
+    left->setBarHeight(bar.height);
+    right->setBarHeight(bar.height);
     float leftWidth = own ? std::min(bar.width, left->naturalSize().width) : 0;
     float rightWidth = own ? std::min(bar.width - leftWidth, right->naturalSize().width) : 0;
     float room = bar.width - leftWidth - rightWidth;
@@ -373,6 +456,8 @@ void TitleBar::setMaximized(bool maximized)
 void TitleBar::setWindowFocused(bool focused)
 {
     windowFocused = focused;
+    left->setWindowFocused(focused);
+    right->setWindowFocused(focused);
     requestRedraw();
 }
 
@@ -417,8 +502,11 @@ void TitleBar::drop(const ui::Drag& drag, float x, float y)
 
 Result<void> TitleBar::draw(render::DrawList& list)
 {
+    colors = !own            ? BarColors{theme.panel, theme.text} // it's only the menu's row
+             : windowFocused ? BarColors{theme.titleBar, theme.titleText}
+                             : BarColors{theme.inactiveTitleBar, theme.inactiveTitleText};
     const ui::Rect& bar = bounds();
-    list.addRect(bar.x, bar.y, bar.width, bar.height, theme.panel);
+    list.addRect(bar.x, bar.y, bar.width, bar.height, colors.back);
     if (!own || tabs->bounds().width > 0)
     {
         return {};
@@ -435,7 +523,7 @@ Result<void> TitleBar::draw(render::DrawList& list)
     }
     uint16_t clip = list.addClip(from, bar.y, std::max(0.0f, to - from), bar.height);
     return painter.drawLine(list, title, m, tabWidth, std::round(x), bar.y + m.baseline, from, std::max(from, to),
-                            windowFocused ? theme.mutedText : theme.faintText, clip);
+                            colors.text, clip);
 }
 
 // --- WindowFrame ------------------------------------------------------------------

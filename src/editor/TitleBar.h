@@ -13,6 +13,7 @@
 // platform layer asks isMoveArea() which part of the bar does that.
 
 #include "core/Error.h"
+#include "editor/ButtonImages.h"
 #include "editor/Menu.h"
 #include "editor/TabBar.h"
 #include "editor/TextPainter.h"
@@ -33,7 +34,8 @@ struct TitleBarStyle
 {
     float fontSize = 13.0f;    // in logical units: multiplied by the display scale
     float lineSpacing = 2.4f;  // the bar's height, as a multiple of the font size
-    float buttonWidth = 42.0f; // in logical units
+    float buttonWidth = 42.0f; // in logical units, as is
+    float buttonSpacing = 8.0f; // around the desktop's buttons, if they're lower than the bar
 };
 
 // The menus' titles. If there isn't room for all of them, one button that
@@ -41,7 +43,7 @@ struct TitleBarStyle
 class MenuBar : public ui::Widget
 {
 public:
-    MenuBar(TextPainter& painter, const Theme& theme, TitleBarStyle style);
+    MenuBar(TextPainter& painter, const BarColors& colors, TitleBarStyle style);
 
     // Called when a title is pressed, or when the pointer moves to another
     // one while a menu is open.
@@ -73,7 +75,7 @@ private:
     void setHover(std::optional<size_t> menu);
 
     TextPainter& painter;
-    const Theme& theme;
+    const BarColors& colors; // the TitleBar's
     TitleBarStyle style;
     std::function<void(size_t)> onOpen;
     std::optional<size_t> open;
@@ -81,10 +83,16 @@ private:
     bool folded = false;
 };
 
+// The desktop's own buttons if there are any, or plain ones.
 class WindowButtons : public ui::Widget
 {
 public:
-    WindowButtons(TextPainter& painter, const Theme& theme, TitleBarStyle style, std::vector<WindowButton> buttons);
+    WindowButtons(TextPainter& painter, const Theme& theme, const BarColors& colors, ButtonImages& images,
+                  TitleBarStyle style);
+
+    void setButtons(std::vector<WindowButton> buttons);
+    void setBarHeight(float height); // in pixels: the buttons' width depends on it
+    void setWindowFocused(bool focused);
 
     void setOnPress(std::function<void(WindowButton button)> callback)
     {
@@ -99,23 +107,34 @@ public:
     void pointerLeft() override;
 
 private:
+    ui::Size imageSize(size_t index) const; // of the desktop's, in pixels
+    float buttonWidth(size_t index) const;
+    Result<void> drawPlain(render::DrawList& list, size_t index);
     std::optional<size_t> buttonAt(float x, float y) const;
     void setHover(std::optional<size_t> index);
 
     TextPainter& painter;
     const Theme& theme;
+    const BarColors& colors; // the TitleBar's
+    ButtonImages& images;
     TitleBarStyle style;
     std::vector<WindowButton> buttons;
+    float barHeight = 0;
     std::function<void(WindowButton)> onPress;
     std::optional<size_t> hover;
     std::optional<size_t> pressed; // acts when released where pressed
     bool maximized = false;
+    bool windowFocused = true;
 };
 
 class TitleBar : public ui::Widget
 {
 public:
-    TitleBar(TextPainter& painter, const Theme& theme, const ButtonLayout& buttons, TitleBarStyle style = {});
+    // `images`: used whenever there are any.
+    TitleBar(TextPainter& painter, const Theme& theme, ButtonImages& images, TitleBarStyle style = {});
+
+    // Also to be called when the images have changed.
+    void setButtons(const ButtonLayout& buttons);
 
     MenuBar& menuBar()
     {
@@ -161,6 +180,7 @@ private:
     TextPainter& painter;
     const Theme& theme;
     TitleBarStyle style;
+    BarColors colors; // brought up to date before anything is drawn
     WindowButtons* left;
     MenuBar* menu;
     TabBar* tabs;
@@ -182,14 +202,13 @@ public:
     {
     }
     void setVisible(bool visible);
+    float thickness() const; // in pixels; 0 while it's not visible
     Result<void> draw(render::DrawList& list) override;
 
 protected:
     void layout() override;
 
 private:
-    float thickness() const;
-
     const Theme& theme;
     bool isVisible = false;
 };

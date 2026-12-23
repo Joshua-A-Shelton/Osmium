@@ -13,13 +13,14 @@ namespace osmium::editor {
 struct Settings
 {
     std::string theme = "system"; // a theme's name, or this: one of the two below
-    std::string lightTheme = "light";
-    std::string darkTheme = "dark";
+    std::string lightTheme = "desktop"; // the desktop's own colors (DesktopTheme.h),
+    std::string darkTheme = "desktop";  // or if it has none, "light" and "dark"
     double fontSize = 14;    // logical pixels
     double lineHeight = 1.4; // a multiple of the font size
     size_t tabWidth = 4;
     bool caretBlink = true;
     bool ownTitleBar = true; // drawn by Osmium, not by the system
+    double cornerRadius = 6; // of a window with that, in logical pixels; 0 for square corners
     bool operator==(const Settings&) const = default;
 };
 

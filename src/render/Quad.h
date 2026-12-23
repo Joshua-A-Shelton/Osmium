@@ -30,6 +30,8 @@ enum class QuadKind : uint8_t
     CoverageGlyph = 1, // color times coverage read from an R8 texture, one texel per pixel
     DistanceField = 2, // a glyph drawn from an MTSDF texture, at any size
     Image = 3,         // an RGBA texture's texels times color, nearest texel (the magnifier)
+    Picture = 4,       // the same with its opacity: RGB not multiplied by it, one texel per pixel
+    Corner = 5,        // what's outside a quarter circle, for DrawList::roundCorners
 };
 
 struct Quad
@@ -92,6 +94,17 @@ public:
     void addTextured(float x, float y, float width, float height, uint16_t texture, float u0, float v0, float u1,
                      float v1, QuadKind kind, Color color, uint16_t clip = 0);
 
+    // Makes the corners of a window this big round, with everything drawn so
+    // far, by making what's outside them see-through. `border`: the width of
+    // the line around the window, which then follows the corners; 0 for none.
+    // Nothing may be added after it.
+    void roundCorners(float width, float height, uint8_t radius, uint8_t border, Color borderColor);
+    // How many quads at the end of the list take away what's below them.
+    uint32_t cutCount() const
+    {
+        return cuts;
+    }
+
     std::span<const Quad> quads() const
     {
         return quadList;
@@ -105,6 +118,7 @@ public:
 private:
     std::vector<Quad> quadList;
     std::vector<ClipRect> clipList;
+    uint32_t cuts = 0;
 };
 
 } // namespace osmium::render

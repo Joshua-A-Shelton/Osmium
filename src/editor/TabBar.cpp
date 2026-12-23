@@ -365,7 +365,7 @@ Result<void> TabBar::draw(render::DrawList& list)
     }
     slide();
     const ui::Rect& bar = bounds();
-    list.addRect(bar.x, bar.y, bar.width, bar.height, theme.panel);
+    list.addRect(bar.x, bar.y, bar.width, bar.height, ownColors ? ownColors->back : theme.panel);
     uint16_t clip = list.addClip(bar.x, bar.y, bar.width, bar.height);
     bool draggedHere = dragged && dragged->over;
     for (size_t i = 0; i < tabs.size(); ++i)
@@ -401,14 +401,15 @@ Result<void> TabBar::drawTab(render::DrawList& list, const Tab& tab, const ui::R
     bool isHovered = tab.id == hover.id;
     if (isActive || isHovered)
     {
-        list.addRect(area.x, area.y, area.width, area.height, isActive ? theme.background : theme.hover, 0, clip);
+        render::Color back = isActive ? theme.background : ownColors ? ownColors->hover() : theme.hover;
+        list.addRect(area.x, area.y, area.width, area.height, back, 0, clip);
     }
     if (isActive)
     {
         list.addRect(area.x, area.y, area.width, std::max(1.0f, std::round(2.0f * displayScale())),
                      paneFocused ? theme.accent : theme.faintText, 0, clip);
     }
-    render::Color color = isActive ? theme.text : theme.mutedText;
+    render::Color color = isActive ? theme.text : ownColors ? ownColors->text : theme.mutedText;
     float baseline = area.y + m.baseline;
     if (Result<void> drawn =
             painter.drawLine(list, tab.title, m, titleTabWidth, std::round(area.x + leftPadding * m.advance), baseline,

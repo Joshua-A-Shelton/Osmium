@@ -135,6 +135,9 @@ private:
     // sRGB view of the swapchain image).
     slag::Pipeline* srgbPipeline = nullptr;
     slag::Pipeline* linearPipeline = nullptr;
+    // The same, for quads that take away what's below them (DrawList::cutCount).
+    slag::Pipeline* srgbCutPipeline = nullptr;
+    slag::Pipeline* linearCutPipeline = nullptr;
     // Textures by slot: textures[slot - firstTextureSlot].
     std::vector<TextureEntry> textures;
     std::vector<PendingUpload> pendingUploads;

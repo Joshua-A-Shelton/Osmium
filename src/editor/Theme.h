@@ -34,6 +34,10 @@ struct Theme
     render::Color accent;    // the active tab's mark, matched letters
     render::Color caret;
     render::Color error;
+    render::Color titleBar; // of a window with the keyboard's focus
+    render::Color titleText;
+    render::Color inactiveTitleBar; // of the others
+    render::Color inactiveTitleText;
 };
 
 Theme darkTheme();
@@ -66,5 +70,7 @@ std::vector<std::string> readTheme(const Json& file, Theme& theme);
 // What a new theme file starts out as: a built-in theme, with every colour
 // listed but none changed.
 std::string newThemeFile(std::string_view name, std::string_view base);
+// The same for a theme of any colors: those that aren't the base's are given.
+std::string newThemeFile(std::string_view name, std::string_view base, const Theme& colors);
 
 } // namespace osmium::editor

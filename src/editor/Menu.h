@@ -66,6 +66,7 @@ struct ButtonLayout
 {
     std::vector<WindowButton> left;
     std::vector<WindowButton> right;
+    bool operator==(const ButtonLayout&) const = default;
 };
 // From GTK's settings.ini, which KDE keeps in line with its own setting:
 // gtk-decoration-layout=icon:minimize,maximize,close (left and right of the

@@ -7,6 +7,7 @@
 #include "ui/Box.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace osmium::app {
@@ -61,7 +62,8 @@ bool isUserInput(platform::EventType type)
 
 Result<std::unique_ptr<AppWindow>> AppWindow::create(Shared& shared, uint64_t number)
 {
-    platform::WindowDesc desc = {.title = "Osmium", .ownTitleBar = shared.userFiles.settings().ownTitleBar};
+    platform::WindowDesc desc = {.title = "Osmium", .ownTitleBar = shared.userFiles.settings().ownTitleBar,
+                                 .transparent = true};
     if (number != shared.workspace.mainWindow())
     {
         desc.width = 960;
@@ -149,7 +151,7 @@ std::unique_ptr<ui::Widget> AppWindow::makeWidgets()
     auto frame = std::make_unique<editor::WindowFrame>(theme);
     windowFrame = frame.get();
     auto column = std::make_unique<ui::Box>(ui::Direction::Column);
-    titleBar = &column->add(std::make_unique<editor::TitleBar>(shared.painter, theme, shared.buttons));
+    titleBar = &column->add(std::make_unique<editor::TitleBar>(shared.painter, theme, shared.buttonImages));
     titleBar->setLength(ui::Length::natural());
     panes = &column->add(
         std::make_unique<editor::PaneArea>(shared.painter, theme, shared.workspace, shared.panels, shared.finding,
@@ -264,6 +266,7 @@ void AppWindow::applySettings()
     panes->setStyle(style);
     systemWindow.setOwnTitleBar(settings.ownTitleBar);
     titleBar->setOwn(settings.ownTitleBar);
+    titleBar->setButtons(shared.buttons);
     // A document window's tabs are in its title bar. With the system's, they
     // have a row of their own, as in the main window.
     panes->setTitleTabs(!isMain() && settings.ownTitleBar ? &titleBar->tabBar() : nullptr, titleBar);
@@ -279,7 +282,14 @@ void AppWindow::updateFrame()
 {
     bool maximized = systemWindow.isMaximized();
     titleBar->setMaximized(maximized);
-    windowFrame->setVisible(shared.userFiles.settings().ownTitleBar && !maximized);
+    const editor::Settings& settings = shared.userFiles.settings();
+    bool ownFrame = settings.ownTitleBar && !maximized;
+    // Where the system rounds the corners, it draws the line around them too.
+    uint32_t border = render::packColor(shared.userFiles.theme().border); // 0xAABBGGRR
+    border = (border & 0xFF) << 16 | (border & 0xFF00) | (border >> 16 & 0xFF);
+    bool systemFrame = systemWindow.setSystemCorners(settings.ownTitleBar && settings.cornerRadius > 0, border);
+    windowFrame->setVisible(ownFrame && !systemFrame);
+    roundCorners = ownFrame && windowRenderer->isTransparent();
 }
 
 void AppWindow::updateInputArea()
@@ -737,6 +747,13 @@ Result<void> AppWindow::draw()
         if (Result<void> drawn = tree.draw(drawList); !drawn)
         {
             return drawn;
+        }
+        if (roundCorners)
+        {
+            double radius = shared.userFiles.settings().cornerRadius * systemWindow.displayScale();
+            drawList.roundCorners(static_cast<float>(size.width), static_cast<float>(size.height),
+                                  static_cast<uint8_t>(std::min(std::round(radius), 255.0)),
+                                  static_cast<uint8_t>(windowFrame->thickness()), shared.userFiles.theme().border);
         }
         if (Result<void> uploaded = shared.painter.upload(); !uploaded)
         {

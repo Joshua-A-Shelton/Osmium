@@ -15,7 +15,7 @@ include(FetchContent)
 
 FetchContent_Declare(Slag
     GIT_REPOSITORY https://github.com/Joshua-A-Shelton/Slag.git
-    GIT_TAG bd29bf973f449a6dc0b58324995c5f0c3db74da4 # metal: "Time render graph passes on the GPU (ADR 0075)"
+    GIT_TAG 1107adb3eed2ddb77b6bd5c28a017c52e3dc5e18 # metal: "Transparent swapchains (ADR 0076)"
 )
 # Osmium builds neither Slag's tests nor its samples, and doesn't use its
 # render graph (Osmium draws 2D quads; spec §10.3).

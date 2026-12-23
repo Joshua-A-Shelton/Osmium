@@ -41,6 +41,7 @@ struct NativeWindowHandle
     WindowSystem system = WindowSystem::Win32;
     void* display = nullptr; // Win32: HINSTANCE, X11: Display*, Wayland: wl_display*
     uint64_t window = 0;     // Win32: HWND, X11: Window, Wayland: wl_surface*
+    bool transparent = false; // the window was made for that: see WindowDesc
 };
 
 // A window's drawable size in physical pixels (not scaled by DPI).
@@ -57,6 +58,9 @@ struct WindowDesc
     int width = 1280;
     int height = 800;
     bool ownTitleBar = false; // as setOwnTitleBar(), but from the start
+    // What's behind the window may show through, if it's drawn that way. Only on
+    // Wayland: on X11, SDL does it for OpenGL alone.
+    bool transparent = false;
     // Opens with the pointer on its title bar, for a tab that was dropped
     // there. Not on Wayland, where only the compositor places windows.
     bool atPointer = false;
@@ -96,6 +100,10 @@ public:
     // none, nor a border, and the window can be resized by its edges, from
     // a few pixels inside.
     void setOwnTitleBar(bool own);
+    // Has the system round the window's corners, and draw a line of this color
+    // (0xRRGGBB) around it. False if it can't: only Windows 11 does. It
+    // decides how round, and leaves a maximized window square.
+    bool setSystemCorners(bool round, uint32_t borderColor);
     // For a title bar of the app's own: says whether a point (in physical
     // pixels) is in the part that moves the window. The system handles
     // clicks there, so they don't arrive as events, except these: a double
@@ -170,6 +178,9 @@ std::vector<std::filesystem::path> commandLine(int argc, char** argv);
 // The folder for the user's own Osmium files (settings, shortcuts), such as
 // ~/.config/osmium. It may not exist yet. Empty if the system doesn't say.
 std::filesystem::path configFolder();
+// The folder in which KDE keeps the desktop's settings, such as the colors.
+// Empty if this isn't KDE.
+std::filesystem::path kdeConfigFolder();
 // Where git looks for the user's own list of files to ignore, unless it's
 // configured otherwise. There may be none.
 std::filesystem::path gitIgnoreFile();

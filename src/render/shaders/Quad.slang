@@ -22,6 +22,8 @@ static const uint KindSolid = 0;
 static const uint KindCoverageGlyph = 1;
 static const uint KindDistanceField = 2;
 static const uint KindImage = 3;
+static const uint KindPicture = 4;
+static const uint KindCorner = 5;
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> g_push;
 
@@ -149,6 +151,19 @@ float4 pixelMain(VertexOutput input) : SV_Target
         SamplerState nearest = heapSampler<SamplerState>(g_push.pointSampler);
         rgb *= image.Sample(nearest, input.uv).rgb;
         coverage = 1.0;
+    }
+    else if (input.kind == KindPicture)
+    {
+        Texture2D<float4> image = heapResource<Texture2D<float4>>(nonUniform(input.texture));
+        SamplerState nearest = heapSampler<SamplerState>(g_push.pointSampler);
+        float4 texel = image.Sample(nearest, input.uv);
+        rgb *= texel.rgb;
+        coverage = texel.a;
+    }
+    else if (input.kind == KindCorner)
+    {
+        // Outside the circle around the point where uv is 0.
+        coverage = saturate(length(input.uv * input.halfSize * 2.0) - input.radius + 0.5);
     }
     else if (input.kind == KindCoverageGlyph)
     {

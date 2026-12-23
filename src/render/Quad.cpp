@@ -44,6 +44,7 @@ void DrawList::clear()
 {
     quadList.clear();
     clipList.resize(1);
+    cuts = 0;
 }
 
 uint16_t DrawList::addClip(float x, float y, float width, float height)
@@ -94,6 +95,35 @@ void DrawList::addTextured(float x, float y, float width, float height, uint16_t
     quad.clip = clip;
     quad.kind = kind;
     quadList.push_back(quad);
+}
+
+void DrawList::roundCorners(float width, float height, uint8_t radius, uint8_t border, Color borderColor)
+{
+    // A square over each corner. Its texture coordinates are 0 at the
+    // circle's center, which is the square's inner corner, and 1 at the
+    // window's edges.
+    float size = radius;
+    auto addCorners = [&](uint8_t circle, Color color) {
+        for (float right : {0.0f, 1.0f})
+        {
+            for (float bottom : {0.0f, 1.0f})
+            {
+                addTextured(right * (width - size), bottom * (height - size), size, size, 0, 1 - right, 1 - bottom,
+                            right, bottom, QuadKind::Corner, color);
+                quadList.back().cornerRadius = circle;
+            }
+        }
+    };
+    if (radius == 0)
+    {
+        return;
+    }
+    if (border > 0 && border < radius)
+    {
+        addCorners(static_cast<uint8_t>(radius - border), borderColor); // its outer edge is cut off next
+    }
+    addCorners(radius, {0, 0, 0, 1});
+    cuts = 4;
 }
 
 } // namespace osmium::render

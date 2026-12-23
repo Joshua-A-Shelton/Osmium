@@ -104,6 +104,21 @@ std::vector<std::string> UserFiles::setSystemDark(bool dark)
     return loadTheme();
 }
 
+std::vector<std::string> UserFiles::setDesktopTheme(std::optional<Theme> theme)
+{
+    desktopTheme = theme;
+    return loadTheme();
+}
+
+std::optional<Theme> UserFiles::knownTheme(std::string_view name) const
+{
+    if (name == "desktop")
+    {
+        return desktopTheme ? desktopTheme : builtInTheme(systemDark ? "dark" : "light");
+    }
+    return builtInTheme(name);
+}
+
 std::string UserFiles::themeName() const
 {
     return currentSettings.theme != "system" ? currentSettings.theme
@@ -121,9 +136,9 @@ std::vector<std::string> UserFiles::loadTheme()
 {
     std::vector<std::string> problems;
     std::string name = themeName();
-    if (std::optional<Theme> builtIn = builtInTheme(name))
+    if (std::optional<Theme> known = knownTheme(name))
     {
-        currentTheme = *builtIn;
+        currentTheme = *known;
         loadedTheme = name;
         return problems;
     }
@@ -141,8 +156,8 @@ std::vector<std::string> UserFiles::loadTheme()
     }
     if (loadedTheme != name) // else the one that's there is its last good version
     {
-        loadedTheme = systemDark ? "dark" : "light";
-        currentTheme = *builtInTheme(loadedTheme);
+        loadedTheme = "desktop";
+        currentTheme = *knownTheme(loadedTheme);
     }
     return problems;
 }
@@ -163,7 +178,7 @@ UserFiles::Kind UserFiles::kindOf(const std::filesystem::path& path) const
                       std::filesystem::equivalent(path.parent_path(), folder / "themes", ignored);
     // The theme in use may itself be a symlink to somewhere else.
     std::string theme = themeName();
-    bool isTheme = !builtInTheme(theme) && std::filesystem::equivalent(path, themePath(theme), ignored);
+    bool isTheme = !knownTheme(theme) && std::filesystem::equivalent(path, themePath(theme), ignored);
     return isSettings || isTheme ? Kind::Settings : Kind::None;
 }
 
@@ -203,12 +218,21 @@ Result<std::filesystem::path> UserFiles::themeFile() const
     {
         name = loadedTheme;
     }
-    std::string base = builtInTheme(name) ? name : systemDark ? "dark" : "light";
-    if (builtInTheme(name))
+    if (name == "desktop" && !desktopTheme)
     {
-        name = "my-" + name;
+        name = systemDark ? "dark" : "light"; // which is what it is
     }
-    return makeIfMissing(themePath(name), newThemeFile(name, base));
+    std::optional<Theme> known = knownTheme(name);
+    if (!known)
+    {
+        std::string_view base = systemDark ? "dark" : "light";
+        return makeIfMissing(themePath(name), newThemeFile(name, base));
+    }
+    // What's lighter in it, the text or what's behind?
+    auto brightness = [](render::Color color) { return color.r + color.g + color.b; };
+    std::string_view base = brightness(known->text) > brightness(known->background) ? "dark" : "light";
+    name = "my-" + name;
+    return makeIfMissing(themePath(name), newThemeFile(name, base, *known));
 }
 
 } // namespace osmium::editor

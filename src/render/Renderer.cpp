@@ -141,33 +141,40 @@ Result<void> Renderer::createPipelines()
         .destAlphaFactor = slag::BlendFactor::InvSrcAlpha,
     };
 
-    // The two pipelines differ only in the target format they render to.
-    const slag::PixelFormat srgbSpaceFormats[] = {swapchainFormat};
-    const slag::PixelFormat linearSpaceFormats[] = {swapchainSrgbFormat};
-    slag::Result<slag::Pipeline*> srgb = device->createGraphicsPipeline({
-        .vertex = vertex.stage("vertexMain"),
-        .pixel = pixel.stage("pixelMain"),
-        .blend = blend,
-        .colorFormats = srgbSpaceFormats,
-        .debugName = "quads (sRGB blending)",
-    });
-    if (!srgb)
+    // Taking away: what's there is multiplied by (1 - source alpha), its own
+    // alpha too, and nothing is added.
+    slag::BlendState cut = blend;
+    cut.targets[0].srcColorFactor = slag::BlendFactor::Zero;
+    cut.targets[0].srcAlphaFactor = slag::BlendFactor::Zero;
+
+    // Otherwise the pipelines differ only in the target format they render to.
+    struct Variant
     {
-        return fail(ErrorCode::Graphics, "couldn't create the quad pipeline");
-    }
-    srgbPipeline = srgb.value();
-    slag::Result<slag::Pipeline*> linear = device->createGraphicsPipeline({
-        .vertex = vertex.stage("vertexMain"),
-        .pixel = pixel.stage("pixelMain"),
-        .blend = blend,
-        .colorFormats = linearSpaceFormats,
-        .debugName = "quads (linear blending)",
-    });
-    if (!linear)
+        slag::Pipeline*& pipeline;
+        const slag::BlendState& blend;
+        slag::PixelFormat format;
+        const char* name;
+    };
+    for (const Variant& variant : {
+             Variant{srgbPipeline, blend, swapchainFormat, "quads (sRGB blending)"},
+             Variant{linearPipeline, blend, swapchainSrgbFormat, "quads (linear blending)"},
+             Variant{srgbCutPipeline, cut, swapchainFormat, "cuts (sRGB)"},
+             Variant{linearCutPipeline, cut, swapchainSrgbFormat, "cuts (linear)"},
+         })
     {
-        return fail(ErrorCode::Graphics, "couldn't create the quad pipeline");
+        slag::Result<slag::Pipeline*> created = device->createGraphicsPipeline({
+            .vertex = vertex.stage("vertexMain"),
+            .pixel = pixel.stage("pixelMain"),
+            .blend = variant.blend,
+            .colorFormats = {&variant.format, 1},
+            .debugName = variant.name,
+        });
+        if (!created)
+        {
+            return fail(ErrorCode::Graphics, "couldn't create the quad pipeline");
+        }
+        variant.pipeline = created.value();
     }
-    linearPipeline = linear.value();
     return {};
 }
 
@@ -183,13 +190,12 @@ Renderer::~Renderer()
         {
             device->destroy(entry.texture);
         }
-        if (srgbPipeline)
+        for (slag::Pipeline* pipeline : {srgbPipeline, linearPipeline, srgbCutPipeline, linearCutPipeline})
         {
-            device->destroy(srgbPipeline);
-        }
-        if (linearPipeline)
-        {
-            device->destroy(linearPipeline);
+            if (pipeline)
+            {
+                device->destroy(pipeline);
+            }
         }
         if (frameSemaphore)
         {

@@ -30,6 +30,14 @@ struct ScrollPosition
     double column = 0;
 };
 
+// A place in lines and columns, which needn't have any text.
+struct LineColumn
+{
+    size_t line = 0;
+    size_t column = 0;
+    bool operator==(const LineColumn&) const = default;
+};
+
 class TextState
 {
 public:
@@ -85,6 +93,16 @@ public:
     // column as the primary one (kept across shorter lines, as in moveLines).
     void addCursorAbove();
     void addCursorBelow();
+    // Column selection: a cursor on each line from one corner to the other,
+    // which selects what's between their columns. Lines that end before them
+    // have none. (If all do, there's one at the end of `head`'s line.)
+    void selectColumns(LineColumn anchor, LineColumn head);
+    // Makes it larger or smaller, moving its head's corner. If there's no
+    // column selection, the primary cursor becomes one.
+    void growColumns(long lines, long columns);
+    // The head's corner; nothing if the cursors aren't a column selection, or
+    // were moved or used since.
+    std::optional<LineColumn> columnsHead() const;
     // Back to just the primary cursor (Escape).
     void keepPrimaryCursor();
 
@@ -119,8 +137,14 @@ public:
     void replaceAll(std::span<const TextRange> ranges, const buffer::Replacer& replacer);
     // The same, each by the text for its index.
     void replaceAll(std::span<const TextRange> ranges, const std::function<std::string(size_t index)>& textFor);
+    // Puts the lines of `text` below each other, from the cursor's column on.
+    // Spaces fill up what's too short, and lines are added at the text's end.
+    // With several cursors, it's as paste(), or if there's one for each line
+    // that isn't empty, those lines.
+    void pasteColumns(std::string_view text);
     // The selected text, one selection per line, for copying ("" if
-    // nothing is selected).
+    // nothing is selected). Of a column selection, lines without a cursor are
+    // there too, as empty ones.
     std::string selectedText() const;
 
     // --- Closing brackets and quotes that weren't typed ---
@@ -152,6 +176,18 @@ private:
     void addCursorOnLine(size_t line);
     // Sorts the cursors and merges any that overlap.
     void normalize();
+    // The column selection, if the cursors still are one.
+    struct Columns
+    {
+        LineColumn anchor;
+        LineColumn head;
+        // The cursors it made, and for which text.
+        uint64_t version;
+        size_t count;
+        Cursor first;
+        Cursor last;
+    };
+    const Columns* currentColumns() const;
     // `spread`: one line of `text` to each cursor, if the counts match.
     void insert(std::string_view text, Buffer::EditKind kind, bool spread);
     void shiftClosers(size_t offset, size_t removed, size_t inserted); // for any edit
@@ -163,6 +199,7 @@ private:
 
     Buffer& target;
     CursorState cursorState;
+    std::optional<Columns> columns;
     std::vector<size_t> closers; // the added ones; the latest last
 };
 

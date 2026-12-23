@@ -310,6 +310,9 @@ private:
     // The nearest offset at or before this one that isn't inside a
     // character. Joining two pieces of text can put one there.
     size_t snapToBoundary(size_t offset) const;
+    // The last group, whose cursors `by` has changed since, is done. With
+    // `joins`, it's one with the group before it.
+    void finishPaste(const TextState& by, bool joins);
     // Typing in `by` won't join the last group any more.
     void endGroup(const TextState& by)
     {

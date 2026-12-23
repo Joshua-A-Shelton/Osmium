@@ -105,6 +105,8 @@ public:
     // How many whole lines fit: what PageUp and PageDown move by.
     size_t pageLines() const;
 
+    // The line and column nearest to a point, whether there's text or not.
+    LineColumn placeAt(float x, float y) const;
     // The offset nearest to a point in the view, in pixels (clicks).
     size_t offsetAt(float x, float y) const;
     // Whether a point is over the text (not the gutter): the I-beam pointer.
@@ -140,6 +142,7 @@ private:
         Character,
         Word,
         Line,
+        Columns,
     };
 
     // A command, by name, and what it does.
@@ -184,7 +187,10 @@ private:
     std::function<void(const Error&)> onError;
     std::function<void(float notches)> onZoom;
     DragUnit dragUnit = DragUnit::None;
+    platform::MouseButton dragButton = platform::MouseButton::Left;
     TextRange dragOrigin; // the word or line the drag started on
+    LineColumn dragCorner; // where one for columns started, and
+    bool dragMoved = false; // whether it went anywhere: before, it's a click
     bool caretVisible = true;
     std::string message;
     // Reused for each visible line.

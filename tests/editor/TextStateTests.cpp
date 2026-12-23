@@ -264,3 +264,110 @@ TEST_CASE("tabs: random edits from three tabs, then undo and redo all of it")
     }
     CHECK(!buffer.canRedo());
 }
+
+// --- Column selection -------------------------------------------------------------
+
+namespace {
+
+struct Columns
+{
+    Buffer buffer;
+    TextState state{buffer};
+    explicit Columns(std::string_view text, LineEnding ending = LineEnding::Lf) : buffer(makeBuffer(text, nullptr, ending))
+    {
+    }
+    std::string pasted(LineColumn at, std::string_view text)
+    {
+        state.setCursor(buffer.offsetAtColumn(at.line, static_cast<double>(at.column)), false);
+        state.pasteColumns(text);
+        checkCursors(state);
+        return textOf(buffer);
+    }
+};
+
+} // namespace
+
+TEST_CASE("columns: a cursor on each line that reaches them")
+{
+    Columns c("abcdef\nab\nabcd\n\nabc");
+    c.state.selectColumns({0, 3}, {4, 5});
+    CHECK(c.state.cursors().size() == 3);
+    CHECK(c.state.selectedText() == "de\n\nd\n\n");
+    CHECK(c.state.columnsHead() == LineColumn{4, 5});
+    c.state.type("_");
+    CHECK(textOf(c.buffer) == "abc_f\nab\nabc_\n\nabc_");
+    CHECK(!c.state.columnsHead());
+    // Upwards and to the left: the first one is the one to look at.
+    c.state.selectColumns({4, 2}, {0, 0});
+    CHECK(head(c.state) == 0);
+    CHECK(c.state.primaryCursor().anchor == 2);
+    CHECK(c.state.cursors().size() == 5);
+    // None reach it.
+    c.state.selectColumns({3, 7}, {4, 9});
+    CHECK(c.state.cursors().size() == 1);
+    CHECK(head(c.state) == c.buffer.text().size());
+    checkCursors(c.state);
+}
+
+TEST_CASE("columns: by keys")
+{
+    Columns c("abcdef\na\nabcdef\nabc");
+    c.state.setCursor(4, false);
+    c.state.growColumns(1, 0);
+    CHECK(c.state.cursors().size() == 1); // the next line is too short, but it goes on
+    c.state.growColumns(1, 0);
+    c.state.growColumns(0, -1);
+    CHECK(c.state.selectedText() == "d\n\nd");
+    c.state.growColumns(0, 5);
+    CHECK(c.state.columnsHead() == LineColumn{2, 6}); // as far as the longest
+    c.state.growColumns(9, 0);
+    CHECK(c.state.columnsHead()->line == 3);
+    CHECK(c.state.selectedText() == "ef\n\nef");
+    c.state.growColumns(-9, 0);
+    CHECK(c.state.selectedText() == "ef");
+    // From an ordinary selection's two ends; and after any other move, anew.
+    c.state.setSelection(1, 12);
+    c.state.growColumns(0, 1);
+    CHECK(c.state.selectedText() == "bcd\n\nbcd");
+    c.state.moveRight(false);
+    CHECK(!c.state.columnsHead());
+    c.state.keepPrimaryCursor();
+    c.state.growColumns(0, 1);
+    CHECK(c.state.cursors().size() == 1);
+}
+
+TEST_CASE("columns: pasted into the lines there are")
+{
+    CHECK(Columns("abcd\nabcd\nabcd").pasted({0, 2}, "1\n22") == "ab1 cd\nab22cd\nabcd");
+    CHECK(Columns("abcd\na\n\nabcd").pasted({0, 2}, "1\n2\n\n4") == "ab1cd\na 2\n\nab4cd");
+    CHECK(Columns("ab").pasted({0, 2}, "1\n2\n\n4") == "ab1\n  2\n\n  4");
+    CHECK(Columns("ab", LineEnding::Crlf).pasted({0, 1}, "1\r\n2") == "a1b\r\n 2");
+
+    // It takes the selection's place, as one step.
+    Columns c("abcd\nabcd\nabcd");
+    c.state.setSelection(2, 7);
+    c.state.pasteColumns("1\n2");
+    CHECK(textOf(c.buffer) == "ab1cd\nab2cd");
+    CHECK(c.state.cursors().size() == 1);
+    CHECK(head(c.state) == 9);
+    c.state.undo();
+    CHECK(textOf(c.buffer) == "abcd\nabcd\nabcd");
+    CHECK(c.state.primaryCursor().hasSelection());
+    CHECK(!c.buffer.canUndo());
+    c.state.redo();
+    CHECK(textOf(c.buffer) == "ab1cd\nab2cd");
+    CHECK(head(c.state) == 9);
+    c.state.type("x");
+    CHECK(textOf(c.buffer) == "ab1cd\nab2xcd");
+}
+
+TEST_CASE("columns: copied and pasted to as many cursors")
+{
+    Columns c("abc\n\nabc");
+    c.state.selectColumns({0, 1}, {2, 2});
+    std::string copied = c.state.selectedText();
+    CHECK(copied == "b\n\nb");
+    c.state.selectColumns({0, 3}, {2, 3});
+    c.state.pasteColumns(copied);
+    CHECK(textOf(c.buffer) == "abcb\n\nabcb");
+}

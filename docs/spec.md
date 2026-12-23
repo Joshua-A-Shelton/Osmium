@@ -588,6 +588,20 @@ is edited as before. Brackets in strings and comments never count.
   another has it in the error color. **Ctrl+Shift+\** goes there and back. The
   32 KB nearest are searched at once, the rest by a worker, from the file's start.
 
+**Column selection, decided and built (2026-12-23).** It's a cursor on each
+line of a block, so everything that works with several cursors works with it.
+
+- **Alt+drag** or a drag with the **middle button** (some desktops move windows
+  with the first); **Alt+Shift+arrows**, PageUp and PageDown grow it from the
+  cursor. Alt+click still adds a cursor.
+- Lines that end before the block have no cursor, and typing leaves them alone.
+  The block's corner can be where there's no text.
+- **Copied and pasted at one cursor, it goes in as a block**: its lines below
+  each other at that column. Spaces fill up what's too short, and lines are
+  added at the file's end. It's one undo step. With several cursors, each gets a
+  line, if there are as many. Osmium knows a block by the text it copied last;
+  any other text is pasted as usual.
+
 In a 30 MB file, typing a bracket or Enter takes well under a millisecond.
 
 ## 9. Plugins
@@ -1843,7 +1857,7 @@ workspaces), M5 (the editing helpers, column selection) and M6
 | M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests. **Decided (2026-12-21):** built **all at once**; an **`editor::Buffer`** in the GPU-free `osmium_document` library holds the text, cursors, undo log and saved state, and saves (the view draws it); the model holds **multiple cursors and selections from the start**; undo as in §7; **saving** writes a temporary file beside the original and renames it over, falling back to writing in place where a rename would break something (hard links, an owner or permissions that can't be kept, a folder that can't be written), a symlink's target is what's written (Vim's `backupcopy=auto` approach), and a **read-only file is refused** with an error (Save As still works); the **caret blinks** whenever the window has focus (a small, deliberate exception to idle CPU, §1); with **unsaved changes**, closing the file or quitting asks: save, discard or cancel (a system message box) (opening asked too, until tabs arrived in M3; saves write the text as it was when asked for, in order); a **kill signal** (SIGTERM, or Ctrl+C in the terminal) quits at once, without asking |
 | M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21). The fifth was **panes, tearable tabs and windows** (§10.5, built 2026-12-22). The **minimap** moved to M5 (2026-12-22) |
 | M4 | Workspace | File tree, file watcher, quick open, find and replace in file, find in files, `.gitignore`; recent files and workspaces; **session restore**, with unsaved changes; opening UTF-16 files; font and UI zoom |
-| M5 | Highlighting | **First step built 2026-12-23: lexers and colors (§8.4).** **The editing helpers, too (§8.5).** Next column selection and the minimap. Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
+| M5 | Highlighting | **First step built 2026-12-23: lexers and colors (§8.4).** **The editing helpers and column selection, too (§8.5).** Next the minimap. Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
 | M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C#; **notifications** for problems (§5.1), as servers are the first to need them |
 | M7 | Terminal | PTY, VT parser, terminal panel |
 | M8 | Tasks | Task definitions, CMake and dotnet presets, problem matchers |
@@ -1963,6 +1977,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 | Lexers: regex rules in states; the state of each line kept, lines colored as they're shown; one file per language; few guesses | §8.4 | 2026-12-23 |
 | Editing helpers: indented as the file is; pairs closed only where nothing follows; levels by brackets; pasted lines moved as an undo step of their own; the pair at the cursor marked | §8.5 | 2026-12-23 |
+| Column selection: a cursor for each line that reaches the block; Alt+drag, middle drag, Alt+Shift+arrows; pasted as a block | §8.5 | 2026-12-23 |
 
 ### 15.2 Open
 

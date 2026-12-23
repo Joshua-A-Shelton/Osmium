@@ -31,11 +31,20 @@ bool TextView::handleEvent(const platform::Event& event)
         {
             return false;
         }
-        dragTo(offsetAt(event.x, event.y));
-        changed();
+        if (dragUnit != DragUnit::Columns)
+        {
+            dragTo(offsetAt(event.x, event.y));
+            changed();
+        }
+        else if (LineColumn place = placeAt(event.x, event.y); dragMoved || place != dragCorner)
+        {
+            dragMoved = true;
+            state->selectColumns(dragCorner, place);
+            changed();
+        }
         return true;
     case EventType::MouseUp:
-        if (event.button == platform::MouseButton::Left)
+        if (event.button == dragButton)
         {
             dragUnit = DragUnit::None;
         }
@@ -90,7 +99,11 @@ void TextView::changed()
 const TextView::Action TextView::actions[] = {
     {"edit.newline", [](TextView& v) { breakLine(*v.state, *v.highlighter); }},
     {"edit.deleteLeft", [](TextView& v) { deleteLeft(*v.state, *v.highlighter, v.style.closePairs); }},
-    {"edit.paste", [](TextView& v) { pasteText(*v.state, *v.highlighter, platform::clipboardText()); }},
+    {"edit.paste",
+     [](TextView& v) {
+         std::string text = platform::clipboardText();
+         isCopiedColumns(text) ? v.state->pasteColumns(text) : pasteText(*v.state, *v.highlighter, text);
+     }},
     {"edit.tab", [](TextView& v) { indent(*v.state); }},
     {"edit.outdent", [](TextView& v) { outdent(*v.state); }},
     {"edit.comment", [](TextView& v) { toggleComment(*v.state, *v.highlighter); }},
@@ -106,6 +119,12 @@ const TextView::Action TextView::actions[] = {
     {"select.down", [](TextView& v) { v.state->moveLines(1, true); }},
     {"select.pageUp", [](TextView& v) { v.state->moveLines(-static_cast<long>(v.pageLines()), true); }},
     {"select.pageDown", [](TextView& v) { v.state->moveLines(static_cast<long>(v.pageLines()), true); }},
+    {"select.columnsLeft", [](TextView& v) { v.state->growColumns(0, -1); }},
+    {"select.columnsRight", [](TextView& v) { v.state->growColumns(0, 1); }},
+    {"select.columnsUp", [](TextView& v) { v.state->growColumns(-1, 0); }},
+    {"select.columnsDown", [](TextView& v) { v.state->growColumns(1, 0); }},
+    {"select.columnsPageUp", [](TextView& v) { v.state->growColumns(-static_cast<long>(v.pageLines()), 0); }},
+    {"select.columnsPageDown", [](TextView& v) { v.state->growColumns(static_cast<long>(v.pageLines()), 0); }},
 
     // The view alone; the caret stays where it is.
     {"scroll.up", [](TextView& v) { v.scrollByLines(-1); }, false},
@@ -149,18 +168,33 @@ bool TextView::handleText(const std::string& text)
 
 // A click places the caret, Shift+click extends the selection, Alt+click
 // adds a cursor; double and triple clicks select words and lines, and a
-// drag goes on selecting by the same unit.
+// drag goes on selecting by the same unit. A drag with Alt, or with the middle
+// button, selects columns.
 bool TextView::handleMouseDown(const platform::Event& event)
 {
+    if (event.button == platform::MouseButton::Middle)
+    {
+        if (dragUnit == DragUnit::None)
+        {
+            dragUnit = DragUnit::Columns;
+            dragButton = event.button;
+            dragCorner = placeAt(event.x, event.y);
+            dragMoved = false;
+        }
+        return true;
+    }
     if (event.button != platform::MouseButton::Left)
     {
         return false;
     }
+    dragButton = event.button;
     size_t offset = offsetAt(event.x, event.y);
     if (event.modifiers.alt)
     {
         state->addCursor(offset);
-        dragUnit = DragUnit::None;
+        dragUnit = DragUnit::Columns;
+        dragCorner = placeAt(event.x, event.y);
+        dragMoved = false;
     }
     else if (event.clicks >= 2)
     {

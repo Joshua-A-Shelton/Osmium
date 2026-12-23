@@ -11,7 +11,7 @@ TextState::TextState(Buffer& buffer) : target(buffer)
 }
 
 TextState::TextState(const TextState& other)
-    : scroll(other.scroll), target(other.target), cursorState(other.cursorState), closers(other.closers)
+    : scroll(other.scroll), target(other.target), cursorState(other.cursorState), columns(other.columns), closers(other.closers)
 {
     target.textStates.push_back(this);
 }
@@ -231,6 +231,71 @@ void TextState::addCursorBelow()
     }
 }
 
+// --- Column selection -----------------------------------------------------------
+
+const TextState::Columns* TextState::currentColumns() const
+{
+    bool isIt = columns && columns->version == target.version() && columns->count == cursorState.cursors.size() &&
+                columns->first == cursorState.cursors.front() && columns->last == cursorState.cursors.back();
+    return isIt ? &*columns : nullptr;
+}
+
+std::optional<LineColumn> TextState::columnsHead() const
+{
+    const Columns* current = currentColumns();
+    return current ? std::optional(current->head) : std::nullopt;
+}
+
+void TextState::selectColumns(LineColumn anchor, LineColumn head)
+{
+    target.endGroup(*this);
+    size_t lastLine = target.text().lineCount() - 1;
+    anchor.line = std::min(anchor.line, lastLine);
+    head.line = std::min(head.line, lastLine);
+    size_t left = std::min(anchor.column, head.column);
+    auto offsetAt = [&](size_t line, size_t column) { return target.offsetAtColumn(line, static_cast<double>(column)); };
+    std::vector<Cursor> cursors;
+    for (size_t line = std::min(anchor.line, head.line); line <= std::max(anchor.line, head.line); ++line)
+    {
+        if (target.columnOf(target.lineContentEnd(line)) >= left)
+        {
+            cursors.push_back({offsetAt(line, head.column), offsetAt(line, anchor.column), std::nullopt});
+        }
+    }
+    if (cursors.empty())
+    {
+        size_t end = target.lineContentEnd(head.line);
+        cursors.push_back({end, end, std::nullopt});
+    }
+    cursorState.primary = head.line < anchor.line ? 0 : cursors.size() - 1;
+    cursorState.cursors = std::move(cursors);
+    columns = Columns{anchor, head, target.version(), cursorState.cursors.size(), cursorState.cursors.front(),
+                      cursorState.cursors.back()};
+}
+
+void TextState::growColumns(long lines, long columnCount)
+{
+    auto placeOf = [&](size_t offset) { return LineColumn{target.text().lineOf(offset), target.columnOf(offset)}; };
+    const Columns* current = currentColumns();
+    LineColumn anchor = current ? current->anchor : placeOf(primaryCursor().anchor);
+    LineColumn head = current ? current->head : placeOf(primaryCursor().head);
+    auto moved = [](size_t from, long by, size_t most) {
+        return static_cast<size_t>(std::clamp(static_cast<long>(from) + by, 0L, static_cast<long>(most)));
+    };
+    head.line = moved(head.line, lines, target.text().lineCount() - 1);
+    if (columnCount != 0)
+    {
+        // Not past the longest of the lines, as there'd be nothing to see.
+        size_t longest = anchor.column;
+        for (size_t line = std::min(anchor.line, head.line); line <= std::max(anchor.line, head.line); ++line)
+        {
+            longest = std::max(longest, target.columnOf(target.lineContentEnd(line)));
+        }
+        head.column = moved(std::min(head.column, longest), columnCount, longest);
+    }
+    selectColumns(anchor, head);
+}
+
 void TextState::keepPrimaryCursor()
 {
     target.endGroup(*this);
@@ -306,6 +371,69 @@ std::vector<TextRange> TextState::paste(std::string_view text)
         before = end;
     }
     return pasted;
+}
+
+void TextState::pasteColumns(std::string_view text)
+{
+    std::vector<std::string> rows;
+    std::string withoutEmpty;
+    size_t filled = 0; // rows that aren't empty
+    size_t width = 0;
+    while (true)
+    {
+        size_t end = std::min(text.find('\n'), text.size());
+        std::string_view row = text.substr(0, end);
+        row.remove_suffix(row.ends_with('\r') ? 1 : 0);
+        rows.emplace_back(row);
+        width = std::max(width, columnsOf(row, target.tabWidth()));
+        if (!row.empty())
+        {
+            withoutEmpty += (filled++ > 0 ? "\n" : "") + rows.back();
+        }
+        if (end == text.size())
+        {
+            break;
+        }
+        text.remove_prefix(end + 1);
+    }
+    if (cursorState.cursors.size() > 1 || filled == 0)
+    {
+        std::string all;
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            all += (i > 0 ? "\n" : "") + rows[i];
+        }
+        paste(filled == cursorState.cursors.size() ? withoutEmpty : all);
+        return;
+    }
+
+    bool replaces = primaryCursor().hasSelection();
+    deleteSelections();
+    const std::string lineBreak(lineEndingText(target.lineEnding()));
+    size_t firstLine = target.text().lineOf(primaryCursor().head);
+    size_t column = target.columnOf(primaryCursor().head);
+    std::vector<Buffer::Edit> edits;
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        std::string& row = rows[i];
+        size_t line = firstLine + i;
+        bool isNew = line >= target.text().lineCount();
+        size_t offset = isNew ? target.text().size() : target.offsetAtColumn(line, static_cast<double>(column));
+        size_t before = isNew ? 0 : target.columnOf(offset);
+        if (!isNew && offset < target.lineContentEnd(line))
+        {
+            row.append(width - columnsOf(row, target.tabWidth()), ' '); // what follows stays in one column
+        }
+        else if (!row.empty())
+        {
+            row.insert(0, column - std::min(before, column), ' ');
+        }
+        edits.push_back({offset, offset, (isNew ? lineBreak : "") + row, i + 1 == rows.size()});
+    }
+    target.apply(*this, std::move(edits), Buffer::EditKind::Other);
+    // One cursor, after the last line.
+    cursorState = {{primaryCursor()}, 0};
+    target.finishPaste(*this, replaces);
 }
 
 void TextState::editEach(Buffer::EditKind kind, const std::function<CursorEdit(const Cursor&)>& edit)
@@ -398,8 +526,21 @@ std::string TextState::selectedText() const
 {
     std::string out;
     bool first = true;
+    const Columns* current = currentColumns();
+    bool isAny = std::ranges::any_of(cursorState.cursors, &Cursor::hasSelection);
+    size_t line = current ? std::min(current->anchor.line, current->head.line) : 0; // of the next one
     for (const Cursor& c : cursorState.cursors)
     {
+        if (current && isAny)
+        {
+            // An empty line for each without a cursor.
+            for (size_t its = target.text().lineOf(c.start()); line < its; ++line)
+            {
+                out += lineEndingText(target.lineEnding());
+            }
+            target.text().appendText(c.start(), c.end(), out);
+            continue;
+        }
         if (!c.hasSelection())
         {
             continue;

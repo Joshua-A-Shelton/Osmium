@@ -352,7 +352,7 @@ TEST_CASE("typing: whatever is done, undo brings the start back")
         {
             size_t size = t.buffer.text().size();
             auto place = [&] { return t.buffer.previousBoundary(below(size + 1)); };
-            switch (below(9))
+            switch (below(12))
             {
             case 0: t.state.setCursor(place(), below(2)); break;
             case 1: t.state.addCursor(place()); break;
@@ -362,6 +362,9 @@ TEST_CASE("typing: whatever is done, undo brings the start back")
             case 5: t.comment(); break;
             case 6: t.type("\n"); break;
             case 7: t.type("\b"); break;
+            case 8: t.state.growColumns(static_cast<long>(below(7)) - 3, static_cast<long>(below(7)) - 3); break;
+            case 9: t.state.selectColumns({below(8), below(20)}, {below(8), below(20)}); break;
+            case 10: t.state.pasteColumns(below(2) ? "1\n\n(2" : t.state.selectedText()); break;
             default: t.type(std::string(1, "(){}[]\"'/*x;"[below(12)]));
             }
             checkCursors(t.state);

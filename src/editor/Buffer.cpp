@@ -479,6 +479,27 @@ void Buffer::addGroup(Group group)
     groupOwner = nullptr;
 }
 
+void Buffer::finishPaste(const TextState& by, bool joins)
+{
+    if (historyPosition != history.size() || history.empty())
+    {
+        return;
+    }
+    history.back().after = by.cursorState;
+    if (joins && history.size() > 1)
+    {
+        Group& last = history.back();
+        Group& group = history[history.size() - 2];
+        group.changes.insert(group.changes.end(), std::make_move_iterator(last.changes.begin()),
+                             std::make_move_iterator(last.changes.end()));
+        group.after = std::move(last.after);
+        group.stateAfter = last.stateAfter;
+        group.kind = EditKind::Other;
+        history.pop_back();
+        historyPosition = history.size();
+    }
+}
+
 void Buffer::replaceAll(TextState& by, std::span<const TextRange> ranges,
                         const std::function<std::string(size_t index)>& textFor)
 {

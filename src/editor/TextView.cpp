@@ -178,8 +178,11 @@ void TextView::revealCaret()
     }
     Metrics m = metrics();
     size_t head = state->primaryCursor().head;
-    double line = static_cast<double>(state->buffer().text().lineOf(head));
-    double column = static_cast<double>(state->buffer().columnOf(head));
+    // Of a column selection the corner, where there may be no text.
+    LineColumn place = state->columnsHead().value_or(
+        LineColumn{state->buffer().text().lineOf(head), state->buffer().columnOf(head)});
+    double line = static_cast<double>(place.line);
+    double column = static_cast<double>(place.column);
     // Room kept around the caret: a couple of lines, a few columns.
     float visibleLines = std::floor(bounds().height / m.lineHeight);
     float lineMargin = std::min(2.0f, std::max(0.0f, std::floor((visibleLines - 1.0f) / 2.0f)));
@@ -202,6 +205,18 @@ void TextView::revealCaret()
         state->scroll.column = column + 1.0f + columnMargin - visibleColumns;
     }
     clampScroll();
+}
+
+LineColumn TextView::placeAt(float x, float y) const
+{
+    Metrics m = metrics();
+    double lastLine = static_cast<double>(state->buffer().text().lineCount() - 1);
+    double row = std::floor((y - bounds().y + scrollPixelsY(m)) / m.lineHeight);
+    double column = (x - (bounds().x + textOffset(m)) + state->scroll.column * m.advance) / m.advance;
+    // No further than the view scrolls.
+    double widest = static_cast<double>(state->buffer().widestLine()) + 1.0;
+    return {static_cast<size_t>(std::clamp(row, 0.0, lastLine)),
+            static_cast<size_t>(std::round(std::clamp(column, 0.0, widest)))};
 }
 
 size_t TextView::offsetAt(float x, float y) const

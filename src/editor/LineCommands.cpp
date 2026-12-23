@@ -3,7 +3,10 @@
 #include "platform/Platform.h"
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace osmium::editor {
@@ -44,6 +47,18 @@ constexpr Action actions[] = {
     {"select.fileEnd", [](TextState& s) { s.moveToEnd(true); }},
 };
 
+// The last column selection that was copied. It's known by its text, as the
+// clipboard doesn't say who filled it.
+std::optional<size_t> copiedColumns;
+
+// Some systems change line breaks on the way.
+size_t hashWithoutReturns(std::string_view text)
+{
+    std::string plain(text);
+    std::erase(plain, '\r');
+    return std::hash<std::string>()(plain);
+}
+
 // False if there's nothing to copy, or it failed.
 bool copySelection(const TextState& state, const std::function<void(const Error&)>& onError)
 {
@@ -60,6 +75,8 @@ bool copySelection(const TextState& state, const std::function<void(const Error&
         }
         return false;
     }
+    bool isColumns = state.columnsHead() && text.contains('\n');
+    copiedColumns = isColumns ? std::optional(hashWithoutReturns(text)) : std::nullopt;
     return true;
 }
 
@@ -96,6 +113,11 @@ LineCommandResult runLineCommand(std::string_view name, TextState& state,
     }
     action->run(state);
     return LineCommandResult::Changed;
+}
+
+bool isCopiedColumns(std::string_view text)
+{
+    return copiedColumns && copiedColumns == hashWithoutReturns(text);
 }
 
 bool isTypedText(std::string_view text)

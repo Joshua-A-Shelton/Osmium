@@ -595,12 +595,17 @@ void Buffer::findLineEnding()
     }
 }
 
-void Buffer::reload(std::vector<Replacement> replacements)
+void Buffer::edit(std::vector<Replacement> replacements)
 {
     std::vector<Change> applied = replaceEach(std::move(replacements));
     findLineEnding();
     settleCursors();
     addGroup({.changes = std::move(applied)});
+}
+
+void Buffer::reload(std::vector<Replacement> replacements)
+{
+    edit(std::move(replacements));
     savedState = state;
     diskMatches = true;
 }

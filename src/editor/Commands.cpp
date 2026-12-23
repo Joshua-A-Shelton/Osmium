@@ -19,6 +19,8 @@ constexpr std::string_view deleteTitle = "Move to Trash";
 constexpr Command commandList[] = {
     {"file.open", "Open File"},
     {"project.open", "Open Folder"},
+    {"project.openRecent", "Open Recent Folder"},
+    {"project.new", "New Project"},
     {"file.save", "Save"},
     {"file.saveAs", "Save As"},
     {"file.close", "Close Tab"},
@@ -45,6 +47,7 @@ constexpr Command commandList[] = {
     {"files.delete", deleteTitle},
     {"keys.edit", "Edit Keyboard Shortcuts"},
     {"settings.edit", "Edit Settings"},
+    {"project.settings", "Edit Project Settings"},
     {"theme.edit", "Edit Theme"},
     {"window.close", "Close Window"},
 
@@ -115,6 +118,9 @@ constexpr Command commandList[] = {
     {"results.collapse", "Hide the File's Lines", repeats},
     {"results.open", "Open Selected"},
     {"results.remove", "Leave Out", repeats},
+    {"start.up", "Up", repeats},
+    {"start.down", "Down", repeats},
+    {"start.open", "Open Selected"},
 
     {"edit.undo", "Undo", repeats},
     {"edit.redo", "Redo", repeats},
@@ -171,6 +177,8 @@ struct DefaultKey
 constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+O", "file.open"},
     {"Ctrl+K Ctrl+O", "project.open"},
+    {"Ctrl+K Ctrl+R", "project.openRecent"},
+    {"Ctrl+K Ctrl+N", "project.new"},
     {"Ctrl+P", "file.quickOpen"},
     {"Ctrl+S", "file.save"},
     {"Ctrl+Shift+S", "file.saveAs"},
@@ -193,6 +201,7 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+Shift+E", "files.focus"},
     {"Ctrl+K Ctrl+S", "keys.edit"},
     {"Ctrl+,", "settings.edit"},
+    {"Ctrl+K Ctrl+,", "project.settings"},
     {"Ctrl+K Ctrl+T", "theme.edit"},
     {"Ctrl+Shift+P", "palette.show"},
     {"Ctrl+F", "find.show"},
@@ -294,6 +303,12 @@ constexpr DefaultKey keysInTree[] = {
     {"Delete", "files.delete"},
 };
 
+constexpr DefaultKey keysInStart[] = {
+    {"Up", "start.up"},
+    {"Down", "start.down"},
+    {"Enter", "start.open"},
+};
+
 constexpr DefaultKey keysInNaming[] = {
     {"Enter", "naming.accept"},
     {"Escape", "naming.cancel"},
@@ -365,7 +380,7 @@ bool isKeyContext(std::string_view name)
 {
     return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext ||
            name == treeContext || name == namingContext || name == findContext || name == replaceContext ||
-           name == searchContext || name == resultsContext;
+           name == searchContext || name == resultsContext || name == startContext;
 }
 
 ui::Keymap defaultKeymap()
@@ -394,6 +409,7 @@ ui::Keymap defaultKeymap()
     addAll(keysInFindBox, replaceContext);
     addAll(keysInSearch, searchContext);
     addAll(keysInResults, resultsContext);
+    addAll(keysInStart, startContext);
     addAll(keysInSearchPanel, searchContext);
     addAll(keysInSearchPanel, resultsContext);
     return keymap;
@@ -409,7 +425,8 @@ std::string newKeyFile()
 // text fields), "palette" (the command palette and quick open), "menu" (an
 // open menu), "tree" (the file tree), "naming" (while a name is typed
 // there), "find" (the find box), "replace" (its second field), "search" (the
-// Search panel) or "results" (what it has found). null as the command removes
+// Search panel), "results" (what it has found) or "start" (the list of
+// recent folders). null as the command removes
 // a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
@@ -439,6 +456,7 @@ std::string newKeyFile()
     add(keysInFindBox, " (find, replace)");
     add(keysInSearch, " (search)");
     add(keysInResults, " (results)");
+    add(keysInStart, " (start)");
     add(keysInSearchPanel, " (search, results)");
     return text;
 }

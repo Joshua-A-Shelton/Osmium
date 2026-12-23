@@ -6,6 +6,7 @@
 #include "core/File.h"
 #include "project/Project.h"
 
+#include <algorithm>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -144,6 +145,17 @@ TEST_CASE("project: folders are read when they're expanded")
     f.runAll();
     f.project.expandSelected(); // nothing to go into
     CHECK(f.show().starts_with("Docs/ empty/* src/"));
+}
+
+TEST_CASE("project: opened with folders to expand")
+{
+    Fixture f;
+    f.project.open(f.folder, {f.folder / "src" / "app", f.folder / "src", f.folder / "gone" / "in", f.folder / "gone"});
+    CHECK(f.project.expandedFolders().size() == 4); // as if they were, meanwhile
+    f.runAll();
+    CHECK(f.show() == "Docs/ empty/ src/ -app/ --x.h -main.cpp .gitignore A.txt b.txt c.txt");
+    CHECK(f.failures.empty());
+    CHECK(std::ranges::contains(f.project.expandedFolders(), f.folder / "src" / "app"));
 }
 
 TEST_CASE("project: the selection stays on its file, or goes to the folder that hides it")

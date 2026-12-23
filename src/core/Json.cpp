@@ -2,7 +2,10 @@
 
 #include "core/Utf8.h"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -24,6 +27,102 @@ const Json* Json::find(std::string_view key) const
     }
     return nullptr;
 }
+
+// --- Writing ------------------------------------------------------------------------
+
+namespace {
+
+void appendString(std::string& out, std::string_view text)
+{
+    out += '"';
+    for (char c : text)
+    {
+        if (c == '"' || c == '\\')
+        {
+            out += '\\';
+            out += c;
+        }
+        else if (static_cast<unsigned char>(c) < 0x20)
+        {
+            out += std::format("\\u{:04x}", static_cast<unsigned>(c));
+        }
+        else
+        {
+            out += c;
+        }
+    }
+    out += '"';
+}
+
+} // namespace
+
+void Json::append(std::string& out, bool lines, size_t depth) const
+{
+    // What holds nothing but plain values stays on one line.
+    auto isPlain = [](const Json& json) { return !json.array() && !json.object(); };
+    auto appendAll = [&](char open, char close, const auto& items, bool split, auto appendItem) {
+        out += open;
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+            out += i > 0 ? "," : "";
+            if (split)
+            {
+                out += "\n" + std::string(2 * (depth + 1), ' ');
+            }
+            else if (i > 0)
+            {
+                out += ' ';
+            }
+            appendItem(items[i]);
+        }
+        if (split)
+        {
+            out += "\n" + std::string(2 * depth, ' ');
+        }
+        out += close;
+    };
+    if (const bool* flag = boolean())
+    {
+        out += *flag ? "true" : "false";
+    }
+    else if (const double* digits = number())
+    {
+        std::array<char, 32> buffer;
+        auto end = std::to_chars(buffer.data(), buffer.data() + buffer.size(), *digits).ptr;
+        std::isfinite(*digits) ? out.append(buffer.data(), end) : out.append("null");
+    }
+    else if (const std::string* text = string())
+    {
+        appendString(out, *text);
+    }
+    else if (const Array* items = array())
+    {
+        appendAll('[', ']', *items, lines && !std::ranges::all_of(*items, isPlain),
+                  [&](const Json& item) { item.append(out, lines, depth + 1); });
+    }
+    else if (const Object* members = object())
+    {
+        bool split = lines && !std::ranges::all_of(*members, [&](const Member& member) { return isPlain(member.second); });
+        appendAll('{', '}', *members, split, [&](const Member& member) {
+            appendString(out, member.first);
+            out += ": ";
+            member.second.append(out, lines, depth + 1);
+        });
+    }
+    else
+    {
+        out += "null";
+    }
+}
+
+std::string Json::write(bool lines) const
+{
+    std::string out;
+    append(out, lines, 0);
+    return out;
+}
+
+// --- Parsing ------------------------------------------------------------------------
 
 // A recursive-descent parser: one function per kind of value. Each returns
 // false on failure, after noting the first error and where it was.

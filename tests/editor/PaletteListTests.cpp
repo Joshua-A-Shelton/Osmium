@@ -74,7 +74,7 @@ TEST_CASE("palette: lists every command, the recent ones first")
     {
         listed += command.name.starts_with("palette.") || command.name.starts_with("menu.") ||
                           command.name.starts_with("tree.") || command.name.starts_with("naming.") ||
-                          command.name.starts_with("results.")
+                          command.name.starts_with("results.") || command.name.starts_with("start.")
                       ? 0
                       : 1;
     }

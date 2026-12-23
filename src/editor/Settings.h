@@ -21,19 +21,25 @@ struct Settings
     bool caretBlink = true;
     bool ownTitleBar = true; // drawn by Osmium, not by the system
     double cornerRadius = 6; // of a window with that, in logical pixels; 0 for square corners
+    bool reopenLast = false; // without arguments, start with the folder that was open last
     bool operator==(const Settings&) const = default;
 };
 
 // Applies a settings file on top of `settings`, leaving what it doesn't
-// mention as it is: so layers (the user's, later a workspace's) are applied
-// one after another. Entries with a mistake are skipped, and each gives a
+// mention as it is: so the user's comes first, then the project's, if any. A
+// project's may only have settings about editing. Entries with a mistake are skipped, and each gives a
 // message that starts with its line.
 //
 //   { "editor.fontSize": 15, "theme": "light" }
-std::vector<std::string> readSettings(const Json& file, Settings& settings);
+enum class SettingsOf
+{
+    User,
+    Project,
+};
+std::vector<std::string> readSettings(const Json& file, Settings& settings, SettingsOf whose = SettingsOf::User);
 
 // What a new settings file starts out as: every setting explained, with its
-// default, but none changed.
-std::string newSettingsFile();
+// default, but none changed. A project's has only those it may set.
+std::string newSettingsFile(SettingsOf whose = SettingsOf::User);
 
 } // namespace osmium::editor

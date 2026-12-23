@@ -63,6 +63,74 @@ PaneLayout::PaneLayout(uint64_t firstPane)
     root.number = firstPane;
 }
 
+// --- For storing it -------------------------------------------------------------------
+
+bool PaneLayout::tidyUp(Node& node, std::vector<uint64_t>& seen)
+{
+    auto isUsable = [](double value) { return std::isfinite(value) && value > 0 && value < 1e6; };
+    node.share = isUsable(node.share) ? node.share : 1;
+    node.length = isUsable(node.length) ? node.length : 0;
+    if (node.children.empty())
+    {
+        bool isNew = node.number != 0 && !std::ranges::contains(seen, node.number);
+        seen.push_back(node.number);
+        return isNew;
+    }
+    std::vector<Node> children;
+    for (Node& child : node.children)
+    {
+        if (!tidyUp(child, seen))
+        {
+            continue;
+        }
+        if (!child.children.empty() && child.direction == node.direction)
+        {
+            std::ranges::move(child.children, std::back_inserter(children));
+            continue;
+        }
+        children.push_back(std::move(child));
+    }
+    if (children.size() == 1)
+    {
+        Node only = std::move(children.front());
+        only.share = node.share;
+        only.length = node.length;
+        node = std::move(only);
+        return true;
+    }
+    node.children = std::move(children);
+    return !node.children.empty();
+}
+
+void PaneLayout::numberSplits(Node& node)
+{
+    if (!node.children.empty())
+    {
+        node.number = ++lastSplit;
+    }
+    for (Node& child : node.children)
+    {
+        numberSplits(child);
+    }
+}
+
+std::optional<PaneLayout> PaneLayout::fromTree(Node tree)
+{
+    std::vector<uint64_t> seen;
+    if (!tidyUp(tree, seen))
+    {
+        return std::nullopt;
+    }
+    PaneLayout layout(0);
+    layout.root = std::move(tree);
+    layout.numberSplits(layout.root);
+    if (!isVisible(layout.root))
+    {
+        layout.findPane(seen.back())->hidden = false;
+    }
+    return layout;
+}
+
 std::vector<uint64_t> PaneLayout::panes() const
 {
     std::vector<uint64_t> numbers;

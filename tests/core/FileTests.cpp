@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include "core/File.h"
+#include "core/FileLock.h"
 
 #include <cctype>
 #include <filesystem>
@@ -287,4 +288,23 @@ TEST_CASE("file: whether a path is within a folder")
     CHECK(osmium::isWithin("/a/b", "/a/b"));
     CHECK(!osmium::isWithin("/a/bc", "/a/b"));
     CHECK(!osmium::isWithin("/a", "/a/b"));
+}
+
+TEST_CASE("a lock is held by one at a time, until it goes")
+{
+    std::filesystem::path path = std::filesystem::temp_directory_path() / "osmium-lock-test";
+    {
+        osmium::Result<std::optional<osmium::FileLock>> first = osmium::FileLock::take(path);
+        REQUIRE(first);
+        REQUIRE(first->has_value());
+        osmium::Result<std::optional<osmium::FileLock>> second = osmium::FileLock::take(path);
+        REQUIRE(second);
+        CHECK(!second->has_value());
+        osmium::FileLock moved = std::move(**first);
+        first->reset();
+        CHECK(!osmium::FileLock::take(path)->has_value());
+    }
+    CHECK(osmium::FileLock::take(path)->has_value());
+    std::filesystem::remove(path);
+    CHECK(!osmium::FileLock::take(path / "no" / "such" / "folder"));
 }

@@ -292,6 +292,10 @@ Result<Window> Window::create(const WindowDesc& desc)
     }
     Window created(window);
     created.setOwnTitleBar(desc.ownTitleBar);
+    if (desc.maximized)
+    {
+        SDL_MaximizeWindow(window);
+    }
     if (atPointer)
     {
         moveToPointer(window, desc.width, desc.height);
@@ -440,6 +444,19 @@ void Window::minimize()
     SDL_MinimizeWindow(window);
 }
 
+void Window::resize(int width, int height, bool maximized)
+{
+    if (isMaximized())
+    {
+        return; // as the user has it
+    }
+    SDL_SetWindowSize(window, width, height);
+    if (maximized)
+    {
+        SDL_MaximizeWindow(window);
+    }
+}
+
 void Window::toggleMaximized()
 {
     isMaximized() ? SDL_RestoreWindow(window) : SDL_MaximizeWindow(window);
@@ -486,6 +503,14 @@ struct WindowAccess
         return window.window;
     }
 };
+
+PixelSize Window::logicalSize() const
+{
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSize(window, &width, &height);
+    return {static_cast<uint32_t>(std::max(width, 0)), static_cast<uint32_t>(std::max(height, 0))};
+}
 
 float Window::displayScale() const
 {
@@ -1055,6 +1080,21 @@ std::filesystem::path configFolder()
     {
         base = pathVariable("HOME");
         base = base.empty() ? base : base / ".config";
+    }
+#endif
+    return base.empty() ? base : base / "osmium";
+}
+
+std::filesystem::path stateFolder()
+{
+#if defined(_WIN32)
+    std::filesystem::path base = pathVariable("LOCALAPPDATA");
+#else
+    std::filesystem::path base = pathVariable("XDG_STATE_HOME");
+    if (!base.is_absolute()) // as above
+    {
+        base = pathVariable("HOME");
+        base = base.empty() ? base : base / ".local" / "state";
     }
 #endif
     return base.empty() ? base : base / "osmium";

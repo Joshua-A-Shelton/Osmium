@@ -38,7 +38,7 @@ TEST_CASE("menu: rows have the commands' titles; folded, all are there under hea
     CHECK(file.size() == menus()[0].commands.size());
     CHECK(file[0].title == findCommand("file.open")->title);
     CHECK(file[0].keys.empty()); // no shortcuts in this keymap
-    CHECK(file[2].kind == Kind::Line);
+    CHECK(file[4].kind == Kind::Line);
 
     std::vector<MenuRow> all = foldedMenuRows(keymap, {});
     size_t expected = 0;

@@ -23,6 +23,7 @@
 
 #include "editor/FileSession.h"
 #include "editor/PaneLayout.h"
+#include "editor/SavedSession.h"
 #include "editor/TextState.h"
 
 #include <cstdint>
@@ -30,17 +31,12 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <variant>
 #include <vector>
 
 namespace osmium::editor {
-
-enum class PanelKind : uint8_t
-{
-    Files,  // the opened folder's tree
-    Search, // for a text, in all its files
-};
 
 // A file as one tab shows it.
 struct FileView
@@ -88,6 +84,7 @@ struct DocumentArea
 {
     uint64_t number = 0; // never used again for another window, pane or tab
     PaneLayout layout;
+    WindowSize size; // as the app last said, or as it's to be when it's made
 };
 
 class Workspace
@@ -123,6 +120,23 @@ public:
     {
         return session;
     }
+
+    // --- Remembering it ---
+    void setWindowSize(uint64_t window, const WindowSize& size); // nothing is done with it here
+    // What's open, and where.
+    SavedSession saved() const;
+    // Text to bring back, that wasn't saved when Osmium ended.
+    struct Unsaved
+    {
+        std::filesystem::path file;
+        std::function<Result<FileSession::UnsavedText>()> read; // on a worker
+    };
+    // Opens the files of `session`, and once they're loaded, puts everything
+    // where it was; without one, everything stays where it is. Files that are
+    // gone are left out. What's open by then stays open, and in front. `done`
+    // is called at the end, unless closeAllFiles() is first: then nothing of
+    // this happens.
+    void restore(std::optional<SavedSession> session, std::vector<Unsaved> unsaved, std::function<void()> done);
 
     // --- Windows ---
     std::span<const std::unique_ptr<DocumentArea>> windows() const // the main one first
@@ -219,6 +233,8 @@ public:
     void focusFiles();
 
 private:
+    void arrange(const SavedSession& saved, const std::map<std::filesystem::path, uint64_t>& files);
+    std::unique_ptr<Tab> makeTab(FileSession::File& file);
     void fileOpened(uint64_t file); // gets its first tab
     void showFile(uint64_t file);   // in the tab most recently used for it
     Pane* paneOf(uint64_t tab) const;
@@ -248,15 +264,8 @@ private:
     std::vector<std::unique_ptr<DocumentArea>> windowList;
     uint64_t toldActive = 0; // the active tab, as the host knows it
     uint64_t lastFileTab = 0; // the active one, unless that's a panel
-    // Where each hidden panel was: in this pane, at that place among its
-    // tabs. If it was alone, the pane is hidden in its layout.
-    struct PanelPlace
-    {
-        uint64_t pane = 0;
-        size_t index = 0;
-    };
     PanelPlace placeBesidePanels() const;
-    std::map<PanelKind, PanelPlace> panelPlaces; // of those that have been shown
+    std::map<PanelKind, PanelPlace> panelPlaces; // of the hidden ones that have been shown
 };
 
 } // namespace osmium::editor

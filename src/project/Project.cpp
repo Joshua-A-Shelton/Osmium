@@ -20,8 +20,9 @@ void Project::notify()
     host.changed();
 }
 
-void Project::open(const std::filesystem::path& folder)
+void Project::open(const std::filesystem::path& folder, std::vector<std::filesystem::path> expanded)
 {
+    toExpand = std::move(expanded);
     stopNaming();
     fileTree = std::make_unique<FileTree>(folder);
     expand(*fileTree->rows().front().node);
@@ -42,6 +43,17 @@ void Project::collapse(FileTree::Node& node)
 {
     fileTree->collapse(node);
     host.watch();
+}
+
+std::vector<std::filesystem::path> Project::expandedFolders() const
+{
+    std::vector<std::filesystem::path> folders = foldersToWatch();
+    if (fileTree)
+    {
+        std::erase(folders, fileTree->folder());
+    }
+    folders.insert(folders.end(), toExpand.begin(), toExpand.end()); // not read yet
+    return folders;
 }
 
 std::vector<std::filesystem::path> Project::foldersToWatch() const
@@ -136,6 +148,17 @@ void Project::folderRead(const std::filesystem::path& path, uint64_t number, con
     {
         notify();
     }
+    for (size_t i = 0; i < node->children.size() && !toExpand.empty(); ++i)
+    {
+        FileTree::Node& child = *node->children[i];
+        if (child.isFolder && std::erase(toExpand, path / child.name) > 0)
+        {
+            expand(child);
+            notify();
+        }
+    }
+    // Those that are gone.
+    std::erase_if(toExpand, [&](const std::filesystem::path& folder) { return folder.parent_path() == path; });
     if (readAgain)
     {
         // It may be out of date already. Shown all the same, or a folder that

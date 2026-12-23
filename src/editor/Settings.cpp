@@ -37,6 +37,7 @@ struct Setting
     std::string_view description;
     std::string_view expected; // for messages: "must be ..."
     bool (*set)(const Json& value, Settings& settings); // false if the value won't do
+    bool forProjects = false; // about editing: a project may have its own
 };
 
 constexpr Setting settingList[] = {
@@ -65,7 +66,8 @@ constexpr Setting settingList[] = {
          }
          s.tabWidth = static_cast<size_t>(width);
          return true;
-     }},
+     },
+     true},
     {"editor.caretBlink", "true", "Whether the caret blinks.", "true or false",
      [](const Json& v, Settings& s) {
          s.caretBlink = v.boolean() ? *v.boolean() : s.caretBlink;
@@ -87,11 +89,19 @@ constexpr Setting settingList[] = {
      "How round the window's corners are with Osmium's title bar: 0 (square) to 32.\n"
      "Windows has its own size for this, so there only 0 makes a difference.",
      "a number from 0 to 32", [](const Json& v, Settings& s) { return setNumber(v, 0, 32, s.cornerRadius); }},
+    {"window.reopenLast", "false",
+     "Whether Osmium starts with the folder that was open last, instead of the\n"
+     "list of recent ones. Not if that folder is open already.",
+     "true or false",
+     [](const Json& v, Settings& s) {
+         s.reopenLast = v.boolean() ? *v.boolean() : s.reopenLast;
+         return v.boolean() != nullptr;
+     }},
 };
 
 } // namespace
 
-std::vector<std::string> readSettings(const Json& file, Settings& settings)
+std::vector<std::string> readSettings(const Json& file, Settings& settings, SettingsOf whose)
 {
     if (!file.object())
     {
@@ -105,6 +115,11 @@ std::vector<std::string> readSettings(const Json& file, Settings& settings)
         {
             problems.push_back(std::format("line {}: there's no setting called \"{}\"", value.line(), name));
         }
+        else if (whose == SettingsOf::Project && !setting->forProjects)
+        {
+            problems.push_back(std::format("line {}: \"{}\" can't be set for a project, only in your own settings",
+                                           value.line(), name));
+        }
         else if (!setting->set(value, settings))
         {
             problems.push_back(std::format("line {}: \"{}\" must be {}", value.line(), name, setting->expected));
@@ -113,15 +128,22 @@ std::vector<std::string> readSettings(const Json& file, Settings& settings)
     return problems;
 }
 
-std::string newSettingsFile()
+std::string newSettingsFile(SettingsOf whose)
 {
-    std::string text = R"(// Your settings. They apply as soon as this file is saved.
-//
+    std::string text = whose == SettingsOf::Project ? R"(// This project's settings, instead of your own ones. They apply as soon as
+// this file is saved.
+)" : R"(// Your settings. They apply as soon as this file is saved.
+)";
+    text += R"(//
 // These are the defaults: to change one, remove the // in front of it.
 {
 )";
     for (const Setting& setting : settingList)
     {
+        if (whose == SettingsOf::Project && !setting.forProjects)
+        {
+            continue;
+        }
         if (!setting.description.empty()) // without one, it goes with the one before
         {
             text += "\n    // ";

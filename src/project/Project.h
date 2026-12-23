@@ -59,13 +59,15 @@ public:
     Project(const Project&) = delete; // jobs refer back to it
     Project& operator=(const Project&) = delete;
 
-    void open(const std::filesystem::path& folder);
+    // `expanded`: folders in it to expand as they appear.
+    void open(const std::filesystem::path& folder, std::vector<std::filesystem::path> expanded = {});
     FileTree* tree() const // null if no folder is open
     {
         return fileTree.get();
     }
 
     // --- Changes on disk ---
+    std::vector<std::filesystem::path> expandedFolders() const; // in the open one
     std::vector<std::filesystem::path> foldersToWatch() const; // the expanded ones that can be seen
     // Something changed in these folders: reads those that matter again.
     void foldersChanged(std::span<const FolderChange> changes);
@@ -119,6 +121,7 @@ private:
 
     Host host;
     std::unique_ptr<FileTree> fileTree;
+    std::vector<std::filesystem::path> toExpand; // once they're there
     uint64_t currentVersion = 0;
     uint64_t lastRead = 0; // job
     uint64_t lastNaming = 0; // another number whenever one starts or ends

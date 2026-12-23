@@ -170,6 +170,9 @@ public:
     // text as it is now, which must have no edits. Every cursor and view stays
     // where it is, as far as possible, and it can be undone.
     void reload(std::vector<Replacement> changes);
+    // The same for text that hasn't been saved: an edit, but nobody's cursor
+    // made it.
+    void edit(std::vector<Replacement> changes);
     // Names the current text: changes with every edit, and undo brings the
     // old one back.
     uint64_t version() const

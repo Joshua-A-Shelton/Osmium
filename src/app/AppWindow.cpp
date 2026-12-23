@@ -18,6 +18,10 @@ using namespace std::chrono_literals;
 
 constexpr std::string_view openHint = "Ctrl+O to open a file, Ctrl+K Ctrl+O to open a folder";
 
+// That a window is made with, in logical pixels, whatever was saved.
+constexpr int smallestWidth = 320;
+constexpr int smallestHeight = 240;
+
 // The caret's blink (spec §13, M2: it blinks whenever the window has focus).
 constexpr std::chrono::milliseconds blinkInterval = 530ms;
 
@@ -70,6 +74,13 @@ Result<std::unique_ptr<AppWindow>> AppWindow::create(Shared& shared, uint64_t nu
         desc.height = 720;
         desc.atPointer = std::exchange(shared.tornOff, std::nullopt) == number;
     }
+    // As it was the last time.
+    if (editor::WindowSize size = shared.workspace.findWindow(number)->size; size.width > 0 && size.height > 0)
+    {
+        desc.width = std::max(size.width, smallestWidth);
+        desc.height = std::max(size.height, smallestHeight);
+        desc.maximized = size.maximized;
+    }
     Result<platform::Window> window = platform::Window::create(desc);
     if (!window)
     {
@@ -86,7 +97,9 @@ Result<std::unique_ptr<AppWindow>> AppWindow::create(Shared& shared, uint64_t nu
     {
         return std::unexpected(windowRenderer.error());
     }
-    return std::unique_ptr<AppWindow>(new AppWindow(shared, number, std::move(*window), std::move(*windowRenderer)));
+    std::unique_ptr<AppWindow> made(new AppWindow(shared, number, std::move(*window), std::move(*windowRenderer)));
+    made->normalSize = {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height)};
+    return made;
 }
 
 AppWindow::AppWindow(Shared& sharedParts, uint64_t number, platform::Window window,
@@ -153,9 +166,18 @@ std::unique_ptr<ui::Widget> AppWindow::makeWidgets()
     auto column = std::make_unique<ui::Box>(ui::Direction::Column);
     titleBar = &column->add(std::make_unique<editor::TitleBar>(shared.painter, theme, shared.buttonImages));
     titleBar->setLength(ui::Length::natural());
-    panes = &column->add(
+    body = &column->add(std::make_unique<ui::Box>(ui::Direction::Column));
+    panes = &body->add(
         std::make_unique<editor::PaneArea>(shared.painter, theme, shared.workspace, shared.panels, shared.finding,
                                            ownNumber, std::string(openHint)));
+    auto startScreen = std::make_unique<editor::StartScreen>(shared.painter, theme);
+    start = startScreen.get();
+    start->setOnFolder([this](const std::filesystem::path& folder) {
+        shared.openFolder(folder);
+        listStart(); // if that folder is gone, it isn't listed any more
+    });
+    start->setOnCommand([this](const std::string& command) { runCommand(command); });
+    notShown = std::move(startScreen);
     status = &column->add(std::make_unique<editor::StatusLine>(shared.painter, theme));
     status->setLength(ui::Length::natural());
     windowFrame->add(std::move(column));
@@ -178,7 +200,9 @@ void AppWindow::refresh()
         return;
     }
     panes->sync();
-    tree.setFocusBelowOverlays(&panes->focusedContent());
+    bool showsStart = isMain() && shared.showsStart();
+    showStart(showsStart);
+    tree.setFocusBelowOverlays(showsStart ? start : &panes->focusedContent());
 
     std::vector<std::pair<uint64_t, uint64_t>> versions;
     for (uint64_t pane : workspace.layout(ownNumber).panes())
@@ -233,6 +257,42 @@ void AppWindow::refresh()
     detail += std::format("Ln {}, Col {}   {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
                           buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF");
     status->setDetail(std::move(detail));
+}
+
+void AppWindow::listStart()
+{
+    start->setContents(shared.recentFolders(),
+                       editor::menuRows(editor::StartScreen::commands(), shared.userFiles.keymap(), {}));
+}
+
+void AppWindow::showStart(bool on)
+{
+    ui::Widget& wanted = on ? static_cast<ui::Widget&>(*start) : *panes;
+    if (notShown.get() != &wanted)
+    {
+        return;
+    }
+    if (on)
+    {
+        listStart();
+    }
+    std::unique_ptr<ui::Widget> before = body->remove(on ? static_cast<ui::Widget&>(*panes) : *start);
+    body->add(std::exchange(notShown, std::move(before)));
+}
+
+void AppWindow::resize(const editor::WindowSize& size)
+{
+    if (size.width > 0 && size.height > 0 && !systemWindow.isMaximized())
+    {
+        normalSize = {static_cast<uint32_t>(std::max(size.width, smallestWidth)),
+                      static_cast<uint32_t>(std::max(size.height, smallestHeight))};
+        systemWindow.resize(static_cast<int>(normalSize.width), static_cast<int>(normalSize.height), size.maximized);
+    }
+}
+
+editor::WindowSize AppWindow::size() const
+{
+    return {static_cast<int>(normalSize.width), static_cast<int>(normalSize.height), systemWindow.isMaximized()};
 }
 
 // The file its title and status line are about: the active one, or with a
@@ -542,6 +602,10 @@ void AppWindow::handleEvent(const platform::Event& event)
         break;
     case EventType::Resized:
         closeMenu(); // its title may have moved
+        if (!systemWindow.isMaximized())
+        {
+            normalSize = systemWindow.logicalSize();
+        }
         tree.requestRedraw();
         break;
     case EventType::Exposed:
@@ -744,9 +808,9 @@ Result<void> AppWindow::draw()
         platform::PixelSize size = systemWindow.pixelSize();
         drawList.clear();
         tree.setSize(static_cast<float>(size.width), static_cast<float>(size.height));
-        if (Result<void> drawn = tree.draw(drawList); !drawn)
+        if (Result<void> widgets = tree.draw(drawList); !widgets)
         {
-            return drawn;
+            return widgets;
         }
         if (roundCorners)
         {
@@ -773,6 +837,7 @@ Result<void> AppWindow::draw()
         }
         if (*frame == render::FrameOutcome::Presented)
         {
+            drawn = true;
             pacer.frameDrawn(Clock::now() - began, std::chrono::nanoseconds(windowRenderer->lastGpuDrawTime()));
             std::optional<Clock::time_point> expected = pacer.expectedReady(systemWindow.refreshInterval());
             waitFrom = expected ? *expected - waitAhead : began;

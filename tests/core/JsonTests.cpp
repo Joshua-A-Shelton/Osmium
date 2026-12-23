@@ -112,3 +112,27 @@ TEST_CASE("json: a text cut short anywhere, or with a byte changed, never crashe
         }
     }
 }
+
+TEST_CASE("json: what's written is read as the same")
+{
+    Json json(Json::Object{
+        {"name", Json("tab\t \"quoted\" back\\slash é\n")},
+        {"numbers", Json(Json::Array{Json(1.0), Json(-0.25), Json(1e300)})},
+        {"nested", Json(Json::Object{{"on", Json(true)}, {"off", Json(false)}, {"nothing", Json()}})},
+        {"empty", Json(Json::Array{})},
+    });
+    for (bool lines : {true, false})
+    {
+        std::string text = json.write(lines);
+        CHECK((text.find('\n') != std::string::npos) == lines);
+        Result<Json> read = Json::parse(text);
+        REQUIRE(read);
+        CHECK(*read->find("name")->string() == "tab\t \"quoted\" back\\slash é\n");
+        CHECK(*(*read->find("numbers")->array())[1].number() == -0.25);
+        CHECK(*(*read->find("numbers")->array())[2].number() == 1e300);
+        CHECK(*read->find("nested")->find("on")->boolean());
+        CHECK(read->find("nested")->find("nothing")->isNull());
+        CHECK(read->find("empty")->array()->empty());
+        CHECK(read->write(lines) == text);
+    }
+}

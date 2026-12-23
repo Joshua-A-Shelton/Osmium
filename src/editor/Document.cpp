@@ -77,4 +77,17 @@ Result<Document> loadDocument(const std::filesystem::path& path, size_t tabWidth
     return document;
 }
 
+uint64_t hashOf(const buffer::Rope& text)
+{
+    uint64_t hash = 0xCBF29CE484222325; // FNV-1a
+    for (std::string_view chunk : text.chunks(0, text.size()))
+    {
+        for (char c : chunk)
+        {
+            hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001B3;
+        }
+    }
+    return hash;
+}
+
 } // namespace osmium::editor

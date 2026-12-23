@@ -20,6 +20,8 @@ namespace osmium {
 // on Windows that converts to the system's old 8-bit character set, and ends
 // the program if the name has a character that isn't in it.
 std::string pathText(const std::filesystem::path& path);
+// The path that pathText gave this text for.
+std::filesystem::path pathFromText(std::string_view text);
 
 // Reads the entire file into memory.
 Result<std::vector<std::byte>> readFile(const std::filesystem::path& path);

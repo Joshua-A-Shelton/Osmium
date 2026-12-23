@@ -276,6 +276,11 @@ std::string pathText(const std::filesystem::path& path)
     return std::string(text.begin(), text.end());
 }
 
+std::filesystem::path pathFromText(std::string_view text)
+{
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
 Result<std::vector<std::byte>> readFile(const std::filesystem::path& path)
 {
     // std::ifstream takes a filesystem::path, which handles both UTF-8 paths

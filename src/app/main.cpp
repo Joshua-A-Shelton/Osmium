@@ -13,6 +13,7 @@
 #include "app/CarriedTab.h"
 #include "buffer/TextSearch.h"
 #include "core/File.h"
+#include "core/FileLock.h"
 #include "core/Log.h"
 #include "core/WorkerPool.h"
 #include "editor/ButtonImages.h"
@@ -22,8 +23,11 @@
 #include "editor/FolderSearch.h"
 #include "editor/PanelWidgets.h"
 #include "editor/QuickOpen.h"
+#include "editor/RecentFolders.h"
 #include "editor/SearchView.h"
+#include "editor/SessionStore.h"
 #include "editor/TextPainter.h"
+#include "editor/UnsavedBackup.h"
 #include "editor/UserFiles.h"
 #include "editor/Workspace.h"
 #include "platform/Platform.h"
@@ -66,6 +70,9 @@ using app::AppWindow;
 // With less than this to go, the loop sleeps until the exact time instead of
 // waiting for events, which can end a little late.
 constexpr std::chrono::milliseconds exactSleep{3};
+// How long after a change the folder's session is written, for the case that
+// Osmium doesn't end as it should.
+constexpr std::chrono::seconds sessionDelay{5};
 
 // A file's contents, or nothing if it can't be read.
 std::string textOf(const std::filesystem::path& path)
@@ -143,6 +150,23 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     // on the pool, and what they return comes back to the main thread. (Not
     // after the loop has stopped: results posted then never run.)
     bool running = true;
+    using Clock = AppWindow::Clock;
+    std::function<void(std::function<std::function<void()>()>)> runInBackground;
+    std::function<void(const std::string&)> tellProblem;
+
+    // What's remembered between runs. (Before the pool, whose jobs end first.)
+    const std::filesystem::path stateFolder = platform::stateFolder();
+    const std::filesystem::path unsavedFolder = stateFolder.empty() ? stateFolder : stateFolder / "unsaved";
+    editor::SessionStore store(stateFolder);
+    std::optional<FileLock> folderLock; // without it, the folder's session is another Osmium's
+    std::optional<Clock::time_point> sessionDue;
+    int restoring = 0; // until it's 0, there's no whole session to save
+    editor::UnsavedBackup backup(
+        {
+            .runInBackground = [&](editor::UnsavedBackup::Job job) { runInBackground(std::move(job)); },
+            .failed = [&](const std::string& message) { tellProblem(message); },
+        },
+        unsavedFolder);
     WorkerPool pool;
     std::vector<std::unique_ptr<AppWindow>> windows; // the main one first
     std::function<void(const std::filesystem::path&)> reloadUserFile; // these are set below
@@ -152,17 +176,19 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::function<void()> stopNaming;
     std::function<void()> fileInFront;
     std::function<void()> searchOpenFiles = [] {};
+    std::function<void()> openFilesChanged = [] {};
     auto refreshWindows = [&] {
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
             window->refresh();
         }
         searchOpenFiles(); // they may have been edited
+        openFilesChanged();
     };
     // The window that shows the workspace's focused one. (The main one, if
     // that's still to be made.)
     std::function<AppWindow&()> focusedWindow;
-    auto runInBackground = [&](std::function<std::function<void()>()> job) {
+    runInBackground = [&](std::function<std::function<void()>()> job) {
         pool.submit([job = std::move(job)] { platform::postToMainThread(job()); });
     };
     editor::Workspace workspace(
@@ -199,6 +225,11 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         },
         userFiles.settings().tabWidth);
     editor::FileSession& session = workspace.files();
+    tellProblem = [&](const std::string& message) { session.showMessage(message, true); };
+    openFilesChanged = [&] {
+        backup.update(session.files(), Clock::now());
+        sessionDue = sessionDue.value_or(Clock::now() + sessionDelay);
+    };
     focusedWindow = [&]() -> AppWindow& {
         auto found = std::ranges::find(windows, workspace.focusedWindow(), &AppWindow::number);
         return found != windows.end() ? **found : *windows.front();
@@ -334,29 +365,153 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             (*watcher)->setFolders(folders, project.tree() ? project.tree()->folder() : std::filesystem::path());
         }
     };
+
+    // --- Sessions (spec §10.7) ---
+    auto saveSession = [&](bool atOnce) {
+        sessionDue.reset();
+        if (!project.tree() || !folderLock || restoring > 0)
+        {
+            return;
+        }
+        for (const std::unique_ptr<AppWindow>& window : windows)
+        {
+            workspace.setWindowSize(window->number(), window->size());
+        }
+        editor::SavedSession saved = workspace.saved();
+        saved.expandedFolders = project.expandedFolders();
+        std::function<void()> write = store.save(project.tree()->folder(), saved);
+        if (write && atOnce)
+        {
+            write();
+        }
+        else if (write)
+        {
+            pool.submit(std::move(write));
+        }
+    };
+    // Opens what `saved` has, and the unsaved text that a crash left of this
+    // folder (or empty, of files without one), if the user wants it.
+    auto restore = [&](std::optional<editor::SavedSession> saved, const std::filesystem::path& folder) {
+        using editor::UnsavedBackup;
+        auto leftovers = std::make_shared<std::vector<UnsavedBackup::Leftover>>(
+            UnsavedBackup::ofProject(UnsavedBackup::findLeftovers(unsavedFolder), folder));
+        std::vector<editor::Workspace::Unsaved> unsaved;
+        std::string names;
+        size_t count = 0;
+        constexpr size_t mostNames = 5;
+        for (const UnsavedBackup::Leftover& leftover : *leftovers)
+        {
+            for (const UnsavedBackup::Copy& copy : leftover.copies)
+            {
+                unsaved.push_back({copy.file, [path = copy.path] { return UnsavedBackup::read(path); }});
+                names += ++count <= mostNames ? "\n" + pathText(copy.file.filename()) : "";
+            }
+        }
+        if (count > 0)
+        {
+            names += count > mostNames ? std::format("\nand {} more", count - mostNames) : "";
+            std::array<std::string, 2> buttons = {"Restore", "Discard"};
+            // Closing the box restores them: that loses nothing.
+            size_t choice = platform::showMessageBox(
+                focusedWindow().window(), "Unsaved changes",
+                "Osmium ended before these changes were saved. Restore them?\n" + names, buttons, 0, 0);
+            if (choice != 0)
+            {
+                for (UnsavedBackup::Leftover& leftover : *leftovers)
+                {
+                    UnsavedBackup::remove(std::move(leftover));
+                }
+                leftovers->clear();
+                unsaved.clear();
+            }
+        }
+        ++restoring;
+        workspace.restore(std::move(saved), std::move(unsaved), [&, leftovers] {
+            --restoring;
+            backup.update(session.files(), Clock::now()); // before the old copies may go
+            for (UnsavedBackup::Leftover& leftover : *leftovers)
+            {
+                backup.replaces(std::move(leftover));
+            }
+            leftovers->clear();
+            refreshWindows(); // not changed(): there may be a message
+            focusedWindow().restartBlink();
+            focusedWindow().updateInputArea();
+        });
+    };
+    std::function<void(const std::vector<std::string>&)> reportProblems; // these are set below
+    std::function<void()> settingsChanged;
+    bool starting = true; // what it starts with isn't there yet
+    auto showsStart = [&] {
+        return !starting && !project.tree() && session.files().empty() && !session.isLoading() && restoring == 0 &&
+               !workspace.findPanel(PanelKind::Files) && !workspace.findPanel(PanelKind::Search);
+    };
     auto openFolder = [&](const std::filesystem::path& path) {
         std::filesystem::path folder = cleanPath(path);
-        auto show = [&, folder] {
-            project.open(folder);
+        if (project.tree() && project.tree()->folder() == folder)
+        {
+            workspace.focusPanel(PanelKind::Files);
+            return;
+        }
+        std::error_code ignored;
+        if (!std::filesystem::is_directory(folder, ignored))
+        {
+            store.forget(folder);
+            session.showMessage(std::format("There's no folder {} any more", pathText(folder)), true);
+            return;
+        }
+        Result<std::optional<FileLock>> lock = store.lock(folder);
+        if (!lock)
+        {
+            logWarning("{}", lock.error().message);
+        }
+        else if (!*lock)
+        {
+            std::array<std::string, 2> buttons = {"Open Anyway", "Cancel"};
+            if (platform::showMessageBox(focusedWindow().window(), "Open folder",
+                                         std::format("{} is open in another Osmium already. If you open it here too, "
+                                                     "its tabs and windows won't be remembered from here.",
+                                                     pathText(folder.filename())),
+                                         buttons, 1, 1) != 0)
+            {
+                return;
+            }
+        }
+        // Shared, as it's let go of if the user cancels.
+        auto taken = std::make_shared<std::optional<FileLock>>(lock ? std::move(*lock) : std::nullopt);
+        auto show = [&, folder, taken] {
+            folderLock = std::move(*taken);
+            store.opened(folder);
+            backup.setProject(folder);
+            std::vector<std::string> problems = userFiles.setProject(folder);
+            settingsChanged();
+            std::optional<editor::SavedSession> saved = folderLock ? store.load(folder) : std::nullopt;
+            bool isNew = !saved;
+            if (saved && showsStart())
+            {
+                windows.front()->resize(saved->windows.front().size);
+            }
+            project.open(folder, saved ? saved->expandedFolders : std::vector<std::filesystem::path>());
             quickOpen.setFolder(folder);
             folderSearch.setFolder(folder);
-            workspace.focusPanel(PanelKind::Files);
+            if (isNew)
+            {
+                workspace.focusPanel(PanelKind::Files);
+            }
+            restore(std::move(saved), folder);
+            reportProblems(problems);
         };
         if (!project.tree())
         {
             show(); // files that are open already may stay
+            return;
         }
-        else if (project.tree()->folder() == folder)
-        {
-            workspace.focusPanel(PanelKind::Files);
-        }
-        else
-        {
-            session.whenAllHandled([&, show] {
-                workspace.closeAllFiles();
-                show();
-            });
-        }
+        session.whenAllHandled([&, show] {
+            saveSession(true);
+            workspace.closeAllFiles();
+            restoring = 0; // what was under way won't happen
+            show();
+        });
     };
     {
         auto files = std::make_unique<editor::FileTreeView>(painter, userFiles.theme(), project);
@@ -460,6 +615,38 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             }
         });
     };
+    // It's just an empty folder for now.
+    auto newProject = [&](AppWindow& from) {
+        if (dialogShown)
+        {
+            return;
+        }
+        dialogShown = true;
+        std::vector<std::filesystem::path> recent = store.recentFolders();
+        std::filesystem::path beside = !recent.empty() ? recent.front().parent_path() / "new-project"
+                                                       : cleanPath("new-project");
+        platform::showSaveFileDialog(from.window(), beside, [&](std::optional<std::filesystem::path> path) {
+            dialogShown = false;
+            if (!path)
+            {
+                return;
+            }
+            // The dialog may have asked whether to replace it: an empty folder will do.
+            std::error_code ignored;
+            Result<void> created = std::filesystem::is_directory(*path, ignored) &&
+                                           std::filesystem::is_empty(*path, ignored)
+                                       ? Result<void>()
+                                       : createFolder(*path);
+            if (created)
+            {
+                openFolder(*path);
+            }
+            else
+            {
+                session.showMessage(sentence(created.error().message), true);
+            }
+        });
+    };
     auto saveAsDialog = [&](AppWindow& from) {
         const editor::Tab* tab = workspace.fileTab();
         if (dialogShown || !tab)
@@ -499,6 +686,8 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             session.showMessage(problems.front() + more, true);
         }
     };
+    reportProblems = report;
+    settingsChanged = applySettings;
     reloadUserFile = [&](const std::filesystem::path& saved) {
         switch (userFiles.kindOf(saved))
         {
@@ -534,7 +723,11 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             session.showMessage("Still replacing in files. Try again when it's done", true);
             return;
         }
-        session.whenAllHandled([&] { running = false; });
+        session.whenAllHandled([&] {
+            saveSession(true);
+            backup.discardAtEnd();
+            running = false;
+        });
     };
     struct AppCommand
     {
@@ -594,6 +787,22 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     const AppCommand appCommands[] = {
         {"file.open", openDialog},
         {"project.open", folderDialog},
+        {"project.new", newProject},
+        {"project.openRecent",
+         [&](AppWindow& from) {
+             std::vector<std::filesystem::path> folders = store.recentFolders();
+             if (project.tree())
+             {
+                 std::erase(folders, project.tree()->folder());
+             }
+             if (folders.empty())
+             {
+                 session.showMessage("No other folder was open yet");
+                 return;
+             }
+             from.openPicker(std::make_shared<editor::RecentFoldersList>(std::move(folders)), "project.openRecent",
+                             [&](const std::string& choice) { openFolder(pathFromText(choice)); });
+         }},
         {"file.quickOpen",
          [&](AppWindow& from) {
              from.openPicker(quickOpen.open(currentFile()), "file.quickOpen",
@@ -647,6 +856,15 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {"tab.toNextWindow", [&](AppWindow&) { workspace.moveTabToNextWindow(); }},
         {"keys.edit", [&](AppWindow&) { edit(userFiles.keysFile()); }},
         {"settings.edit", [&](AppWindow&) { edit(userFiles.settingsFile()); }},
+        {"project.settings",
+         [&](AppWindow&) {
+             if (!project.tree())
+             {
+                 session.showMessage("Open a folder first: Ctrl+K Ctrl+O", true);
+                 return;
+             }
+             edit(userFiles.projectSettingsFile());
+         }},
         {"theme.edit", [&](AppWindow&) { edit(userFiles.themeFile()); }},
         {"window.close",
          [&](AppWindow& from) { from.isMain() ? quit() : workspace.closeWindow(from.number()); }},
@@ -669,6 +887,9 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .tornOff = {},
         .recentCommands = {},
         .dragLeaves = {},
+        .showsStart = showsStart,
+        .recentFolders = [&] { return store.recentFolders(); },
+        .openFolder = openFolder,
         .runCommand =
             [&](AppWindow& from, std::string_view name) {
                 auto command = std::ranges::find(appCommands, name, &AppCommand::name);
@@ -702,6 +923,64 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             shared.tornOff = carriedTab.takeFrom(from, std::move(drag));
         };
     }
+
+    // What to start with: files, a folder, or what was open last.
+    std::vector<std::filesystem::path> filesToOpen;
+    std::filesystem::path folderToOpen;
+    for (const std::filesystem::path& path : toOpen)
+    {
+        std::error_code unknown; // then it's tried as a file, which says what's wrong
+        bool isFolder = std::filesystem::is_directory(path, unknown);
+        isFolder ? void(folderToOpen = cleanPath(path)) : filesToOpen.push_back(cleanPath(path));
+    }
+    auto isFree = [&](const std::filesystem::path& folder) {
+        Result<std::optional<FileLock>> lock = store.lock(folder);
+        return !lock || lock->has_value();
+    };
+    if (toOpen.empty() && userFiles.settings().reopenLast)
+    {
+        std::vector<std::filesystem::path> recent = store.recentFolders();
+        std::error_code ignored;
+        if (!recent.empty() && std::filesystem::is_directory(recent.front(), ignored) && isFree(recent.front()))
+        {
+            folderToOpen = recent.front();
+        }
+    }
+    bool isTaken = !folderToOpen.empty() && !isFree(folderToOpen);
+    bool mayAsk = isTaken;
+    std::string otherFolder; // a folder with unsaved text that isn't being opened
+    for (const editor::UnsavedBackup::Leftover& leftover : editor::UnsavedBackup::findLeftovers(unsavedFolder))
+    {
+        bool isOurs = leftover.project.empty() || leftover.project == folderToOpen;
+        mayAsk |= isOurs;
+        otherFolder = isOurs ? otherFolder : pathText(leftover.project.filename());
+    }
+    if (std::optional<editor::SavedSession> saved =
+            folderToOpen.empty() || isTaken ? std::nullopt : store.load(folderToOpen))
+    {
+        workspace.setWindowSize(workspace.mainWindow(), saved->windows.front().size);
+    }
+    // A message box needs a window that's there to be seen.
+    std::function<void()> startLater;
+    auto start = [&] {
+        restore(std::nullopt, {});
+        if (!folderToOpen.empty())
+        {
+            openFolder(folderToOpen);
+        }
+        starting = false;
+        for (const std::filesystem::path& file : filesToOpen)
+        {
+            session.open(file);
+        }
+        if (!otherFolder.empty())
+        {
+            session.showMessage(std::format("There are unsaved changes in {}: open it to restore them",
+                                            otherFolder));
+        }
+        report(startProblems);
+        refreshWindows();
+    };
     Result<std::unique_ptr<AppWindow>> mainWindow = AppWindow::create(shared, workspace.mainWindow());
     if (!mainWindow)
     {
@@ -709,19 +988,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         return EXIT_FAILURE;
     }
     windows.push_back(std::move(*mainWindow));
-    for (const std::filesystem::path& path : toOpen)
-    {
-        std::error_code unknown; // then it's tried as a file, which says what's wrong
-        if (std::filesystem::is_directory(path, unknown))
-        {
-            openFolder(path);
-        }
-        else
-        {
-            session.open(cleanPath(path));
-        }
-    }
-    report(startProblems);
+    mayAsk ? void(startLater = start) : start();
 
     // Makes the windows that are new in the workspace.
     auto makeWindows = [&] {
@@ -832,14 +1099,31 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {
             return EXIT_SUCCESS;
         }
+        if (startLater && windows.front()->hasDrawn())
+        {
+            std::exchange(startLater, {})();
+        }
         makeWindows();
         carriedTab.begin();
-        // A search that waits for a pause in typing.
-        std::optional<AppWindow::Clock::time_point> searchDue = folderSearch.startsAt();
-        if (searchDue && *searchDue <= AppWindow::Clock::now())
+        // What waits for a pause in typing: a search, copies of unsaved text,
+        // and the session.
+        Clock::time_point now = Clock::now();
+        if (std::optional<Clock::time_point> due = folderSearch.startsAt(); due && *due <= now)
         {
             folderSearch.startDue();
-            searchDue.reset();
+        }
+        if (std::optional<Clock::time_point> due = backup.dueAt(); due && *due <= now)
+        {
+            backup.writeDue(session.files(), now);
+        }
+        if (sessionDue && *sessionDue <= now)
+        {
+            saveSession(false);
+        }
+        std::optional<Clock::time_point> workDue;
+        for (std::optional<Clock::time_point> due : {folderSearch.startsAt(), backup.dueAt(), sessionDue})
+        {
+            workDue = due && (!workDue || *due < *workDue) ? due : workDue;
         }
         // Before any goes: the one with the keyboard may be among them, and
         // then the system would pick the next itself.
@@ -860,14 +1144,14 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                 first = *step;
             }
         }
-        if (!next && !searchDue)
+        if (!next && !workDue)
         {
             handleEvent(platform::waitEvent());
             continue;
         }
-        if (searchDue && (!next || *searchDue < first.due))
+        if (workDue && (!next || *workDue < first.due))
         {
-            auto left = std::chrono::ceil<std::chrono::milliseconds>(*searchDue - AppWindow::Clock::now());
+            auto left = std::chrono::ceil<std::chrono::milliseconds>(*workDue - Clock::now());
             if (std::optional<platform::Event> event = platform::waitEventFor(std::max(left, exactSleep)))
             {
                 handleEvent(*event);

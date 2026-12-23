@@ -644,8 +644,15 @@ neither SDL nor Slag, so layout and routing are unit tested.
 
 ### 10.2 Settings and themes
 
-- User settings, workspace settings (in `.osmium/`, placeholder) and
-  defaults, layered in that order.
+- User settings, project settings and defaults, layered: the project's go
+  on top of the user's.
+- **Project settings, decided and built (2026-12-22):**
+  `.osmium/settings.json` in the opened folder. It may only have settings
+  about **editing** (so far `editor.tabWidth`); the theme, fonts and window
+  stay the user's, and a project that sets them gets a message.
+  `project.settings` (Ctrl+K Ctrl+,) opens the file, and makes it if it's
+  missing. Saved in Osmium, it applies at once; changed by another program,
+  when the folder is opened again.
 - **Decided (2026-12-19):** **JSON with comments** (and trailing
   commas), sharing the JSON parser needed for LSP and DAP.
 - **Commands and shortcuts, decided (2026-12-21):** everything Osmium can
@@ -1270,8 +1277,8 @@ How that's built:
   the class with the windows, panes and tabs. `osmium_project` is a new
   library without widgets or GPU, so it can be unit tested.
 - `project.open` (Ctrl+K Ctrl+O) shows the system's folder dialog. A folder
-  or files can also be given on the command line. Until session restore is
-  built, Osmium starts without a folder otherwise.
+  or files can also be given on the command line. Without either, there's the
+  start screen (§10.7).
 - Replacing a folder closes all its files. The first folder leaves files
   that are open already as they are.
 - **Decided: a folder is read when it's first expanded**, on the worker
@@ -1504,12 +1511,79 @@ three agreed on is split here, as docking makes it larger.
 
 The rest of milestone 4 follows in this order (**decided**): quick open
 *(built 2026-12-22)*, find in a file *(plain text built 2026-12-22)*, find in files
-*(plain text built 2026-12-22)*, session restore with recent folders and
+*(plain text built 2026-12-22)*, session restore *(built 2026-12-22, §10.7)* with recent folders and
 the project's own settings, then UTF-16 and zoom.
 
 **Decided** for searching: first plain text, with whole words and matching
 case, then **our own regex engine**, whose time grows in step with the text
 (so no backreferences).
+
+### 10.7 What's remembered
+
+**Decided** by the owner and **built (2026-12-22)**; tried on Wayland (KWin)
+and Windows.
+
+It's all in the **system's state folder**, nothing in the project's:
+`$XDG_STATE_HOME/osmium`, usually `~/.local/state/osmium`;
+`%LOCALAPPDATA%\osmium` on Windows.
+
+#### Sessions
+
+- **Each folder has its own session**: its windows and their sizes, panes,
+  tabs, which are in front, the primary caret and its selection, the scroll
+  position, where hidden panels were, and the expanded folders. Opening the
+  folder brings it back. Undo history isn't kept, nor where windows were on
+  the screen.
+- Carets are saved as line and column, and files that are gone are left out.
+  Files opened before the session is there stay, and in front.
+- The main window takes its saved size when Osmium starts with the folder,
+  or it's opened from the start screen. Replacing another folder leaves the
+  window as it is.
+- Without a folder, no tabs or layout are remembered.
+- Written when Osmium quits or the folder is replaced, and in the background
+  5 seconds after a change (placeholder), in case Osmium ends otherwise.
+- `SavedSession` is the data and its JSON; `Workspace` makes one and
+  arranges everything by one; `SessionStore` has the files.
+- **One Osmium has a folder's session at a time.** It holds a lock on a file
+  (`FileLock`), which the system lets go of however the program ends. If the
+  folder is open in another, a message box asks: **Open Anyway** or Cancel.
+  Opened anyway, there's no session, and none is saved.
+
+#### Unsaved changes
+
+- **Quitting still asks** about each changed file.
+- **Unsaved text is backed up while typing**, for a crash or a power cut: a
+  worker writes a copy one second after the last change, or after ten
+  seconds of typing without a pause. Large files wait longer, a second for
+  each 20 MB. (All placeholders.) Saving or closing the file removes its
+  copy, and quitting removes them all.
+- Each running Osmium has its own folder of copies with a lock beside it. A
+  folder whose lock is free was left by one that ended.
+- **After a crash, a message box asks** whether to restore the changes or
+  discard them, when the folder they belong to is opened; for files without
+  a folder, at the next start. Closing the box restores them, as that loses
+  nothing. The start says if there are unsaved changes in a folder that
+  isn't being opened.
+- Restored text is an edit that can be undone. If the file on disk isn't
+  what the text was based on, it's treated like any file changed on disk:
+  saving asks first.
+- The old copies are removed only once there are new ones. If two crashed
+  with the same file, the later one is asked about first, and the other the
+  next time.
+- Being ended by a signal counts as a crash.
+
+#### Recent folders
+
+- **Osmium without arguments shows a start screen**: up to 8 recent folders,
+  Open Folder, New Project and Open File. It's there whenever nothing is
+  open. The setting `window.reopenLast` (off by default) opens the last
+  folder instead, unless another Osmium has it open.
+- `project.openRecent` (Ctrl+K Ctrl+R, and in the File menu) lists them in
+  quick open's box. The latest 30 are kept (placeholder); one that's
+  gone is dropped when it's chosen.
+- `project.new` (Ctrl+K Ctrl+N) makes an empty folder, at the place and with
+  the name given in the system's dialog, and opens it. Templates come when
+  building is supported.
 
 ## 11. Code style and conventions
 
@@ -1717,6 +1791,9 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Find in files: a Search panel, searching while typing; replaces on disk after asking, with an undo | §10.6 | 2026-12-22 |
 | On KDE, the desktop's own colors for the whole window and its title bar buttons, by default; our own small SVG reader | §10.5 | 2026-12-22 |
 | Round window corners with our own title bar, 6 px by default; a change to Slag for transparent windows | §10.5 | 2026-12-22 |
+| Sessions: one for each folder, in the system's state folder; unsaved text backed up while typing, asked about after a crash; one Osmium per session | §10.7 | 2026-12-22 |
+| A start screen with recent folders and New Project; reopening the last folder is a setting, off by default | §10.7 | 2026-12-22 |
+| Project settings: `.osmium/settings.json`, only about editing | §10.2 | 2026-12-22 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 
 ### 15.2 Open

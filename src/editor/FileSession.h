@@ -131,6 +131,33 @@ public:
     // it is, `shown` is called with its number.
     void open(const std::filesystem::path& path, std::function<void(uint64_t number)> shown = {});
 
+    // Text that was never saved, from an Osmium that ended before it was.
+    struct UnsavedText
+    {
+        std::string text;
+        uint64_t diskHash = 0; // hashOf() what was on disk then
+    };
+    struct ToOpen
+    {
+        std::filesystem::path path;
+        std::function<Result<UnsavedText>()> readUnsaved; // on a worker; empty if there's none
+    };
+    // Opens several files at once, without Host::opened or show. `done` gets
+    // their numbers, in the same order, and has to see to it that each has a
+    // tab. It's 0 for a file that couldn't be read. Unsaved text becomes an
+    // edit, which can be undone.
+    void openAll(std::vector<ToOpen> files, std::function<void(std::span<const uint64_t> numbers)> done);
+
+    // Forgets what openAll() hasn't finished yet: `done` isn't called.
+    void cancelOpenAll()
+    {
+        ++openAllRound;
+    }
+    bool isLoading() const // files for open()
+    {
+        return loading > 0;
+    }
+
     // Saves a file's text as it is now (written shortly after).
     void save(uint64_t number);
     // Saves a file to a new path, which becomes its path. Refused if that
@@ -212,6 +239,18 @@ private:
 
     File* findByPath(const std::filesystem::path& path) const; // open, or being saved there
     const SaveRequest* lastSaveOf(uint64_t number) const;
+    struct Loaded
+    {
+        Result<Document> document;
+        std::optional<UnsavedText> unsaved;
+        std::vector<Replacement> changes; // that lead to it
+        bool diskChanged = false;         // since it was typed
+        Loaded() : document(fail(ErrorCode::FileSystem, ""))
+        {
+        }
+    };
+    static Loaded loadWithUnsaved(const ToOpen& file, size_t columns);
+    uint64_t addLoaded(const std::filesystem::path& path, const Loaded& loaded, size_t columns);
     void loadFinished(const std::filesystem::path& path, uint64_t load, const Result<Document>& loaded,
                       size_t columns, const std::function<void(uint64_t)>& shown);
     void queueSave(File& file, const std::filesystem::path& path);
@@ -234,6 +273,8 @@ private:
     std::vector<std::unique_ptr<File>> fileList;
     uint64_t lastNumber = 0;
     uint64_t latestLoad = 0;
+    size_t loading = 0;
+    uint64_t openAllRound = 0; // another one if those before it are cancelled
     std::optional<Message> currentMessage;
 
     // Saves run one at a time, in the order asked for (two writers could

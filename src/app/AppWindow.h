@@ -16,6 +16,8 @@
 #include "editor/PaneArea.h"
 #include "editor/PanelWidgets.h"
 #include "editor/Picker.h"
+#include "editor/SavedSession.h"
+#include "editor/StartScreen.h"
 #include "editor/StatusLine.h"
 #include "editor/TextPainter.h"
 #include "editor/TitleBar.h"
@@ -25,12 +27,14 @@
 #include "render/FramePacer.h"
 #include "render/Renderer.h"
 #include "render/WindowRenderer.h"
+#include "ui/Box.h"
 #include "ui/Keymap.h"
 #include "ui/Tree.h"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -64,6 +68,11 @@ public:
         // A drag has left the window: it's to go on in others. Empty if the
         // system can't do that; then a tab can only be dropped outside.
         std::function<void(AppWindow& from, std::unique_ptr<ui::Drag> drag)> dragLeaves;
+        // For the start screen: whether it's to be there instead of the panes,
+        // what it lists (the latest first), and what opens one of them.
+        std::function<bool()> showsStart;
+        std::function<std::vector<std::filesystem::path>()> recentFolders;
+        std::function<void(const std::filesystem::path& folder)> openFolder;
         // Carries out a command that isn't the window's own.
         std::function<void(AppWindow& from, std::string_view name)> runCommand;
         // A cursor moved or a text was edited, in any window.
@@ -86,6 +95,12 @@ public:
     bool isMain() const
     {
         return ownNumber == shared.workspace.mainWindow();
+    }
+    editor::WindowSize size() const; // as it's to be made the next time
+    void resize(const editor::WindowSize& size); // unless it's maximized
+    bool hasDrawn() const // so it can be seen, and have a message box
+    {
+        return drawn;
     }
     bool hasSystemFocus() const
     {
@@ -168,6 +183,8 @@ private:
     void closeMenu();
     editor::TextField* focusedField() const; // the picker's or a panel's, or null
     void updateFrame();
+    void showStart(bool on);
+    void listStart();
     void showCaret(bool on);
     bool caretBlinks() const;
     bool visible() const;
@@ -184,7 +201,10 @@ private:
     // Owned by the tree.
     editor::WindowFrame* windowFrame = nullptr;
     editor::TitleBar* titleBar = nullptr;
+    ui::Box* body = nullptr; // has the panes or the start screen in it
     editor::PaneArea* panes = nullptr;
+    editor::StartScreen* start = nullptr;
+    std::unique_ptr<ui::Widget> notShown; // the other one
     editor::StatusLine* status = nullptr;
     ui::Tree tree;
     editor::Picker* picker = nullptr; // the palette, say, while it's open
@@ -196,6 +216,8 @@ private:
     // the key is released, as text from an input method comes without one.
     bool ignoreText = false;
 
+    platform::PixelSize normalSize; // logical, while it isn't maximized
+    bool drawn = false;
     bool closed = false;
     bool focused = false; // has the keyboard, says the system
     bool minimized = false;

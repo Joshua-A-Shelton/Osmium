@@ -57,6 +57,7 @@ struct WindowDesc
     // In logical units: on a 2x display the window is twice as many pixels.
     int width = 1280;
     int height = 800;
+    bool maximized = false; // the size is for when it isn't any more
     bool ownTitleBar = false; // as setOwnTitleBar(), but from the start
     // What's behind the window may show through, if it's drawn that way. Only on
     // Wayland: on X11, SDL does it for OpenGL alone.
@@ -86,6 +87,7 @@ public:
     uint32_t id() const;
     Result<NativeWindowHandle> nativeHandle() const;
     PixelSize pixelSize() const;
+    PixelSize logicalSize() const; // in logical units, as in WindowDesc
     // How many pixels one logical unit is on the window's display (1 on a
     // standard display, 2 on a typical high-DPI one; may be fractional).
     // Sizes chosen by people, such as the font size, are multiplied by it.
@@ -115,6 +117,8 @@ public:
     // Asks for the window to be on top and have the keyboard. The system may
     // refuse, and only mark it as wanting attention.
     void raise();
+    // To that size in logical units, or maximized with that as its size after.
+    void resize(int width, int height, bool maximized);
     void minimize();
     void toggleMaximized();
     bool isMaximized() const;
@@ -178,6 +182,9 @@ std::vector<std::filesystem::path> commandLine(int argc, char** argv);
 // The folder for the user's own Osmium files (settings, shortcuts), such as
 // ~/.config/osmium. It may not exist yet. Empty if the system doesn't say.
 std::filesystem::path configFolder();
+// The folder for what Osmium remembers by itself (which files were open,
+// unsaved text), such as ~/.local/state/osmium. The same goes for it.
+std::filesystem::path stateFolder();
 // The folder in which KDE keeps the desktop's settings, such as the colors.
 // Empty if this isn't KDE.
 std::filesystem::path kdeConfigFolder();

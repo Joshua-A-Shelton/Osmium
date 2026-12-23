@@ -5,6 +5,8 @@ add_library(osmium_core STATIC
     Error.h
     File.h
     File.cpp
+    FileLock.h
+    FileLock.cpp
     Fuzzy.h
     Fuzzy.cpp
     Json.h

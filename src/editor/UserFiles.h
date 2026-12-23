@@ -7,6 +7,8 @@
 //   keys.json       ui/Keymap.h
 //   themes/*.json   Theme.h
 //
+// A project's own settings go on top: .osmium/settings.json in its folder.
+//
 // None of them has to exist. The load functions return a message for each
 // mistake, starting with the file's name. A file that can't be read at all
 // (it isn't valid JSON) changes nothing, so a slip while editing one
@@ -50,6 +52,8 @@ public:
 
     std::vector<std::string> loadKeys();
     std::vector<std::string> loadSettings(); // and the theme they name
+    // The folder that's open, or empty. Loads the settings again.
+    std::vector<std::string> setProject(const std::filesystem::path& folder);
     // Whether the desktop is dark, for the "system" theme. Loads the theme
     // that calls for.
     std::vector<std::string> setSystemDark(bool dark);
@@ -77,6 +81,7 @@ public:
     Result<std::filesystem::path> keysFile() const;
     Result<std::filesystem::path> settingsFile() const;
     Result<std::filesystem::path> themeFile() const;
+    Result<std::filesystem::path> projectSettingsFile() const; // a folder must be open
 
 private:
     std::filesystem::path themePath(std::string_view name) const;
@@ -84,10 +89,14 @@ private:
     // One that has no file: a built-in one, or the desktop's.
     std::optional<Theme> knownTheme(std::string_view name) const;
     std::vector<std::string> loadTheme();
-    Result<std::filesystem::path> makeIfMissing(std::filesystem::path path, const std::string& contents) const;
+    std::filesystem::path projectSettingsPath() const;
+    Result<std::filesystem::path> makeOwn(std::filesystem::path path, const std::string& contents) const;
 
     std::filesystem::path folder;
-    Settings currentSettings;
+    std::filesystem::path project;
+    Settings userSettings;    // without the project's
+    std::optional<Json> projectSettings; // as last read
+    Settings currentSettings; // both
     Theme currentTheme;
     std::string loadedTheme; // currentTheme's name
     ui::Keymap currentKeymap;

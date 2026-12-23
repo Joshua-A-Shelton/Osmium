@@ -8,6 +8,7 @@
 #include "core/File.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string_view>
 
@@ -41,6 +42,10 @@ struct Document
 // Reads the file and builds its rope. Slow for large files: call it on a
 // worker, never on the main thread.
 Result<Document> loadDocument(const std::filesystem::path& path, size_t tabWidth);
+
+// The same number for the same text, and all but certainly another one for
+// another. It goes through all of it, so it's for a worker too.
+uint64_t hashOf(const buffer::Rope& text);
 
 // How a line's characters are placed in columns. Loading (for the widest
 // line) and drawing both go through nextCharacter, so they always agree.

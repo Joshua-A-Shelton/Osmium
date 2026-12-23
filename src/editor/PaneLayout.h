@@ -44,6 +44,26 @@ class PaneLayout
 public:
     explicit PaneLayout(uint64_t firstPane);
 
+    // --- For storing it ---
+    // A pane, or a split if it has children.
+    struct Node
+    {
+        uint64_t number = 0; // the pane's, or the split's own (they're counted apart)
+        double share = 1;    // of its split's space, relative to its siblings'
+        double length = 0;   // instead, while it's fixed; 0 for the usual one
+        bool fixed = false;  // a pane's; for a split, see isFixed()
+        bool hidden = false; // only for a pane
+        ui::Direction direction = ui::Direction::Row;
+        std::vector<Node> children;
+    };
+    const Node& tree() const
+    {
+        return root;
+    }
+    // A layout from such a tree. What's wrong with it is put right, as it may
+    // come from a file. Nothing if there's no pane in it.
+    static std::optional<PaneLayout> fromTree(Node tree);
+
     // The visible panes, from left to right and top to bottom.
     std::vector<uint64_t> panes() const;
 
@@ -105,18 +125,6 @@ public:
     void moveDivider(const DividerPlace& divider, float before, Units units);
 
 private:
-    // A pane, or a split if it has children.
-    struct Node
-    {
-        uint64_t number = 0; // the pane's, or the split's own (they're counted apart)
-        double share = 1;    // of its split's space, relative to its siblings'
-        double length = 0;   // instead, while it's fixed; 0 for the usual one
-        bool fixed = false;  // a pane's; for a split, see isFixed()
-        bool hidden = false; // only for a pane
-        ui::Direction direction = ui::Direction::Row;
-        std::vector<Node> children;
-    };
-
     // How long each child is, on whole pixels; 0 for hidden ones.
     static std::vector<float> lengthsOf(const Node& split, float length, float gap, float scale);
     static float gapOf(const Node& split, float length, float thickness);
@@ -126,6 +134,8 @@ private:
     static Node* parentOf(Node& node, uint64_t pane);
     Node* findPane(uint64_t pane);
     static Node* findSplit(Node& node, uint64_t split);
+    static bool tidyUp(Node& node, std::vector<uint64_t>& seen); // false if there's nothing in it
+    void numberSplits(Node& node);
     static void removeFrom(Node& split, uint64_t pane);
     static void placeNode(const Node& node, const ui::Rect& area, Units units, Places& places);
     void wrap(Node& place, Side side, Node added); // in a split of the two

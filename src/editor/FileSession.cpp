@@ -83,6 +83,7 @@ void FileSession::open(const std::filesystem::path& path, std::function<void(uin
         }
         return;
     }
+    ++loading;
     showMessage(std::format("Loading {}…", pathText(path.filename())));
     host.runInBackground([this, path, load, columns = tabWidth, shown = std::move(shown)]() -> std::function<void()> {
         // On a worker: `this` is only passed along, not used.
@@ -105,6 +106,7 @@ void FileSession::setTabWidth(size_t columns)
 void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load, const Result<Document>& loaded,
                                size_t columns, const std::function<void(uint64_t)>& shown)
 {
+    --loading;
     if (!loaded)
     {
         // The message names the file.
@@ -135,6 +137,123 @@ void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load,
         }
     }
     host.changed();
+}
+
+void FileSession::openAll(std::vector<ToOpen> files, std::function<void(std::span<const uint64_t> numbers)> done)
+{
+    if (files.empty())
+    {
+        done({});
+        return;
+    }
+    struct Opening
+    {
+        std::vector<ToOpen> files;
+        std::vector<Loaded> loaded;
+        size_t left;
+        std::function<void(std::span<const uint64_t>)> done;
+    };
+    size_t count = files.size();
+    auto opening = std::make_shared<Opening>(std::move(files), std::vector<Loaded>(count), count, std::move(done));
+    for (size_t i = 0; i < count; ++i)
+    {
+        host.runInBackground([this, opening, i, columns = tabWidth, round = openAllRound]() -> std::function<void()> {
+            // On a worker: `files` is only read until all are done.
+            auto loaded = std::make_shared<Loaded>(loadWithUnsaved(opening->files[i], columns));
+            return [this, opening, i, columns, loaded, round] {
+                if (round != openAllRound)
+                {
+                    return;
+                }
+                opening->loaded[i] = std::move(*loaded);
+                if (--opening->left > 0)
+                {
+                    return;
+                }
+                std::vector<uint64_t> numbers;
+                for (size_t file = 0; file < opening->files.size(); ++file)
+                {
+                    numbers.push_back(addLoaded(opening->files[file].path, opening->loaded[file], columns));
+                }
+                opening->done(numbers);
+                host.watch();
+                for (uint64_t number : numbers)
+                {
+                    if (File* file = find(number))
+                    {
+                        check(*file); // from when it was read until now, nobody watched
+                    }
+                }
+                host.changed();
+            };
+        });
+    }
+}
+
+FileSession::Loaded FileSession::loadWithUnsaved(const ToOpen& file, size_t columns)
+{
+    Loaded result;
+    result.document = loadDocument(file.path, columns);
+    if (!file.readUnsaved)
+    {
+        return result;
+    }
+    Result<UnsavedText> unsaved = file.readUnsaved();
+    if (!unsaved)
+    {
+        logError("{}", unsaved.error().message);
+        return result;
+    }
+    if (result.document)
+    {
+        result.changes = differences(result.document->text.text(), unsaved->text);
+        result.diskChanged = !result.changes.empty() && hashOf(result.document->text) != unsaved->diskHash;
+    }
+    else
+    {
+        // It's gone, but its text isn't.
+        logWarning("{}", result.document.error().message);
+        result.document = Document{.path = file.path, .text = {}, .stamp = {}, .realPath = {}};
+        result.changes = differences("", unsaved->text);
+        result.diskChanged = true;
+    }
+    result.unsaved = std::move(*unsaved);
+    return result;
+}
+
+uint64_t FileSession::addLoaded(const std::filesystem::path& path, const Loaded& loaded, size_t columns)
+{
+    if (!loaded.document)
+    {
+        logWarning("{}", loaded.document.error().message);
+        return 0;
+    }
+    File* file = findByPath(path);
+    bool isNew = !file;
+    if (isNew)
+    {
+        fileList.push_back(std::make_unique<File>(++lastNumber, *loaded.document, columns));
+        file = fileList.back().get();
+        file->buffer.setTabWidth(tabWidth); // it may have changed meanwhile
+    }
+    if (loaded.unsaved)
+    {
+        std::vector<Replacement> edits =
+            isNew ? loaded.changes : differences(file->buffer.text().text(), loaded.unsaved->text);
+        if (!edits.empty())
+        {
+            file->buffer.edit(std::move(edits));
+        }
+        if (isNew && loaded.diskChanged)
+        {
+            // Not what the edits are based on, and that text is lost. With
+            // theirs in its place, the next look finds the difference.
+            file->onDisk.text = file->buffer.text();
+            file->onDisk.stamp = {};
+            file->buffer.setDiskMatches(false);
+        }
+    }
+    return file->number;
 }
 
 // --- Saving -------------------------------------------------------------------

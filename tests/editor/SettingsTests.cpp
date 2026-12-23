@@ -135,8 +135,8 @@ TEST_CASE("settings: a new file changes nothing, and what it lists are the defau
     CHECK(settingsFrom(newSettingsFile(), settings).empty());
     CHECK(settings == Settings{});
     std::string all = uncommented(newSettingsFile());
-    CHECK(parsed(all).object()->size() == 9);
-    settings = {"x", "x", "x", 20, 2, 2, false, false, 0};
+    CHECK(parsed(all).object()->size() == 10);
+    settings = {"x", "x", "x", 20, 2, 2, false, false, 0, true};
     CHECK(settingsFrom(all, settings).empty());
     CHECK(settings == Settings{});
 }
@@ -351,4 +351,35 @@ TEST_CASE("settings: who draws the title bar")
     CHECK(!settings.ownTitleBar); // a mistake changes nothing
     CHECK(settingsFrom(R"({"window.titleBar": "osmium"})", settings).empty());
     CHECK(settings.ownTitleBar);
+}
+
+TEST_CASE("user files: a project's settings go on top, but only those about editing")
+{
+    Folder folder;
+    std::filesystem::path project = folder.path / "project";
+    std::filesystem::create_directories(project / ".osmium");
+    folder.write("settings.json", R"({"editor.tabWidth": 3, "editor.fontSize": 20})");
+    folder.write("project/.osmium/settings.json", R"({"editor.tabWidth": 8, "theme": "light"})");
+    UserFiles files(folder.path);
+    CHECK(files.loadSettings().empty());
+    CHECK(files.settings().tabWidth == 3);
+    CHECK(files.setProject(project) ==
+          Problems{".osmium/settings.json, line 1: \"theme\" can't be set for a project, only in your own settings"});
+    CHECK(files.settings().tabWidth == 8);
+    CHECK(files.settings().fontSize == 20);
+    CHECK(files.settings().theme == "system");
+    CHECK(files.kindOf(project / ".osmium" / "settings.json") == UserFiles::Kind::Settings);
+    // A slip while editing it changes nothing.
+    folder.write("project/.osmium/settings.json", R"({"editor.tabWidth": )");
+    CHECK(files.loadSettings().size() == 1);
+    CHECK(files.settings().tabWidth == 8);
+    std::filesystem::remove(project / ".osmium" / "settings.json");
+    CHECK(files.loadSettings().empty());
+    CHECK(files.settings().tabWidth == 3);
+    // A new one is valid, and changes nothing.
+    CHECK(files.projectSettingsFile() == project / ".osmium" / "settings.json");
+    CHECK(files.loadSettings().empty());
+    CHECK(files.settings().tabWidth == 3);
+    files.setProject({});
+    CHECK(files.kindOf(project / ".osmium" / "settings.json") == UserFiles::Kind::None);
 }

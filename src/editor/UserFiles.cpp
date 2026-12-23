@@ -52,6 +52,21 @@ void addProblems(const std::filesystem::path& path, const std::vector<std::strin
     }
 }
 
+Result<std::filesystem::path> makeIfMissing(std::filesystem::path path, const std::string& contents)
+{
+    if (!isThere(path))
+    {
+        std::error_code ignored; // writing the file will say what's wrong
+        std::filesystem::create_directories(path.parent_path(), ignored);
+        std::array<std::string_view, 1> pieces = {contents};
+        if (Result<void> written = writeFile(path, pieces); !written)
+        {
+            return std::unexpected(written.error());
+        }
+    }
+    return path;
+}
+
 } // namespace
 
 UserFiles::UserFiles(std::filesystem::path configFolder)
@@ -86,16 +101,53 @@ std::vector<std::string> UserFiles::loadSettings()
     std::filesystem::path path = folder / "settings.json";
     if (folder.empty() || !isThere(path))
     {
-        currentSettings = {};
+        userSettings = {};
     }
     else if (std::optional<Json> json = readJson(path, problems))
     {
-        currentSettings = {};
-        addProblems(path, readSettings(*json, currentSettings), problems);
+        userSettings = {};
+        addProblems(path, readSettings(*json, userSettings), problems);
+    }
+    currentSettings = userSettings;
+    std::filesystem::path projectPath = projectSettingsPath();
+    bool isNew = false;
+    if (project.empty() || !isThere(projectPath))
+    {
+        projectSettings.reset();
+    }
+    else if (std::optional<Json> json = readJson(projectPath, problems))
+    {
+        projectSettings = std::move(json);
+        isNew = true;
+    }
+    if (projectSettings)
+    {
+        std::vector<std::string> found = readSettings(*projectSettings, currentSettings, SettingsOf::Project);
+        if (!isNew)
+        {
+            found.clear(); // they're about the version before, and have been told
+        }
+        // Named in full, as the user's has the same name.
+        for (const std::string& problem : found)
+        {
+            problems.push_back(std::format(".osmium/settings.json, {}", problem));
+        }
     }
     std::vector<std::string> more = loadTheme();
     problems.insert(problems.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
     return problems;
+}
+
+std::filesystem::path UserFiles::projectSettingsPath() const
+{
+    return project / ".osmium" / "settings.json";
+}
+
+std::vector<std::string> UserFiles::setProject(const std::filesystem::path& path)
+{
+    project = path;
+    projectSettings.reset();
+    return loadSettings();
 }
 
 std::vector<std::string> UserFiles::setSystemDark(bool dark)
@@ -166,6 +218,10 @@ UserFiles::Kind UserFiles::kindOf(const std::filesystem::path& path) const
 {
     // Compared as files, not as text: the folder may be a symlink.
     std::error_code ignored;
+    if (!project.empty() && std::filesystem::equivalent(path, projectSettingsPath(), ignored))
+    {
+        return Kind::Settings;
+    }
     if (folder.empty())
     {
         return Kind::None;
@@ -182,33 +238,28 @@ UserFiles::Kind UserFiles::kindOf(const std::filesystem::path& path) const
     return isSettings || isTheme ? Kind::Settings : Kind::None;
 }
 
-Result<std::filesystem::path> UserFiles::makeIfMissing(std::filesystem::path path, const std::string& contents) const
+Result<std::filesystem::path> UserFiles::makeOwn(std::filesystem::path path, const std::string& contents) const
 {
     if (folder.empty())
     {
         return fail(ErrorCode::FileSystem, "there's no home folder to keep it in");
     }
-    if (!isThere(path))
-    {
-        std::error_code ignored; // writing the file will say what's wrong
-        std::filesystem::create_directories(path.parent_path(), ignored);
-        std::array<std::string_view, 1> pieces = {contents};
-        if (Result<void> written = writeFile(path, pieces); !written)
-        {
-            return std::unexpected(written.error());
-        }
-    }
-    return path;
+    return makeIfMissing(std::move(path), contents);
+}
+
+Result<std::filesystem::path> UserFiles::projectSettingsFile() const
+{
+    return makeIfMissing(projectSettingsPath(), newSettingsFile(SettingsOf::Project));
 }
 
 Result<std::filesystem::path> UserFiles::keysFile() const
 {
-    return makeIfMissing(folder / "keys.json", newKeyFile());
+    return makeOwn(folder / "keys.json", newKeyFile());
 }
 
 Result<std::filesystem::path> UserFiles::settingsFile() const
 {
-    return makeIfMissing(folder / "settings.json", newSettingsFile());
+    return makeOwn(folder / "settings.json", newSettingsFile());
 }
 
 Result<std::filesystem::path> UserFiles::themeFile() const
@@ -226,13 +277,13 @@ Result<std::filesystem::path> UserFiles::themeFile() const
     if (!known)
     {
         std::string_view base = systemDark ? "dark" : "light";
-        return makeIfMissing(themePath(name), newThemeFile(name, base));
+        return makeOwn(themePath(name), newThemeFile(name, base));
     }
     // What's lighter in it, the text or what's behind?
     auto brightness = [](render::Color color) { return color.r + color.g + color.b; };
     std::string_view base = brightness(known->text) > brightness(known->background) ? "dark" : "light";
     name = "my-" + name;
-    return makeIfMissing(themePath(name), newThemeFile(name, base, *known));
+    return makeOwn(themePath(name), newThemeFile(name, base, *known));
 }
 
 } // namespace osmium::editor

@@ -36,6 +36,12 @@ add_library(osmium_document STATIC
     PickerList.cpp
     QuickOpen.h
     QuickOpen.cpp
+    RecentFolders.h
+    RecentFolders.cpp
+    SavedSession.h
+    SavedSession.cpp
+    SessionStore.h
+    SessionStore.cpp
     Settings.h
     Settings.cpp
     Svg.h
@@ -46,6 +52,8 @@ add_library(osmium_document STATIC
     TextState.cpp
     Theme.h
     Theme.cpp
+    UnsavedBackup.h
+    UnsavedBackup.cpp
     UserFiles.h
     UserFiles.cpp
     Workspace.h
@@ -73,6 +81,8 @@ add_library(osmium_editor STATIC
     Picker.cpp
     SearchView.h
     SearchView.cpp
+    StartScreen.h
+    StartScreen.cpp
     StatusLine.h
     StatusLine.cpp
     TabBar.h

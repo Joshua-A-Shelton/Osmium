@@ -2,10 +2,12 @@
 
 // A JSON parser (spec §4.2, §10.2), for settings, keybindings and themes
 // now, and for LSP and DAP messages later. Beyond standard JSON it takes
-// comments (// and /* */) and trailing commas.
+// comments (// and /* */) and trailing commas. And a writer, for what Osmium
+// remembers itself (§10.7).
 
 #include "core/Error.h"
 
+#include <concepts>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -21,6 +23,27 @@ public:
     using Array = std::vector<Json>;
     using Member = std::pair<std::string, Json>;
     using Object = std::vector<Member>; // in the order written
+
+    Json() = default; // null
+    explicit Json(std::same_as<bool> auto boolean) : value(boolean) // no pointers, which would become true
+    {
+    }
+    explicit Json(double number) : value(number)
+    {
+    }
+    explicit Json(std::string_view text) : value(std::string(text))
+    {
+    }
+    explicit Json(Array items) : value(std::move(items))
+    {
+    }
+    explicit Json(Object members) : value(std::move(members))
+    {
+    }
+
+    // As text that parse() takes. `lines`: on several lines, for people to
+    // read; otherwise on one.
+    std::string write(bool lines = true) const;
 
     // The error's message says where: "line 3, column 14: expected ','".
     static Result<Json> parse(std::string_view text);
@@ -62,6 +85,7 @@ public:
 
 private:
     friend class JsonParser;
+    void append(std::string& out, bool lines, size_t depth) const;
 
     std::variant<std::monostate, bool, double, std::string, Array, Object> value; // monostate: null
     size_t startLine = 1;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <ranges>
 #include <utility>
 
 namespace osmium::editor {
@@ -544,6 +545,7 @@ void Workspace::closeTab(uint64_t tab)
 
 void Workspace::closeAllFiles()
 {
+    session.cancelOpenAll();
     removeTabsOf([](const FileSession::File&) { return true; });
 }
 
@@ -627,7 +629,7 @@ Tab* Workspace::findPanel(PanelKind panel) const
 }
 
 // After the tab of another panel, or where one was that's hidden now.
-Workspace::PanelPlace Workspace::placeBesidePanels() const
+PanelPlace Workspace::placeBesidePanels() const
 {
     for (const std::unique_ptr<Pane>& pane : paneList)
     {
@@ -714,14 +716,277 @@ void Workspace::focusFiles()
     }
 }
 
+// --- Remembering it ---------------------------------------------------------------
+
+namespace {
+
+SavedTab savedTab(const Tab& tab)
+{
+    SavedTab saved;
+    const FileView* view = tab.view();
+    if (!view)
+    {
+        saved.panel = *tab.panel();
+        return saved;
+    }
+    const Buffer& buffer = view->file.buffer;
+    auto placeOf = [&](size_t offset) { return TextPlace{buffer.text().lineOf(offset), buffer.columnOf(offset)}; };
+    saved.file = buffer.path();
+    saved.caret = placeOf(view->state.primaryCursor().head);
+    saved.anchor = placeOf(view->state.primaryCursor().anchor);
+    saved.scroll = view->state.scroll;
+    return saved;
+}
+
+// The file may be another one now, so the place may not be there.
+size_t offsetOf(const Buffer& buffer, TextPlace place)
+{
+    size_t line = std::min(place.line, buffer.text().lineCount() - 1);
+    return buffer.offsetAtColumn(line, static_cast<double>(place.column));
+}
+
+void renumber(PaneLayout::Node& node, const std::function<uint64_t(uint64_t)>& numberOf)
+{
+    if (node.children.empty())
+    {
+        node.number = node.number == 0 ? 0 : numberOf(node.number);
+    }
+    for (PaneLayout::Node& child : node.children)
+    {
+        renumber(child, numberOf);
+    }
+}
+
+} // namespace
+
+void Workspace::setWindowSize(uint64_t number, const WindowSize& size)
+{
+    auto window = std::ranges::find_if(windowList, [&](const auto& w) { return w->number == number; });
+    if (window != windowList.end())
+    {
+        (*window)->size = size;
+    }
+}
+
+SavedSession Workspace::saved() const
+{
+    SavedSession saved;
+    for (const std::unique_ptr<DocumentArea>& window : windowList)
+    {
+        saved.windows.push_back({.layout = window->layout.tree(), .size = window->size});
+    }
+    for (const std::unique_ptr<Pane>& pane : paneList)
+    {
+        SavedPane& savedPane = saved.panes.emplace_back();
+        savedPane.number = pane->number;
+        auto indexOf = [&](uint64_t number) {
+            return static_cast<size_t>(
+                std::ranges::find_if(pane->tabs, [&](const auto& t) { return t->number == number; }) -
+                pane->tabs.begin());
+        };
+        std::ranges::transform(pane->tabs, std::back_inserter(savedPane.tabs),
+                               [](const auto& tab) { return savedTab(*tab); });
+        std::ranges::transform(pane->recent, std::back_inserter(savedPane.recent), indexOf);
+        savedPane.active = indexOf(pane->active);
+    }
+    saved.recentPanes = recentPanes;
+    std::ranges::copy_if(panelPlaces, std::inserter(saved.panelPlaces, saved.panelPlaces.end()),
+                         [&](const auto& item) { return !findPanel(item.first); });
+    return saved;
+}
+
+void Workspace::restore(std::optional<SavedSession> saved, std::vector<Unsaved> unsaved, std::function<void()> done)
+{
+    std::vector<FileSession::ToOpen> files;
+    auto indexOf = [&](const std::filesystem::path& path) {
+        return static_cast<size_t>(std::ranges::find(files, path, &FileSession::ToOpen::path) - files.begin());
+    };
+    auto add = [&](const std::filesystem::path& path) -> FileSession::ToOpen& {
+        size_t index = indexOf(path);
+        return index < files.size() ? files[index] : files.emplace_back(path);
+    };
+    for (const SavedPane& pane : saved ? saved->panes : std::vector<SavedPane>())
+    {
+        for (const SavedTab& tab : pane.tabs)
+        {
+            if (!tab.panel && !tab.file.empty())
+            {
+                add(tab.file);
+            }
+        }
+    }
+    for (Unsaved& each : unsaved)
+    {
+        add(each.file).readUnsaved = std::move(each.read);
+    }
+    std::vector<std::filesystem::path> paths;
+    std::ranges::transform(files, std::back_inserter(paths), &FileSession::ToOpen::path);
+    session.openAll(std::move(files), [this, saved = std::move(saved), paths = std::move(paths),
+                                       done = std::move(done)](std::span<const uint64_t> numbers) {
+        std::map<std::filesystem::path, uint64_t> opened;
+        for (size_t i = 0; i < paths.size(); ++i)
+        {
+            opened[paths[i]] = numbers[i];
+        }
+        if (saved)
+        {
+            arrange(*saved, opened);
+        }
+        // Files with unsaved text that the session doesn't know.
+        for (const auto& [path, number] : opened)
+        {
+            bool hasTab = std::ranges::any_of(paneList, [&](const auto& pane) {
+                return std::ranges::any_of(pane->tabs, [&](const auto& tab) {
+                    return tab->view() && tab->view()->file.number == number;
+                });
+            });
+            if (number != 0 && !hasTab)
+            {
+                fileOpened(number);
+            }
+        }
+        done();
+    });
+}
+
+void Workspace::arrange(const SavedSession& saved, const std::map<std::filesystem::path, uint64_t>& files)
+{
+    finishSwitch();
+    const Tab* active = activeTab();
+    uint64_t inFront = active && active->view() ? active->view()->file.number : 0;
+    // Kept until the host has been told, so that views can let go.
+    std::vector<std::unique_ptr<Pane>> before = std::exchange(paneList, {});
+    recentPanes.clear();
+    panelPlaces.clear();
+    windowList.resize(1); // the main one stays the same window
+
+    // The windows, and an empty pane for each visible place.
+    std::map<uint64_t, uint64_t> numbers; // of the panes: saved to new
+    bool isMain = true;
+    for (const SavedWindow& window : saved.windows)
+    {
+        PaneLayout::Node tree = window.layout;
+        renumber(tree, [&](uint64_t old) {
+            bool isNew = !numbers.contains(old);
+            return isNew ? numbers[old] = ++lastNumber : 0; // one that's there twice is left out
+        });
+        std::optional<PaneLayout> layout = PaneLayout::fromTree(std::move(tree));
+        if (isMain)
+        {
+            windowList.front()->layout = layout ? std::move(*layout) : PaneLayout(++lastNumber);
+        }
+        else if (layout)
+        {
+            windowList.push_back(std::make_unique<DocumentArea>(++lastNumber, std::move(*layout), window.size));
+        }
+        isMain = false;
+    }
+    if (isMain)
+    {
+        windowList.front()->layout = PaneLayout(++lastNumber);
+    }
+    for (const std::unique_ptr<DocumentArea>& window : windowList)
+    {
+        for (uint64_t pane : window->layout.panes())
+        {
+            addPaneWithNumber(pane);
+        }
+    }
+
+    // Their tabs.
+    auto paneFor = [&](uint64_t old) { return numbers.contains(old) ? findPane(numbers[old]) : nullptr; };
+    for (const SavedPane& savedPane : saved.panes)
+    {
+        Pane* pane = paneFor(savedPane.number);
+        if (!pane || !pane->tabs.empty())
+        {
+            continue;
+        }
+        std::vector<uint64_t> tabs; // each one's number, or 0
+        for (const SavedTab& savedTab : savedPane.tabs)
+        {
+            std::unique_ptr<Tab> tab;
+            if (savedTab.panel && !findPanel(*savedTab.panel))
+            {
+                tab.reset(new Tab{++lastNumber, *savedTab.panel});
+            }
+            else if (auto file = files.find(savedTab.file); !savedTab.panel && file != files.end() && file->second != 0)
+            {
+                tab = makeTab(*session.find(file->second));
+                TextState& state = tab->view()->state;
+                state.setSelection(offsetOf(state.buffer(), savedTab.anchor), offsetOf(state.buffer(), savedTab.caret));
+                state.scroll = savedTab.scroll;
+            }
+            tabs.push_back(tab ? tab->number : 0);
+            if (tab)
+            {
+                append(*pane, std::move(tab));
+            }
+        }
+        auto numberAt = [&](size_t index) { return index < tabs.size() ? tabs[index] : 0; };
+        for (size_t index : savedPane.recent | std::views::reverse)
+        {
+            moveToFront(pane->recent, numberAt(index));
+        }
+        pane->active = !pane->recent.empty() ? pane->recent.front() : 0;
+        if (uint64_t number = numberAt(savedPane.active); number != 0)
+        {
+            pane->active = number;
+            moveToFront(pane->recent, number);
+        }
+    }
+    for (uint64_t old : saved.recentPanes | std::views::reverse)
+    {
+        if (const Pane* pane = paneFor(old))
+        {
+            moveToFront(recentPanes, pane->number);
+        }
+    }
+    for (const auto& [panel, place] : saved.panelPlaces)
+    {
+        if (numbers.contains(place.pane))
+        {
+            panelPlaces[panel] = {numbers[place.pane], place.index};
+        }
+    }
+    tidy();
+
+    // What has been opened meanwhile. Its tabs are made anew, except for files
+    // that have one again.
+    for (const std::unique_ptr<Pane>& old : before)
+    {
+        for (const std::unique_ptr<Tab>& tab : old->tabs)
+        {
+            const FileView* view = tab->view();
+            bool isShown = view && std::ranges::any_of(paneList, [&](const auto& pane) {
+                return std::ranges::any_of(pane->tabs, [&](const auto& other) {
+                    return other->view() && &other->view()->file == &view->file;
+                });
+            });
+            if (view && !isShown)
+            {
+                append(mainFilePane(), std::unique_ptr<Tab>(new Tab{++lastNumber, *view}));
+            }
+        }
+    }
+    tidy();
+    inFront != 0 ? showFile(inFront) : notify();
+}
+
 // --- Files ----------------------------------------------------------------------
+
+std::unique_ptr<Tab> Workspace::makeTab(FileSession::File& file)
+{
+    return std::unique_ptr<Tab>(new Tab{++lastNumber, FileView{file, TextState(file.buffer)}});
+}
+
 
 void Workspace::fileOpened(uint64_t number)
 {
     FileSession::File& file = *session.find(number);
     const Tab* active = activeTab();
     Pane& pane = active && active->panel() ? mainFilePane() : focusedPane();
-    append(pane, std::unique_ptr<Tab>(new Tab{++lastNumber, FileView{file, TextState(file.buffer)}}));
+    append(pane, makeTab(file));
     notify();
 }
 

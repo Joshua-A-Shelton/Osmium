@@ -18,8 +18,9 @@ void TextView::setStyle(const TextViewStyle& newStyle)
     clampScroll(); // and draws again
 }
 
-void TextView::setTextState(TextState* newState)
+void TextView::setTextState(TextState* newState, Highlighter* fileHighlighter)
 {
+    highlighter = fileHighlighter;
     if (newState && newState->reveal)
     {
         requestLayout();
@@ -373,8 +374,15 @@ Result<void> TextView::draw(render::DrawList& list)
         size_t end = std::min(rope.lineEnd(line), start + byteLimit);
         lineText.clear();
         rope.appendText(start, end, lineText);
-        if (Result<void> drawn = drawText(list, lineText, textLeft - scrollX, baseline, textLeft, right, theme.text,
-                                          textClip);
+        highlighter->read(line, lineText, tokens);
+        lineColors.clear();
+        for (const Lexer::Token& token : tokens)
+        {
+            lineColors.push_back({token.end, theme.of(token.kind)});
+        }
+        lineColors.push_back({lineText.size(), theme.text}); // what wasn't looked at
+        if (Result<void> drawn = painter.drawLine(list, lineText, m, state->buffer().tabWidth(), textLeft - scrollX,
+                                                  baseline, textLeft, right, lineColors, textClip);
             !drawn)
         {
             return drawn;

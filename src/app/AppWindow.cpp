@@ -205,13 +205,13 @@ void AppWindow::refresh()
     showStart(showsStart);
     tree.setFocusBelowOverlays(showsStart ? start : &panes->focusedContent());
 
-    std::vector<std::pair<uint64_t, uint64_t>> versions;
+    std::vector<std::array<uint64_t, 3>> versions;
     for (uint64_t pane : workspace.layout(ownNumber).panes())
     {
         const editor::Tab* shown = workspace.findPane(pane)->activeTab();
         if (const editor::FileView* view = shown ? shown->view() : nullptr)
         {
-            versions.emplace_back(view->file.number, view->file.buffer.version());
+            versions.push_back({view->file.number, view->file.buffer.version(), view->file.highlighter.version()});
         }
     }
     if (versions != shownVersions)

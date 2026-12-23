@@ -31,6 +31,16 @@ public:
     static constexpr State dead = 1; // no more matches from here
     // Added to a state: there was a match before the byte that led to it.
     static constexpr State matched = 1u << 31;
+    // With that, a set's program also says which of its patterns it was.
+    static constexpr uint32_t mostPatterns = 1u << 11;
+    static constexpr State patternOf(State state)
+    {
+        return (state & ~matched) >> patternShift;
+    }
+    static constexpr State without(State state) // a match
+    {
+        return state & ((1u << patternShift) - 1);
+    }
 
     // `behind`: what's there on the side it comes from.
     State startState(Beside behind);
@@ -58,6 +68,7 @@ public:
 
 private:
     static constexpr uint32_t atEnd = 256; // in place of a byte
+    static constexpr uint32_t patternShift = 20; // the table has fewer cells
 
     State work(State state, uint32_t byte);
     State stateFor(Beside behind); // with `list`

@@ -21,6 +21,7 @@
 
 #include "core/File.h"
 #include "editor/Buffer.h"
+#include "editor/Highlighter.h"
 #include "editor/TextDiff.h"
 
 #include <cstddef>
@@ -78,6 +79,7 @@ public:
     {
         uint64_t number;
         Buffer buffer;
+        Highlighter highlighter{buffer};
 
         // What's on disk, as far as it's known: the buffer's text without the
         // edits since.

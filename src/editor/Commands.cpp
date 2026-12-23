@@ -50,6 +50,7 @@ constexpr Command commandList[] = {
     {"settings.edit", "Edit Settings"},
     {"project.settings", "Edit Project Settings"},
     {"theme.edit", "Edit Theme"},
+    {"language.edit", "Edit Language"},
     {"window.close", "Close Window"},
 
     // The menu's, the palette's and the file tree's own; the palette doesn't
@@ -213,6 +214,7 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+,", "settings.edit"},
     {"Ctrl+K Ctrl+,", "project.settings"},
     {"Ctrl+K Ctrl+T", "theme.edit"},
+    {"Ctrl+K Ctrl+L", "language.edit"},
     {"Ctrl+Shift+P", "palette.show"},
     {"Ctrl+F", "find.show"},
     {"Ctrl+H", "find.showReplace"},

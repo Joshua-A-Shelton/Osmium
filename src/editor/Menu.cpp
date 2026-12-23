@@ -12,7 +12,7 @@ namespace osmium::editor {
 namespace {
 
 constexpr std::string_view fileMenu[] = {
-    "file.open", "project.open", "project.openRecent", "project.new", "", "files.newFile", "files.newFolder", "", "file.save", "file.saveAs", "file.encoding", "", "settings.edit", "project.settings", "theme.edit", "", "file.close", "window.close",
+    "file.open", "project.open", "project.openRecent", "project.new", "", "files.newFile", "files.newFolder", "", "file.save", "file.saveAs", "file.encoding", "", "settings.edit", "project.settings", "theme.edit", "language.edit", "", "file.close", "window.close",
 };
 constexpr std::string_view editMenu[] = {
     "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all", "", "find.show", "find.showReplace", "find.next", "find.previous",

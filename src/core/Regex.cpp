@@ -311,6 +311,60 @@ std::optional<RegexMatch> RegexSearch::find(const RegexText& text, size_t from, 
     return RegexMatch{findStart(tables->backward, text, from, *end), *end};
 }
 
+// --- Several patterns -------------------------------------------------------------
+
+struct RegexSet::Compiled
+{
+    Program program;
+    Table table;
+    explicit Compiled(Program any) : program(std::move(any)), table(program)
+    {
+    }
+};
+
+RegexSet::RegexSet(std::span<const Regex> patterns)
+{
+    std::vector<const Program*> programs;
+    for (const Regex& pattern : patterns)
+    {
+        programs.push_back(&pattern.programs->forward);
+    }
+    compiled = std::make_unique<Compiled>(regex::anyOf(programs));
+    for (size_t byte = 0; byte < 256; ++byte)
+    {
+        for (size_t behind = 0; behind < regex::besideCount && !canStart[byte]; ++behind)
+        {
+            Table::State state = compiled->table.startState(static_cast<Beside>(behind));
+            canStart[byte] = compiled->table.next(state, static_cast<uint8_t>(byte)) != Table::dead;
+        }
+    }
+}
+RegexSet::~RegexSet() = default;
+RegexSet::RegexSet(RegexSet&&) noexcept = default;
+RegexSet& RegexSet::operator=(RegexSet&&) noexcept = default;
+
+std::optional<RegexSet::Match> RegexSet::matchAt(std::string_view text, size_t offset)
+{
+    Table& table = compiled->table;
+    std::optional<Match> found;
+    Table::State state =
+        table.startState(offset > 0 ? regex::besideOf(static_cast<uint8_t>(text[offset - 1])) : Beside::Nothing);
+    for (size_t at = offset; at <= text.size(); ++at)
+    {
+        state = at < text.size() ? table.next(state, static_cast<uint8_t>(text[at])) : table.nextAtEnd(state);
+        if (state & Table::matched)
+        {
+            found = {Table::patternOf(state), at};
+            state = Table::without(state);
+        }
+        if (state == Table::dead)
+        {
+            break;
+        }
+    }
+    return found;
+}
+
 std::string regexEscaped(std::string_view text)
 {
     std::string escaped;

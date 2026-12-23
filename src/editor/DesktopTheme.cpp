@@ -156,6 +156,16 @@ std::optional<Theme> readColorScheme(std::string_view kdeglobals)
                            {theme.background, theme.panel, theme.popup}, 4.0f);
     theme.caret = *text;
 
+    // Schemes have no colors for code: they're those of our own theme that's
+    // most like it, as far as they can be read on this background.
+    bool isDark = contrast(*background, {0, 0, 0, 1}) < contrast(*background, {1, 1, 1, 1});
+    const Theme own = isDark ? darkTheme() : lightTheme();
+    for (Color Theme::* part : {&Theme::comment, &Theme::keyword, &Theme::type, &Theme::function, &Theme::string,
+                               &Theme::escape, &Theme::number, &Theme::directive})
+    {
+        theme.*part = readable(own.*part, *text, {theme.background}, 4.5f);
+    }
+
     // KDE's selections are strong, with a text color of their own. Here the
     // text keeps its color, so they're toned down.
     Color selection = find(kdeglobals, "[Colors:Selection]", "BackgroundNormal").value_or(theme.accent);

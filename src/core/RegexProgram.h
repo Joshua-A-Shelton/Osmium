@@ -50,7 +50,7 @@ struct Instruction
         Split, // to `next`, or else `other`
         Mark,  // the place is where group `other` / 2 begins, or ends if it's odd
         Check,
-        Match, // the end
+        Match, // the end; in a set, of the pattern `other`
     };
     Kind kind = Kind::Match;
     uint8_t low = 0;
@@ -77,6 +77,10 @@ struct Programs
     size_t groups = 0;
     std::vector<std::string> groupNames; // of each group, from 1; empty: it has none
 };
+
+// One that matches any of these, right where it's started. If several do, the
+// first of them counts.
+Program anyOf(const std::vector<const Program*>& programs);
 
 // Fails with what's wrong with the pattern.
 Result<Programs> compile(std::string_view pattern, bool matchCase, bool wholeWords);

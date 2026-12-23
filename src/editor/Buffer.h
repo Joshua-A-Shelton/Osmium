@@ -69,8 +69,7 @@ struct CursorState
 class TextState;
 
 // Hears about every change to a text, as it's made: at `offset`, so many
-// bytes were replaced by so many others. (Edits are made through a TextState,
-// and so is watching.)
+// bytes were replaced by so many others. The text is already changed then.
 class TextWatcher
 {
 public:
@@ -183,6 +182,15 @@ public:
     // The same for text that hasn't been saved: an edit, but nobody's cursor
     // made it.
     void edit(std::vector<Replacement> changes);
+    // The watcher must be taken off before this goes.
+    void watch(TextWatcher& watcher)
+    {
+        watchers.push_back(&watcher);
+    }
+    void unwatch(TextWatcher& watcher)
+    {
+        std::erase(watchers, &watcher);
+    }
     // Names the current text: changes with every edit, and undo brings the
     // old one back.
     uint64_t version() const

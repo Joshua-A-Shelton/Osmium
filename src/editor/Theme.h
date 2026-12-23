@@ -8,6 +8,7 @@
 // drawing again is all a switch takes.
 
 #include "core/Json.h"
+#include "editor/Language.h"
 #include "render/Quad.h"
 
 #include <optional>
@@ -34,10 +35,21 @@ struct Theme
     render::Color accent;    // the active tab's mark, matched letters
     render::Color caret;
     render::Color error;
+    // Parts of a text (Language.h).
+    render::Color comment;
+    render::Color keyword;
+    render::Color type;
+    render::Color function;
+    render::Color string;
+    render::Color escape;
+    render::Color number;
+    render::Color directive;
     render::Color titleBar; // of a window with the keyboard's focus
     render::Color titleText;
     render::Color inactiveTitleBar; // of the others
     render::Color inactiveTitleText;
+
+    render::Color of(TextKind kind) const;
 };
 
 Theme darkTheme();

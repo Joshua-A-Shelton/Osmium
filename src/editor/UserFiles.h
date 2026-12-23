@@ -6,6 +6,7 @@
 //   settings.json   Settings.h
 //   keys.json       ui/Keymap.h
 //   themes/*.json   Theme.h
+//   languages/*.json  Languages.h
 //
 // A project's own settings go on top: .osmium/settings.json in its folder.
 //
@@ -17,6 +18,8 @@
 // They're small, and read on the main thread.
 
 #include "core/Error.h"
+#include "core/Json.h"
+#include "editor/Languages.h"
 #include "editor/Settings.h"
 #include "editor/Theme.h"
 #include "ui/Keymap.h"
@@ -28,6 +31,12 @@
 #include <vector>
 
 namespace osmium::editor {
+
+// A file's contents as JSON, in whatever encoding it is. Nothing if it can't
+// be read; that's added to the problems.
+std::optional<Json> readUserFile(const std::filesystem::path& path, std::vector<std::string>& problems);
+// Makes a file with these contents, and its folder, unless it's there already.
+Result<std::filesystem::path> makeUserFile(std::filesystem::path path, const std::string& contents);
 
 class UserFiles
 {
@@ -50,7 +59,16 @@ public:
         return currentKeymap;
     }
 
+    Languages& languages()
+    {
+        return knownLanguages;
+    }
+
     std::vector<std::string> loadKeys();
+    std::vector<std::string> loadLanguages()
+    {
+        return knownLanguages.load(languagesFolder());
+    }
     std::vector<std::string> loadSettings(); // and the theme they name
     // The folder that's open, or empty. Loads the settings again.
     std::vector<std::string> setProject(const std::filesystem::path& folder);
@@ -72,6 +90,7 @@ public:
         None,
         Keys,
         Settings, // or a theme
+        Languages,
     };
     Kind kindOf(const std::filesystem::path& path) const;
 
@@ -81,6 +100,8 @@ public:
     Result<std::filesystem::path> keysFile() const;
     Result<std::filesystem::path> settingsFile() const;
     Result<std::filesystem::path> themeFile() const;
+    // The language of a file with this name.
+    Result<std::filesystem::path> languageFile(const std::filesystem::path& file) const;
     Result<std::filesystem::path> projectSettingsFile() const; // a folder must be open
 
 private:
@@ -90,6 +111,7 @@ private:
     std::optional<Theme> knownTheme(std::string_view name) const;
     std::vector<std::string> loadTheme();
     std::filesystem::path projectSettingsPath() const;
+    std::filesystem::path languagesFolder() const;
     Result<std::filesystem::path> makeOwn(std::filesystem::path path, const std::string& contents) const;
 
     std::filesystem::path folder;
@@ -100,6 +122,7 @@ private:
     Theme currentTheme;
     std::string loadedTheme; // currentTheme's name
     ui::Keymap currentKeymap;
+    Languages knownLanguages;
     bool systemDark = true;
     std::optional<Theme> desktopTheme;
 };

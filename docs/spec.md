@@ -518,6 +518,41 @@ can mis-color a whole block; tree-sitter gives structure (folding,
 outline, selection) without a server, while lexers need no dependency,
 use less memory, and are trivial to write for the owner's language.
 
+**Lexers, decided and built (2026-12-23).**
+
+- **Rules are regular expressions in states**, run by our own engine
+  (§10.6): it takes all rules of a state at once, however many there are, and
+  says which one matched. The first rule that matches counts, so an order can
+  be relied on. A state may end at the line's end, or at a text that the rule
+  leading to it captured: that's enough for C++'s raw strings and C#'s strings
+  with code in them.
+- **One file per language**, `languages/<name>.json` in the configuration
+  folder, with the patterns for its files' names. C++, C# and JSON are built
+  in; a file with the same name takes the place of one, and the user's
+  patterns count first. `language.edit` (Ctrl+K Ctrl+L) opens the one for the
+  file in front, and first makes it: a copy of the built-in one, or for an
+  unknown kind of file a small example. It applies when saved in Osmium, and
+  mistakes are reported with their line. The format is explained at its top.
+  Comment marks and bracket pairs come with the editing helpers, the server
+  with M6 (§8.2 was written before this).
+- **Only the state each line starts in is kept**: 4 bytes a line. Lines are
+  read again whenever they're drawn. After an edit, states are found again
+  from there until one is what it was before: up to 256 KB at once, the rest
+  by a worker on a snapshot, 4 MB at a time. A line that isn't reached yet is
+  plain, or as it was.
+- **It guesses little**: what's certain has colors, and a name followed by
+  "(" is a function. Other names stay plain until the server knows them.
+- Themes have eight more colors: `comment`, `keyword`, `type`, `function`,
+  `string`, `escape`, `number`, `directive`. With the desktop's colors
+  (§10.5), which have none for code, it's those of the built-in theme, made
+  readable on that background.
+- Known limits: only the first 20,000 bytes of a line are looked at. LINQ's
+  words (`from`, `select`) aren't keywords in C#, as they're names too.
+
+Measured on Osmium's own sources: about 155 MB/s, so a file of 100 MB takes
+0.65 s on a worker; the lines in sight take 0.01 ms a frame; loading the
+languages takes 0.4 ms at startup.
+
 ## 9. Plugins
 
 ### 9.1 Requirements
@@ -1771,7 +1806,7 @@ workspaces), M5 (the editing helpers, column selection) and M6
 | M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests. **Decided (2026-12-21):** built **all at once**; an **`editor::Buffer`** in the GPU-free `osmium_document` library holds the text, cursors, undo log and saved state, and saves (the view draws it); the model holds **multiple cursors and selections from the start**; undo as in §7; **saving** writes a temporary file beside the original and renames it over, falling back to writing in place where a rename would break something (hard links, an owner or permissions that can't be kept, a folder that can't be written), a symlink's target is what's written (Vim's `backupcopy=auto` approach), and a **read-only file is refused** with an error (Save As still works); the **caret blinks** whenever the window has focus (a small, deliberate exception to idle CPU, §1); with **unsaved changes**, closing the file or quitting asks: save, discard or cancel (a system message box) (opening asked too, until tabs arrived in M3; saves write the text as it was when asked for, in order); a **kill signal** (SIGTERM, or Ctrl+C in the terminal) quits at once, without asking |
 | M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21). The fifth was **panes, tearable tabs and windows** (§10.5, built 2026-12-22). The **minimap** moved to M5 (2026-12-22) |
 | M4 | Workspace | File tree, file watcher, quick open, find and replace in file, find in files, `.gitignore`; recent files and workspaces; **session restore**, with unsaved changes; opening UTF-16 files; font and UI zoom |
-| M5 | Highlighting | Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
+| M5 | Highlighting | **First step built 2026-12-23: lexers and colors (§8.4).** Next the editing helpers, column selection, and the minimap. Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
 | M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C#; **notifications** for problems (§5.1), as servers are the first to need them |
 | M7 | Terminal | PTY, VT parser, terminal panel |
 | M8 | Tasks | Task definitions, CMake and dotnet presets, problem matchers |
@@ -1889,6 +1924,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Zoom: of everything, or only the files' text (also Ctrl+wheel); the same in all windows; remembered, but not in the settings | §10.2 | 2026-12-23 |
 | Encodings: files keep theirs, told only by the byte order mark; it can be changed; damaged UTF-16 is kept as it was | §7.1 | 2026-12-23 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
+| Lexers: regex rules in states; the state of each line kept, lines colored as they're shown; one file per language; few guesses | §8.4 | 2026-12-23 |
 
 ### 15.2 Open
 
@@ -1897,7 +1933,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | 1 | Rope details: leaf size, branching, summaries | §7 | Proposals in §7; measure in M2 (undo grouping decided 2026-12-21) |
 | 2 | Large files: relax the 1 GB budget or hybrid memory-mapped leaves | §7.2 | Load fully for now; decide before 1.0 |
 | 3 | Text shaping: own shaper vs HarfBuzz (rasterizing is decided: coverage, §10.4) | §10.4 | Own simple shaper first; revisit for ligatures or complex scripts |
-| 4 | Syntax highlighting: in-house lexers vs tree-sitter | §8.4 | Deferred; M5 starts with lexers |
+| 4 | Syntax highlighting: whether tree-sitter is wanted beside the lexers | §8.4 | Lexers built 2026-12-23; tree-sitter deferred |
 | 5 | Process model: LSP, DAP, plugins, shells as child processes | §6.1 | Proposal, not yet reviewed |
 | 8 | Position encoding: byte offsets, UTF-8 to LSP | §7.3 | Proposal, not yet reviewed |
 | 9 | Plugin IPC transport and message format | §9.4 | Proposal, not yet reviewed |

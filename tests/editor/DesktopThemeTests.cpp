@@ -30,6 +30,11 @@ void checkReadable(const Theme& t)
         INFO(colorText(behind));
         CHECK(contrast(t.text, behind) >= 4);
     }
+    for (Color part : {t.comment, t.keyword, t.type, t.function, t.string, t.escape, t.number, t.directive})
+    {
+        INFO(colorText(part));
+        CHECK(contrast(part, t.background) >= 4.5);
+    }
     for (Color behind : {t.background, t.panel, t.popup})
     {
         INFO(colorText(behind));

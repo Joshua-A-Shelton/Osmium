@@ -19,11 +19,14 @@
 
 #include "core/Error.h"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,8 +34,9 @@
 namespace osmium {
 
 namespace regex {
+struct Program;
 struct Programs;
-}
+} // namespace regex
 
 // A range of bytes, [start, end).
 struct RegexMatch
@@ -64,6 +68,7 @@ public:
 
 private:
     friend class RegexSearch;
+    friend class RegexSet;
     explicit Regex(std::shared_ptr<const regex::Programs> compiled) : programs(std::move(compiled))
     {
     }
@@ -99,6 +104,37 @@ public:
 private:
     struct Tables;
     std::unique_ptr<Tables> tables;
+};
+
+// Several patterns, to find out which of them matches at a place in a text:
+// all at once, however many there are. For one thread, as RegexSearch.
+class RegexSet
+{
+public:
+    static constexpr size_t mostPatterns = 2048;
+    explicit RegexSet(std::span<const Regex> patterns); // at least one
+    ~RegexSet();
+    RegexSet(RegexSet&&) noexcept;
+    RegexSet& operator=(RegexSet&&) noexcept;
+
+    struct Match
+    {
+        size_t pattern; // its number, from 0
+        size_t end;
+    };
+    // The first of the patterns that has a match beginning right at `offset`.
+    // It may be empty.
+    std::optional<Match> matchAt(std::string_view text, size_t offset);
+    // Whether none can, before this byte, wherever that is.
+    bool neverAt(uint8_t byte) const
+    {
+        return !canStart[byte];
+    }
+
+private:
+    struct Compiled;
+    std::unique_ptr<Compiled> compiled;
+    std::array<bool, 256> canStart{};
 };
 
 // A pattern that matches just this text.

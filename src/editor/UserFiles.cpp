@@ -26,8 +26,18 @@ bool isThere(const std::filesystem::path& path)
     return std::filesystem::exists(path, ignored);
 }
 
-// The file's contents, or nothing after noting why.
-std::optional<Json> readJson(const std::filesystem::path& path, std::vector<std::string>& problems)
+void addProblems(const std::filesystem::path& path, const std::vector<std::string>& found,
+                 std::vector<std::string>& problems)
+{
+    for (const std::string& problem : found)
+    {
+        problems.push_back(std::format("{}, {}", nameText(path), problem));
+    }
+}
+
+} // namespace
+
+std::optional<Json> readUserFile(const std::filesystem::path& path, std::vector<std::string>& problems)
 {
     Result<std::vector<std::byte>> bytes = readFile(path);
     if (!bytes)
@@ -46,16 +56,7 @@ std::optional<Json> readJson(const std::filesystem::path& path, std::vector<std:
     return std::move(*json);
 }
 
-void addProblems(const std::filesystem::path& path, const std::vector<std::string>& found,
-                 std::vector<std::string>& problems)
-{
-    for (const std::string& problem : found)
-    {
-        problems.push_back(std::format("{}, {}", nameText(path), problem));
-    }
-}
-
-Result<std::filesystem::path> makeIfMissing(std::filesystem::path path, const std::string& contents)
+Result<std::filesystem::path> makeUserFile(std::filesystem::path path, const std::string& contents)
 {
     if (!isThere(path))
     {
@@ -69,8 +70,6 @@ Result<std::filesystem::path> makeIfMissing(std::filesystem::path path, const st
     }
     return path;
 }
-
-} // namespace
 
 UserFiles::UserFiles(std::filesystem::path configFolder)
     : folder(std::move(configFolder)), currentTheme(darkTheme()), loadedTheme("dark"), currentKeymap(defaultKeymap())
@@ -86,7 +85,7 @@ std::vector<std::string> UserFiles::loadKeys()
         currentKeymap = defaultKeymap();
         return problems;
     }
-    if (std::optional<Json> json = readJson(path, problems))
+    if (std::optional<Json> json = readUserFile(path, problems))
     {
         currentKeymap = defaultKeymap();
         addProblems(path,
@@ -106,7 +105,7 @@ std::vector<std::string> UserFiles::loadSettings()
     {
         userSettings = {};
     }
-    else if (std::optional<Json> json = readJson(path, problems))
+    else if (std::optional<Json> json = readUserFile(path, problems))
     {
         userSettings = {};
         addProblems(path, readSettings(*json, userSettings), problems);
@@ -118,7 +117,7 @@ std::vector<std::string> UserFiles::loadSettings()
     {
         projectSettings.reset();
     }
-    else if (std::optional<Json> json = readJson(projectPath, problems))
+    else if (std::optional<Json> json = readUserFile(projectPath, problems))
     {
         projectSettings = std::move(json);
         isNew = true;
@@ -203,7 +202,7 @@ std::vector<std::string> UserFiles::loadTheme()
     {
         problems.push_back(std::format("There's no theme called \"{}\" in the themes folder", name));
     }
-    else if (std::optional<Json> json = readJson(themePath(name), problems))
+    else if (std::optional<Json> json = readUserFile(themePath(name), problems))
     {
         addProblems(themePath(name), readTheme(*json, currentTheme), problems);
         loadedTheme = name;
@@ -215,6 +214,11 @@ std::vector<std::string> UserFiles::loadTheme()
         currentTheme = *knownTheme(loadedTheme);
     }
     return problems;
+}
+
+std::filesystem::path UserFiles::languagesFolder() const
+{
+    return folder.empty() ? folder : folder / "languages";
 }
 
 UserFiles::Kind UserFiles::kindOf(const std::filesystem::path& path) const
@@ -233,6 +237,10 @@ UserFiles::Kind UserFiles::kindOf(const std::filesystem::path& path) const
     {
         return Kind::Keys;
     }
+    if (std::filesystem::equivalent(path.parent_path(), languagesFolder(), ignored))
+    {
+        return Kind::Languages;
+    }
     bool isSettings = std::filesystem::equivalent(path, folder / "settings.json", ignored) ||
                       std::filesystem::equivalent(path.parent_path(), folder / "themes", ignored);
     // The theme in use may itself be a symlink to somewhere else.
@@ -247,12 +255,12 @@ Result<std::filesystem::path> UserFiles::makeOwn(std::filesystem::path path, con
     {
         return fail(ErrorCode::FileSystem, "there's no home folder to keep it in");
     }
-    return makeIfMissing(std::move(path), contents);
+    return makeUserFile(std::move(path), contents);
 }
 
 Result<std::filesystem::path> UserFiles::projectSettingsFile() const
 {
-    return makeIfMissing(projectSettingsPath(), newSettingsFile(SettingsOf::Project));
+    return makeUserFile(projectSettingsPath(), newSettingsFile(SettingsOf::Project));
 }
 
 Result<std::filesystem::path> UserFiles::keysFile() const
@@ -263,6 +271,15 @@ Result<std::filesystem::path> UserFiles::keysFile() const
 Result<std::filesystem::path> UserFiles::settingsFile() const
 {
     return makeOwn(folder / "settings.json", newSettingsFile());
+}
+
+Result<std::filesystem::path> UserFiles::languageFile(const std::filesystem::path& file) const
+{
+    if (folder.empty())
+    {
+        return fail(ErrorCode::FileSystem, "there's no home folder to keep it in");
+    }
+    return knownLanguages.fileFor(file, languagesFolder());
 }
 
 Result<std::filesystem::path> UserFiles::themeFile() const

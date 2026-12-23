@@ -10,6 +10,7 @@
 #include "core/Error.h"
 #include "editor/Commands.h"
 #include "editor/Finder.h"
+#include "editor/Highlighter.h"
 #include "editor/TextPainter.h"
 #include "editor/TextState.h"
 #include "editor/Theme.h"
@@ -18,6 +19,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace osmium::editor {
 
@@ -38,7 +40,8 @@ public:
 
     void setStyle(const TextViewStyle& style);
     // What to show (not owned; null for none), scrolled to where it was left.
-    void setTextState(TextState* state);
+    // `fileHighlighter` colors it, and goes with it.
+    void setTextState(TextState* state, Highlighter* fileHighlighter);
     // Whose matches to mark in the text (not owned; null for none).
     void setFinder(const Finder* paneFinder)
     {
@@ -166,6 +169,7 @@ private:
     const Theme& theme;
     TextViewStyle style;
     TextState* state = nullptr;
+    Highlighter* highlighter = nullptr;
     const Finder* finder = nullptr;
     std::function<void()> onChanged;
     std::function<void()> onFocused;
@@ -175,7 +179,10 @@ private:
     TextRange dragOrigin; // the word or line the drag started on
     bool caretVisible = true;
     std::string message;
-    std::string lineText; // reused for each visible line
+    // Reused for each visible line.
+    std::string lineText;
+    std::vector<Lexer::Token> tokens;
+    std::vector<TextPainter::ColorSpan> lineColors;
 };
 
 } // namespace osmium::editor

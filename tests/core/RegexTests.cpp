@@ -222,3 +222,40 @@ TEST_CASE("regex: escaping")
     std::string_view all = "a.b*c?(d)[e]{2}|^$+\\ é-";
     CHECK(find(regexEscaped(all), all) == "0-" + std::to_string(all.size()));
 }
+
+namespace {
+
+std::string matchAt(std::vector<std::string> patterns, std::string_view text, size_t offset)
+{
+    std::vector<Regex> compiled;
+    for (const std::string& pattern : patterns)
+    {
+        compiled.push_back(*Regex::compile(pattern, {}));
+    }
+    std::optional<RegexSet::Match> match = RegexSet(compiled).matchAt(text, offset);
+    return match ? std::to_string(match->pattern) + " to " + std::to_string(match->end) : "";
+}
+
+} // namespace
+
+TEST_CASE("regex: which of several matches at a place")
+{
+    CHECK(matchAt({"b", "a", "ab"}, "ab", 0) == "1 to 1"); // the first of them, not the longest
+    CHECK(matchAt({"b", "ab", "a"}, "ab", 0) == "1 to 2");
+    CHECK(matchAt({"b", "ab", "a"}, "xab", 0) == "");
+    CHECK(matchAt({"b", "ab", "a"}, "xab", 2) == "0 to 3");
+    CHECK(matchAt({"\\bb", "\\w"}, "ab", 1) == "1 to 2"); // it sees what's before
+    CHECK(matchAt({"abc", "a+"}, "aab", 0) == "1 to 2");
+    CHECK(matchAt({"x", "$"}, "ab", 2) == "1 to 2");
+    CHECK(matchAt({"(a|b)+?c", ".*"}, "abbcc", 0) == "0 to 4");
+    std::vector<std::string> many(RegexSet::mostPatterns - 1, "x");
+    many.push_back("a");
+    CHECK(matchAt(many, "a", 0) == "2047 to 1");
+
+    std::vector<Regex> two = {*Regex::compile("\\d+", {}), *Regex::compile("\\bé", {})};
+    RegexSet set(two);
+    CHECK(set.neverAt('a'));
+    CHECK(set.neverAt(0xA9));
+    CHECK(!set.neverAt('7'));
+    CHECK(!set.neverAt(0xC3));
+}

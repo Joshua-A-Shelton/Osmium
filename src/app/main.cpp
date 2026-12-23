@@ -23,6 +23,7 @@
 #include "editor/FolderReplace.h"
 #include "editor/FolderSearch.h"
 #include "editor/Fonts.h"
+#include "editor/Highlighting.h"
 #include "editor/PanelWidgets.h"
 #include "editor/QuickOpen.h"
 #include "editor/RecentFolders.h"
@@ -143,7 +144,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     readColors();
     userFiles.setDesktopTheme(editor::readColorScheme(colorScheme));
     std::vector<std::string> startProblems = userFiles.setSystemDark(platform::systemPrefersDark());
-    for (auto load : {&editor::UserFiles::loadSettings, &editor::UserFiles::loadKeys})
+    for (auto load : {&editor::UserFiles::loadSettings, &editor::UserFiles::loadKeys, &editor::UserFiles::loadLanguages})
     {
         std::ranges::move((userFiles.*load)(), std::back_inserter(startProblems));
     }
@@ -197,11 +198,16 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::function<void()> fileInFront;
     std::function<void()> searchOpenFiles = [] {};
     std::function<void()> openFilesChanged = [] {};
-    auto refreshWindows = [&] {
+    std::function<void()> updateColors = [] {};
+    auto refreshShown = [&] {
+        updateColors();
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
             window->refresh();
         }
+    };
+    auto refreshWindows = [&] {
+        refreshShown();
         searchOpenFiles(); // they may have been edited
         openFilesChanged();
     };
@@ -245,6 +251,9 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         },
         userFiles.settings().tabWidth);
     editor::FileSession& session = workspace.files();
+    editor::Highlighting highlighting({.runInBackground = runInBackground, .changed = refreshShown}, session,
+                                      userFiles.languages());
+    updateColors = [&] { highlighting.update(); };
     tellProblem = [&](const std::string& message) { session.showMessage(message, true); };
     openFilesChanged = [&] {
         backup.update(session.files(), Clock::now());
@@ -733,6 +742,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         case editor::UserFiles::Kind::Keys:
             report(userFiles.loadKeys());
             break;
+        case editor::UserFiles::Kind::Languages:
+            report(userFiles.loadLanguages());
+            refreshShown();
+            break;
         case editor::UserFiles::Kind::Settings:
         {
             std::vector<std::string> problems = userFiles.loadSettings();
@@ -944,6 +957,12 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
              edit(userFiles.projectSettingsFile());
          }},
         {"theme.edit", [&](AppWindow&) { edit(userFiles.themeFile()); }},
+        {"language.edit",
+         [&](AppWindow&) {
+             std::filesystem::path file = currentFile();
+             file.empty() ? session.showMessage("Open a file in the language first", true)
+                          : edit(userFiles.languageFile(file));
+         }},
         {"window.close",
          [&](AppWindow& from) { from.isMain() ? quit() : workspace.closeWindow(from.number()); }},
     };

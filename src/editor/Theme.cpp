@@ -31,6 +31,14 @@ constexpr ThemeColor colorList[] = {
     {"accent", &Theme::accent, "the active tab's mark, matched letters"},
     {"caret", &Theme::caret, "the caret"},
     {"error", &Theme::error, "error messages"},
+    {"comment", &Theme::comment, "comments, in a file"},
+    {"keyword", &Theme::keyword, "words of the language"},
+    {"type", &Theme::type, "its own types"},
+    {"function", &Theme::function, "functions"},
+    {"string", &Theme::string, "text in quotes"},
+    {"escape", &Theme::escape, "\\n and the like in it"},
+    {"number", &Theme::number, "numbers"},
+    {"directive", &Theme::directive, "#include and the like"},
     {"titleBar", &Theme::titleBar, "the title bar"},
     {"titleText", &Theme::titleText, "the menu and title in it"},
     {"inactiveTitleBar", &Theme::inactiveTitleBar, "the same, while another window is in use"},
@@ -56,6 +64,14 @@ Theme darkTheme()
         .accent = hex(0x7AA2F7),
         .caret = hex(0xE8EAF0),
         .error = hex(0xF06A6A),
+        .comment = hex(0x8A90A8),
+        .keyword = hex(0xBB9AF7),
+        .type = hex(0x4FC1C9),
+        .function = hex(0x82AAFF),
+        .string = hex(0x9ECE6A),
+        .escape = hex(0xE0AF68),
+        .number = hex(0xF5976C),
+        .directive = hex(0xE288B8),
         .titleBar = hex(0x16171C),
         .titleText = hex(0xD8DAE0),
         .inactiveTitleBar = hex(0x16171C),
@@ -80,11 +96,36 @@ Theme lightTheme()
         .accent = hex(0x2459C4),
         .caret = hex(0x16171C),
         .error = hex(0xB42323),
+        .comment = hex(0x5F6678),
+        .keyword = hex(0x7A35B8),
+        .type = hex(0x0B6E78),
+        .function = hex(0x1F57B8),
+        .string = hex(0x37701B),
+        .escape = hex(0x8F5A00),
+        .number = hex(0xA8470C),
+        .directive = hex(0xA32F72),
         .titleBar = hex(0xE8E9EE),
         .titleText = hex(0x24262E),
         .inactiveTitleBar = hex(0xE8E9EE),
         .inactiveTitleText = hex(0x565A6B),
     };
+}
+
+render::Color Theme::of(TextKind kind) const
+{
+    switch (kind)
+    {
+    case TextKind::Plain: return text;
+    case TextKind::Comment: return comment;
+    case TextKind::Keyword: return keyword;
+    case TextKind::Type: return type;
+    case TextKind::Function: return function;
+    case TextKind::String: return string;
+    case TextKind::Escape: return escape;
+    case TextKind::Number: return number;
+    case TextKind::Directive: return directive;
+    }
+    return text;
 }
 
 std::optional<Theme> builtInTheme(std::string_view name)

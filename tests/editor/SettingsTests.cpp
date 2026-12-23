@@ -204,6 +204,13 @@ TEST_CASE("theme: the built-in ones are readable")
         CHECK(contrast(t.accent, t.popup) >= 4.5);
         CHECK(contrast(t.accent, t.selection) >= 4);
         CHECK(contrast(t.error, t.panel) >= 4.5);
+        for (auto part : {t.comment, t.keyword, t.type, t.function, t.string, t.escape, t.number, t.directive})
+        {
+            INFO(colorText(part));
+            CHECK(contrast(part, t.background) >= 4.5);
+            CHECK(contrast(part, t.selection) >= 3);
+            CHECK(contrast(part, t.match) >= 3);
+        }
         CHECK(contrast(t.titleText, t.titleBar) >= 7);
         CHECK(contrast(t.inactiveTitleText, t.inactiveTitleBar) >= 4);
     }

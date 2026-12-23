@@ -32,6 +32,7 @@
 #include "ui/Keymap.h"
 #include "ui/Tree.h"
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -229,9 +230,9 @@ private:
     bool roundCorners = false; // drawn by us, that is
     bool hidden = false; // on another desktop, for example
     bool invisible = false; // while its tab is over another window
-    // Each file it shows, and which version of its text. An edit in another
-    // window can change them.
-    std::vector<std::pair<uint64_t, uint64_t>> shownVersions;
+    // Each file it shows, and which version of its text and its colors. An
+    // edit in another window can change them.
+    std::vector<std::array<uint64_t, 3>> shownVersions;
 
     float zoomNotches = 0; // of the wheel, that aren't a whole step yet
 

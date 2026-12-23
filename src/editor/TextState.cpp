@@ -430,12 +430,12 @@ void TextState::replaceAll(std::span<const TextRange> ranges, const buffer::Repl
 
 void TextState::watch(TextWatcher& watcher)
 {
-    target.watchers.push_back(&watcher);
+    target.watch(watcher);
 }
 
 void TextState::unwatch(TextWatcher& watcher)
 {
-    std::erase(target.watchers, &watcher);
+    target.unwatch(watcher);
 }
 
 void TextState::shift(size_t offset, std::string_view removed, std::string_view inserted, bool rewritten)

@@ -14,6 +14,7 @@
 #include "text/Typeface.h"
 
 #include <cstddef>
+#include <span>
 #include <string_view>
 
 namespace osmium::editor {
@@ -57,12 +58,27 @@ public:
     // every window must be drawn anew.
     void sizesChanged();
 
+    // Up to this byte of a text, from the one before, it has this color.
+    struct ColorSpan
+    {
+        size_t end;
+        render::Color color;
+    };
+
     // Draws one line of text (UTF-8, tabs expanded, with Spacing::Natural
     // to four spaces) with its first column at x, skipping what lies outside [left, right). x is a double because
     // a long line scrolled sideways starts millions of pixels to the left.
     Result<void> drawLine(render::DrawList& list, std::string_view text, const LineMetrics& metrics,
                           size_t tabWidth, double x, float baseline, float left, float right, render::Color color,
-                          uint16_t clip);
+                          uint16_t clip)
+    {
+        ColorSpan all = {text.size(), color};
+        return drawLine(list, text, metrics, tabWidth, x, baseline, left, right, std::span(&all, 1), clip);
+    }
+    // The spans must reach the text's end.
+    Result<void> drawLine(render::DrawList& list, std::string_view text, const LineMetrics& metrics,
+                          size_t tabWidth, double x, float baseline, float left, float right,
+                          std::span<const ColorSpan> colors, uint16_t clip);
 
     // Queues the glyph images made since the last call for upload. Once
     // per frame, after everything is drawn.

@@ -950,6 +950,39 @@ bool holds(Check check, Beside before, Beside after)
     return false;
 }
 
+Program anyOf(const std::vector<const Program*>& programs)
+{
+    Program any;
+    std::vector<uint32_t> starts;
+    for (uint32_t i = 0; i < programs.size(); ++i)
+    {
+        uint32_t first = static_cast<uint32_t>(any.code.size());
+        starts.push_back(first + programs[i]->start);
+        for (Instruction instruction : programs[i]->code)
+        {
+            instruction.next += first;
+            if (instruction.kind == Instruction::Kind::Split)
+            {
+                instruction.other += first;
+            }
+            else if (instruction.kind == Instruction::Kind::Match)
+            {
+                instruction.other = i;
+            }
+            any.code.push_back(instruction);
+        }
+    }
+    uint32_t start = starts.back();
+    for (size_t i = starts.size() - 1; i-- > 0;)
+    {
+        any.code.push_back({.kind = Instruction::Kind::Split, .next = starts[i], .other = start});
+        start = static_cast<uint32_t>(any.code.size() - 1);
+    }
+    any.start = start;
+    any.searchStart = start;
+    return any;
+}
+
 Result<Programs> compile(std::string_view pattern, bool matchCase, bool wholeWords)
 {
     Parser parser(pattern, matchCase);

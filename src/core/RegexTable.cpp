@@ -8,7 +8,7 @@ namespace osmium::regex {
 
 namespace {
 
-constexpr size_t mostMemory = 2 * 1024 * 1024; // bytes, about
+constexpr size_t mostMemory = 2 * 1024 * 1024; // bytes, about; less than 2^20 cells
 
 uint64_t hashOf(std::span<const uint32_t> list, Beside behind)
 {
@@ -146,6 +146,7 @@ Table::State Table::work(State state, uint32_t byte)
     }
     list.clear();
     bool isMatch = false;
+    uint32_t pattern = 0;
     for (uint32_t i = 0; i < row.size && !(isMatch && !program.isBackward); ++i)
     {
         stack.assign(1, lists[row.start + i]);
@@ -161,6 +162,7 @@ Table::State Table::work(State state, uint32_t byte)
             if (instruction.kind == Kind::Match)
             {
                 isMatch = true;
+                pattern = instruction.other;
                 if (!program.isBackward)
                 {
                     break; // the pattern prefers this to all that's left
@@ -189,7 +191,7 @@ Table::State Table::work(State state, uint32_t byte)
     }
     size_t cell = state + (byte == atEnd ? classes : classOf[byte]);
     uint32_t clearsBefore = clears;
-    State result = stateFor(byte == atEnd ? Beside::Other : besides[static_cast<size_t>(ahead)]) | (isMatch ? matched : 0);
+    State result = stateFor(byte == atEnd ? Beside::Other : besides[static_cast<size_t>(ahead)]) | (isMatch ? matched | pattern << patternShift : 0);
     if (clears == clearsBefore) // else that cell is gone
     {
         cells[cell] = result;

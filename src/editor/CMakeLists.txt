@@ -5,11 +5,12 @@
 # (spec §12.3) without linking the renderer:
 #   osmium_document: documents, editing them (Buffer), opening and saving
 #                    them (FileSession), the windows, panes and tabs
-#                    they're in (Workspace), settings, themes, the commands and what
-#                    the palette, quick open and menus list, and how text is laid out
+#                    they're in (Workspace), settings, themes, languages and
+#                    their colors, the commands and what the palette, quick open and menus list, and how text is laid out
 #                    in columns.
 #   osmium_editor:   the views that draw them.
 add_library(osmium_document STATIC
+    BuiltInLanguages.cpp
     Buffer.h
     Buffer.cpp
     Commands.h
@@ -28,6 +29,16 @@ add_library(osmium_document STATIC
     FolderReplace.cpp
     FolderSearch.h
     FolderSearch.cpp
+    Highlighter.h
+    Highlighter.cpp
+    Highlighting.h
+    Highlighting.cpp
+    Language.h
+    Language.cpp
+    Languages.h
+    Languages.cpp
+    Lexer.h
+    Lexer.cpp
     Menu.h
     Menu.cpp
     PaletteList.h

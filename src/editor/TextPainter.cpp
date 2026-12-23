@@ -67,14 +67,22 @@ void TextPainter::sizesChanged()
 
 Result<void> TextPainter::drawLine(render::DrawList& list, std::string_view text, const LineMetrics& m,
                                    size_t tabWidth, double x, float baseline, float left, float right,
-                                   render::Color color, uint16_t clip)
+                                   std::span<const ColorSpan> colors, uint16_t clip)
 {
+    auto colorAt = [&](size_t offset) { // called with ever larger ones
+        while (offset >= colors.front().end && colors.size() > 1)
+        {
+            colors = colors.subspan(1);
+        }
+        return colors.front().color;
+    };
     if (spacing == Spacing::Natural)
     {
         const text::Typeface& typeface = glyphs.typeface();
         double pen = x;
         for (size_t offset = 0; offset < text.size() && pen < right;)
         {
+            render::Color color = colorAt(offset);
             char32_t c = decodeUtf8(text, offset);
             float width = typeface.advance(c) * m.pixelSize;
             if (c != U'\t' && pen + width + m.advance >= left)
@@ -94,6 +102,7 @@ Result<void> TextPainter::drawLine(render::DrawList& list, std::string_view text
     while (offset < text.size())
     {
         // Placed by the same rule loading measured the widest line with.
+        size_t start = offset;
         LineCharacter placed = nextCharacter(text, offset, column, tabWidth);
         column += placed.width;
         if (placed.character == U'\t' || placed.width == 0)
@@ -109,7 +118,7 @@ Result<void> TextPainter::drawLine(render::DrawList& list, std::string_view text
         {
             continue; // off to the left (with room for overhangs)
         }
-        if (Result<void> drawn = drawCharacter(list, placed.character, m, pen, baseline, color, clip); !drawn)
+        if (Result<void> drawn = drawCharacter(list, placed.character, m, pen, baseline, colorAt(start), clip); !drawn)
         {
             return drawn;
         }

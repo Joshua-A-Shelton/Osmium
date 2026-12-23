@@ -36,14 +36,14 @@ public:
         view.setFinder(finder.get());
     }
 
-    void showText(TextState* state, PanelWidgets& panels) // or its message, for null
+    void showText(FileView* file, PanelWidgets& panels) // or its message, for null
     {
         letGoOfPanel(panels);
         if (keptView)
         {
             add(std::move(keptView));
         }
-        setText(state);
+        setText(file);
         findBox.sync();
         finder->update();
     }
@@ -87,13 +87,14 @@ public:
     TextView& view;
 
 private:
-    void setText(TextState* state)
+    void setText(FileView* file)
     {
+        TextState* state = file ? &file->state : nullptr;
         if (state != finder->textState())
         {
             findBox.leaveFields(); // another file is there to be typed in
         }
-        view.setTextState(state);
+        view.setTextState(state, file ? &file->file.highlighter : nullptr);
         finder->setTextState(state);
     }
     void letGoOfPanel(PanelWidgets& panels)
@@ -346,7 +347,7 @@ void PaneArea::sync()
         }
         else
         {
-            paneView->showText(active ? &active->view()->state : nullptr, panels);
+            paneView->showText(active ? active->view() : nullptr, panels);
         }
     }
 }

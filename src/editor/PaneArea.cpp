@@ -413,6 +413,11 @@ TextField* PaneArea::focusedField() const
     return panel ? panels.widget(*panel).openField() : paneView.findBox.focusedField();
 }
 
+std::string PaneArea::findProblem() const
+{
+    return focusedPaneView().findBox.problem();
+}
+
 // The finder of that pane has something new.
 void PaneArea::finderChanged(uint64_t pane, bool moved)
 {

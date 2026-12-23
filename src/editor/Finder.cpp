@@ -1,5 +1,7 @@
 #include "editor/Finder.h"
 
+#include "core/Error.h"
+
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -244,7 +246,11 @@ void Finder::run(Step step)
     }
     if (found.empty())
     {
-        if (!settings.query.text.empty())
+        if (std::string problem = buffer::QueryCheck().problem(settings.query); !problem.empty())
+        {
+            host.tell(sentence(std::move(problem)));
+        }
+        else if (!settings.query.text.empty())
         {
             host.tell(std::format("'{}' isn't here", settings.query.text));
         }
@@ -276,9 +282,9 @@ void Finder::run(Step step)
         if (at)
         {
             const TextRange match = found[*at];
-            state->replaceAll({&match, 1}, settings.replacement);
-            size_t end = match.start + settings.replacement.size();
-            state->setCursor(end, false); // so that the next one is after it
+            size_t after = state->buffer().text().size() - match.end;
+            state->replaceAll({&match, 1}, buffer::Replacer(settings.query, settings.replacement));
+            state->setCursor(state->buffer().text().size() - after, false); // so that the next one is after it
         }
         steps.push_front(Step::Next);
         host.moved();
@@ -287,7 +293,7 @@ void Finder::run(Step step)
     {
         std::vector<TextRange> all = std::exchange(found, {});
         bool wasCut = cut;
-        state->replaceAll(all, settings.replacement);
+        state->replaceAll(all, buffer::Replacer(settings.query, settings.replacement));
         host.moved();
         host.tell(wasCut ? std::format("Replaced the first {}. There are more", all.size())
                          : std::format("Replaced {}", all.size()));

@@ -111,6 +111,7 @@ private:
     ui::Rect rowsRect;
     double scrollRow = 0; // the one at the top
     std::optional<size_t> hover;
+    mutable buffer::QueryCheck check;
 };
 
 } // namespace osmium::editor

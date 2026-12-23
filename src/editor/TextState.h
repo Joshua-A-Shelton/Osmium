@@ -102,9 +102,9 @@ public:
     void deleteWordBackward();
     void deleteWordForward();
     void deleteSelections(); // for cut
-    // Replaces all of these ranges, which are in order and apart. The cursors
-    // stay where they are in the text.
-    void replaceAll(std::span<const TextRange> ranges, std::string_view text);
+    // Replaces all of these ranges, which are in order and apart, as the
+    // replacer has it. The cursors stay where they are in the text.
+    void replaceAll(std::span<const TextRange> ranges, const buffer::Replacer& replacer);
     // The selected text, one selection per line, for copying ("" if
     // nothing is selected).
     std::string selectedText() const;

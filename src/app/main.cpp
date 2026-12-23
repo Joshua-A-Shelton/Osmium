@@ -72,6 +72,8 @@ using app::AppWindow;
 // With less than this to go, the loop sleeps until the exact time instead of
 // waiting for events, which can end a little late.
 constexpr std::chrono::milliseconds exactSleep{3};
+// A match that was found is looked for again: this far beyond its line, bytes.
+constexpr size_t longestMatch = 64 * 1024;
 // How long after a change the folder's session is written, for the case that
 // Osmium doesn't end as it should.
 constexpr std::chrono::seconds sessionDelay{5};
@@ -579,8 +581,9 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             size_t start = text.lineStart(line);
             const std::atomic<bool> never = false;
             std::vector<buffer::TextRange> matches =
-                buffer::findAll(text, query, {start, text.lineEnd(line)}, never, 1).matches;
-            matches.empty() ? state.setCursor(start, false) : state.setSelection(matches[0].start, matches[0].end);
+                buffer::findAll(text, query, {start, text.lineEnd(line) + longestMatch}, never, 1).matches;
+            bool isThere = !matches.empty() && matches[0].start <= text.lineEnd(line);
+            !isThere ? state.setCursor(start, false) : state.setSelection(matches[0].start, matches[0].end);
             state.reveal = true;
             changed();
         });
@@ -887,6 +890,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {"search.run", inSearch("search.run")},
         {"search.matchCase", inSearch("search.matchCase")},
         {"search.wholeWords", inSearch("search.wholeWords")},
+        {"search.regex", inSearch("search.regex")},
         {"search.toggleReplace", inSearch("search.toggleReplace")},
         {"search.replaceAll", inSearch("search.replaceAll")},
         {"search.otherField", inSearch("search.otherField")},

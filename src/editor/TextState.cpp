@@ -420,9 +420,12 @@ size_t samePlace(std::string_view from, size_t position, std::string_view to)
 
 } // namespace
 
-void TextState::replaceAll(std::span<const TextRange> ranges, std::string_view text)
+void TextState::replaceAll(std::span<const TextRange> ranges, const buffer::Replacer& replacer)
 {
-    target.replaceAll(*this, ranges, target.normalizeLineBreaks(text));
+    const buffer::Rope before = target.text(); // it's all made from that
+    target.replaceAll(*this, ranges, [&](size_t index) {
+        return std::string(target.normalizeLineBreaks(replacer.textFor(before, ranges[index])));
+    });
 }
 
 void TextState::watch(TextWatcher& watcher)

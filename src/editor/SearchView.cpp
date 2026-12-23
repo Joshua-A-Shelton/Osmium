@@ -74,7 +74,7 @@ void SearchView::open(bool withReplacement, const std::optional<std::string>& te
     replaces = replaces || withReplacement;
     if (text)
     {
-        queryField->setText(*text);
+        queryField->setText(search.query().isRegex ? regexEscaped(*text) : *text);
     }
     search.listAgain(); // there may be new files since the last time
     fieldChanged();
@@ -118,10 +118,12 @@ bool SearchView::runCommand(std::string_view name)
         search.listAgain();
         search.start();
     }
-    else if (name == "search.matchCase" || name == "search.wholeWords")
+    else if (name == "search.matchCase" || name == "search.wholeWords" || name == "search.regex")
     {
         buffer::SearchQuery query = search.query();
-        bool& option = name == "search.matchCase" ? query.matchCase : query.wholeWords;
+        bool& option = name == "search.matchCase"    ? query.matchCase
+                       : name == "search.wholeWords" ? query.wholeWords
+                                                     : query.isRegex;
         option = !option;
         setQuery(query);
     }
@@ -289,6 +291,7 @@ void SearchView::layout()
     };
     addButton("search.matchCase", "Aa", search.query().matchCase);
     addButton("search.wholeWords", "Word", search.query().wholeWords);
+    addButton("search.regex", ".*", search.query().isRegex);
     if (replaces)
     {
         addButton("search.replaceAll", "Replace All", false);
@@ -417,6 +420,10 @@ std::string SearchView::summary() const
     {
         return "";
     }
+    if (const std::string& problem = check.problem(search.query()); !problem.empty())
+    {
+        return sentence(problem);
+    }
     const FolderSearch::Results& results = search.results();
     if (!search.isReady() && (results.found.empty() || results.query != search.query()))
     {
@@ -497,11 +504,11 @@ Result<void> SearchView::drawRow(render::DrawList& list, size_t index, uint16_t 
         }
         x = *end;
     }
-    for (uint64_t match : row.file->matchesOf(*row.line))
+    for (const TextRange& match : row.file->matchesOf(*row.line))
     {
-        size_t start = match - line.offset;
-        size_t matchEnd = start + search.results().query.text.size();
-        if (matchEnd > text.size())
+        size_t start = match.start - line.offset;
+        size_t matchEnd = std::min(match.end - line.offset, text.size()); // it may go on in the next line
+        if (start > text.size())
         {
             break; // in the part that isn't shown
         }
@@ -511,6 +518,7 @@ Result<void> SearchView::drawRow(render::DrawList& list, size_t index, uint16_t 
         {
             break;
         }
+        x1 = std::max(x1, x0 + std::round(2.0f * displayScale())); // it may be empty
         list.addRect(x0, area.y, x1 - x0, area.height, theme.match, 0, clip);
     }
     return finish(drawText(text, x, theme.text));

@@ -249,3 +249,45 @@ TEST_CASE("finder: replacing very many")
     f.state.redo();
     CHECK(f.text() == expected);
 }
+
+TEST_CASE("finder: a pattern, and replacing with what its groups matched")
+{
+    Fixture f("ab=1, cd=22\nef=3");
+    f.finder->setShown(true);
+    f.settings.query.isRegex = true;
+    f.settings.replacement = "$2:$1";
+    f.type("(\\w+)=(\\d+)");
+    f.runAll();
+    CHECK(f.show() == "0* 6 12");
+    f.step(Step::Replace);
+    CHECK(f.text() == "1:ab, cd=22\nef=3");
+    CHECK(f.show() == "6* 12");
+    f.step(Step::ReplaceAll);
+    CHECK(f.text() == "1:ab, 22:cd\n3:ef");
+    f.state.undo();
+    CHECK(f.text() == "1:ab, cd=22\nef=3");
+
+    // Places without any text.
+    f.settings.replacement = "- ";
+    f.type("^");
+    f.runAll();
+    f.state.setCursor(0, false);
+    CHECK(f.show() == "0* 12"); // it's there already
+    f.step(Step::Replace);
+    CHECK(f.text() == "- 1:ab, cd=22\nef=3");
+    CHECK(f.show() == "0 14*");
+    f.settings.replacement = ";\\n";
+    f.type("$");
+    f.step(Step::ReplaceAll);
+    CHECK(f.text() == "- 1:ab, cd=22;\n\nef=3;\n");
+}
+
+TEST_CASE("finder: a pattern that isn't valid finds nothing, and it says why")
+{
+    Fixture f("a(b");
+    f.settings.query.isRegex = true;
+    f.settings.query.text = "a(";
+    f.step(Step::Next);
+    CHECK(f.told == "A ( isn't closed");
+    CHECK(f.text() == "a(b");
+}

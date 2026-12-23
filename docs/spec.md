@@ -1503,7 +1503,7 @@ How that's built:
   together with what's between them, as each replacement takes some time.
 - `Finder` finds and replaces, `FindBox` is the box, and `buffer/TextSearch`
   searches, for find in files too.
-- Still to come: our own regex engine.
+- Patterns: see "Regular expressions" below.
 
 #### Find and replace in files
 
@@ -1539,7 +1539,7 @@ How that's built:
   come in the file tree's order.
 - **Open files are searched as they are in the editor**, and again after each
   edit, only that one. Other changes on disk show up with the next search.
-- Each match keeps its place in the file and nothing more. Before replacing,
+- Each match keeps where it begins and ends, nothing more. Before replacing,
   the file is read again: if any of its matches isn't there any more, it's
   left alone. To take it back there's a hash of the new text, the places, and
   what was there.
@@ -1548,6 +1548,45 @@ How that's built:
 - Measured (2026-12-22, on 24 threads): Osmium's 228 files take 2 ms, 35,000
   files 43 ms once the system has them in memory (500 ms before), and 208,000
   files 0.4 to 2 s. The main thread was never busy for more than 3 ms.
+
+#### Regular expressions
+
+**Decided and built (2026-12-23).** Alt+X or the `.*` button switches them on,
+in the find box and in the Search panel.
+
+- **Decided: a table of states, made as it goes** (a lazy DFA, as in RE2). The
+  pattern becomes a program that matches the text's UTF-8 bytes. All places
+  in it that could be reached by now are one state, and which state follows
+  for which byte is worked out once, when the text first needs it. A second
+  table, for the program backwards, finds where a match begins.
+- Each table takes up to about 2 MB, then it starts over. A pattern can
+  become at most 50,000 instructions.
+- **Decided: no lookaround**, and no back references: both have a message.
+  The syntax is Perl's otherwise, as far as `core/Regex.h` lists it.
+- **Decided: a match only spans lines if the pattern says so**, with `\n` (or
+  `\r`, or `(?s)`). `\n` also matches "\r\n", and `$` is before that.
+- **Decided: `$1` in the replacement**, also `${1}`, `${name}`, `$0` and `$$`,
+  with `\n`, `\t` and `\\`. A group the pattern doesn't have stays as it's
+  written. Groups are only looked for when replacing, by a slower matcher
+  that goes through the match once more.
+- `\w` and `\b` go by the same rule as whole words: nearly everything beyond
+  ASCII is a letter. `\b` even takes the no-break space for one.
+- A match may be empty, such as `^`. It's marked by a thin line.
+- An invalid pattern finds nothing: the box says "Not valid" and the status
+  line why; the panel says it above its results.
+- `core/Regex` is the engine, `RegexProgram` reads the pattern and
+  `RegexTable` has the tables. `buffer::Searcher` uses it for both searches,
+  and `buffer::Replacer` makes the replacements.
+- **Finding one match takes time in step with the text.** Finding all of them
+  can take longer in one case: if after each match the pattern has to look
+  far ahead whether there's a longer one (`a(.*b)?`). Without `\n` that's no
+  further than the line's end.
+- Measured (2026-12-23): about 850 MB/s in memory, whatever the pattern.
+  34,600 files take 0.7 s on one thread, and 0.5 s for plain text. Replacing
+  10,000 matches with their groups takes 18 ms on the main thread, and a
+  million 1.8 s.
+- Checked against Python's `re` with 100,000 random patterns. Only 4 found
+  something else: those that repeat a group that can be empty.
 
 #### Order of work
 
@@ -1562,13 +1601,12 @@ three agreed on is split here, as docking makes it larger.
    2026-12-22.)*
 
 The rest of milestone 4 follows in this order (**decided**): quick open
-*(built 2026-12-22)*, find in a file *(plain text built 2026-12-22)*, find in files
-*(plain text built 2026-12-22)*, session restore *(built 2026-12-22, §10.7)* with recent folders and
+*(built 2026-12-22)*, find in a file *(built 2026-12-22)*, find in files *(built 2026-12-22)*, session restore *(built 2026-12-22, §10.7)* with recent folders and
 the project's own settings, then UTF-16 *(built 2026-12-23, §7.1)* and zoom *(built 2026-12-23, §10.2)*.
 
 **Decided** for searching: first plain text, with whole words and matching
 case, then **our own regex engine**, whose time grows in step with the text
-(so no backreferences).
+(so no backreferences) *(built 2026-12-23)*.
 
 ### 10.7 What's remembered
 
@@ -1847,6 +1885,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | A start screen with recent folders and New Project; reopening the last folder is a setting, off by default | §10.7 | 2026-12-22 |
 | Project settings: `.osmium/settings.json`, only about editing | §10.2 | 2026-12-22 |
 | Fonts: the interface in the desktop's own, files' text in JetBrains Mono; both are settings | §4.1 | 2026-12-23 |
+| Regex: lazy DFA, no lookaround, across lines only with `\n`, `$1` in replacements | §10.6 | 2026-12-23 |
 | Zoom: of everything, or only the files' text (also Ctrl+wheel); the same in all windows; remembered, but not in the settings | §10.2 | 2026-12-23 |
 | Encodings: files keep theirs, told only by the byte order mark; it can be changed; damaged UTF-16 is kept as it was | §7.1 | 2026-12-23 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
@@ -1863,7 +1902,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | 8 | Position encoding: byte offsets, UTF-8 to LSP | §7.3 | Proposal, not yet reviewed |
 | 9 | Plugin IPC transport and message format | §9.4 | Proposal, not yet reviewed |
 | 11 | Retained UI design: further widgets (basics, layout and event routing decided 2026-12-21) | §10.1 | Added as needed |
-| 13 | In-house components: VT parser, file watching, PTYs (JSON is built; regex decided 2026-12-22) | §4.2 | Proposal, not yet reviewed |
+| 13 | In-house components: VT parser, file watching, PTYs (JSON and regex are built) | §4.2 | Proposal, not yet reviewed |
 | 14 | Windows installer format | §13 | Decide at M11 |
 | 15 | .NET version for the plugin host | §9.3 | Current LTS when M10 starts |
 | 16 | Switch the Slag pin from `metal` to `master` once merged | §12.2 | Check at each milestone |

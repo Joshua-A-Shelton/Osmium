@@ -260,9 +260,11 @@ private:
     // Applies replacements (ascending) made in `by`, whose cursors become a
     // caret after each inserted text, and records them for undo.
     void apply(TextState& by, std::vector<Edit> edits, EditKind kind);
-    // Replaces several ranges (ascending, apart) by the same text, as one edit.
-    // The cursors, those of `by` too, stay where they are in the text.
-    void replaceAll(TextState& by, std::span<const TextRange> ranges, std::string_view text);
+    // Replaces several ranges (ascending, apart) as one edit, each by the
+    // text for its index. The cursors, those of `by` too, stay where they are
+    // in the text.
+    void replaceAll(TextState& by, std::span<const TextRange> ranges,
+                    const std::function<std::string(size_t index)>& textFor);
     // Makes replacements (ascending) that aren't any cursor's.
     std::vector<Change> replaceEach(std::vector<Replacement> replacements);
     // Adds an edit that was made to the history, as a group of its own. Its

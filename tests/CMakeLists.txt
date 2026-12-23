@@ -14,6 +14,7 @@ add_executable(osmium_tests
     core/FileTests.cpp
     core/JsonTests.cpp
     core/FuzzyTests.cpp
+    core/RegexTests.cpp
     buffer/EncodingTests.cpp
     buffer/RopeTests.cpp
     buffer/TextSearchTests.cpp

@@ -476,7 +476,8 @@ void Buffer::addGroup(Group group)
     groupOwner = nullptr;
 }
 
-void Buffer::replaceAll(TextState& by, std::span<const TextRange> ranges, std::string_view text)
+void Buffer::replaceAll(TextState& by, std::span<const TextRange> ranges,
+                        const std::function<std::string(size_t index)>& textFor)
 {
     if (ranges.empty())
     {
@@ -486,17 +487,18 @@ void Buffer::replaceAll(TextState& by, std::span<const TextRange> ranges, std::s
     // many, those close together become one, with what's between them.
     size_t closest = ranges.size() > manyReplacements ? 1024 : 0;
     std::vector<Replacement> replacements;
-    for (const TextRange& range : ranges)
+    for (size_t i = 0; i < ranges.size(); ++i)
     {
+        const TextRange& range = ranges[i];
         if (!replacements.empty() && range.start - replacements.back().end < closest)
         {
             Replacement& last = replacements.back();
             rope.appendText(last.end, range.start, last.text);
-            last.text += text;
+            last.text += textFor(i);
             last.end = range.end;
             continue;
         }
-        replacements.push_back({range.start, range.end, std::string(text)});
+        replacements.push_back({range.start, range.end, textFor(i)});
     }
     CursorState before = by.cursorState;
     std::vector<Change> applied = replaceEach(std::move(replacements));

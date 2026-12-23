@@ -124,7 +124,7 @@ void FolderReplace::next()
             isDone.push_back(false);
             if (isUndo)
             {
-                Result<bool> restored = project::restoreFile(item.path, what, item.replaced);
+                Result<bool> restored = project::restoreFile(item.path, item.replaced);
                 isDone.back() = restored && *restored;
                 if (!restored)
                 {
@@ -221,12 +221,7 @@ FolderReplace::Outcome FolderReplace::replaceInEditor(Item& item)
     {
         return Outcome::Changed;
     }
-    std::vector<TextRange> ranges;
-    for (uint64_t match : item.matches)
-    {
-        ranges.push_back({match, match + what.query.text.size()});
-    }
-    TextState(file->buffer).replaceAll(ranges, what.replacement);
+    TextState(file->buffer).replaceAll(item.matches, buffer::Replacer(what.query, what.replacement));
     item.replaced = std::move(changedText->replaced);
     item.file = file->number;
     item.version = file->buffer.version();

@@ -103,8 +103,13 @@ void FindBox::open(bool withReplacement)
         const buffer::Rope& rope = text.buffer().text();
         if (rope.lineOf(cursor.start()) == rope.lineOf(cursor.end()))
         {
-            settings.query.text = rope.text(cursor.start(), cursor.end());
-            queryField->setText(settings.query.text);
+            // Unless that's what the pattern found: then it's still wanted.
+            if (!settings.query.isRegex || !finder.current())
+            {
+                std::string selected = rope.text(cursor.start(), cursor.end());
+                settings.query.text = settings.query.isRegex ? regexEscaped(selected) : selected;
+                queryField->setText(settings.query.text);
+            }
         }
         else
         {
@@ -193,6 +198,10 @@ bool FindBox::runCommand(std::string_view name)
     {
         toggle(settings.query.wholeWords);
     }
+    else if (name == "find.regex")
+    {
+        toggle(settings.query.isRegex);
+    }
     else if (name == "find.inSelection")
     {
         toggleLimit();
@@ -275,13 +284,14 @@ void FindBox::layout()
         int order; // from left to right
     };
     std::vector<Part> parts = {
-        {"find.close", "×", false, widthOf("×"), 6},
-        {"", "", false, static_cast<float>(countWidth) * m.advance, 3},
-        {"find.next", "↓", false, widthOf("↓"), 5},
-        {"find.previous", "↑", false, widthOf("↑"), 4},
+        {"find.close", "×", false, widthOf("×"), 7},
+        {"", "", false, static_cast<float>(countWidth) * m.advance, 4},
+        {"find.next", "↓", false, widthOf("↓"), 6},
+        {"find.previous", "↑", false, widthOf("↑"), 5},
         {"find.matchCase", "Aa", settings.query.matchCase, widthOf("Aa"), 0},
         {"find.wholeWords", "Word", settings.query.wholeWords, widthOf("Word"), 1},
-        {"find.inSelection", "Selection", finder.limit().has_value(), widthOf("Selection"), 2},
+        {"find.regex", ".*", settings.query.isRegex, widthOf(".*"), 2},
+        {"find.inSelection", "Selection", finder.limit().has_value(), widthOf("Selection"), 3},
     };
     float room = right - left - static_cast<float>(shortestField) * m.advance;
     size_t fitting = 0;
@@ -362,8 +372,17 @@ bool FindBox::handleEvent(const platform::Event& event)
 
 // --- Drawing ----------------------------------------------------------------------
 
+std::string FindBox::problem() const
+{
+    return isOpen ? check.problem(settings.query) : "";
+}
+
 std::string FindBox::countText() const
 {
+    if (!problem().empty())
+    {
+        return "Not valid"; // the status line says why
+    }
     size_t count = finder.matches().size();
     if (settings.query.text.empty() || (count == 0 && !finder.isReady()))
     {

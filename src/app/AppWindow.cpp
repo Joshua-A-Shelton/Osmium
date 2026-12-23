@@ -230,6 +230,10 @@ void AppWindow::refresh()
     {
         status->setText(message->text, message->isError ? editor::StatusKind::Error : editor::StatusKind::Normal);
     }
+    else if (std::string problem = panes->findProblem(); view && !problem.empty())
+    {
+        status->setText(sentence(std::move(problem)), editor::StatusKind::Error);
+    }
     else
     {
         status->setText(view ? pathText(view->file.buffer.path()) : "");

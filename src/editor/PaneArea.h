@@ -60,6 +60,7 @@ public:
     // the keyboard.
     ui::Widget& focusedContent() const;
     TextField* focusedField() const; // a panel's or the find box's, or null
+    std::string findProblem() const; // see FindBox::problem
     TextView* focusedText() const; // the same, or null if it's a panel
 
     // For every pane's view, those made later included.

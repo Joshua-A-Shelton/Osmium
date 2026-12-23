@@ -32,21 +32,21 @@ std::string_view FileMatches::textOf(size_t line) const
     return std::string_view(text).substr(start, end - start);
 }
 
-std::span<const uint64_t> FileMatches::matchesOf(size_t line) const
+std::span<const buffer::TextRange> FileMatches::matchesOf(size_t line) const
 {
     size_t start = lines[line].firstMatch;
     size_t end = line + 1 < lines.size() ? lines[line + 1].firstMatch : matches.size();
     return std::span(matches).subspan(start, end - start);
 }
 
-FileMatches findInText(std::string_view text, const buffer::SearchQuery& query, const std::atomic<bool>& cancelled,
+FileMatches findInText(std::string_view text, buffer::Searcher& searcher, const std::atomic<bool>& cancelled,
                      size_t most)
 {
     FileMatches found;
     size_t lineStart = 0;
     size_t lineEnd = 0; // of the last line that was added
     uint32_t number = 0;
-    for (const buffer::TextRange& match : buffer::findAll(text, query, cancelled, most).matches)
+    for (const buffer::TextRange& match : searcher.findAll(text, cancelled, most).matches)
     {
         if (found.lines.empty() || match.start > lineEnd)
         {
@@ -80,7 +80,7 @@ FileMatches findInText(std::string_view text, const buffer::SearchQuery& query, 
                                    static_cast<uint32_t>(found.matches.size()), isCut});
             found.text += text.substr(start, end - start);
         }
-        found.matches.push_back(match.start);
+        found.matches.push_back(match);
     }
     found.lines.shrink_to_fit();
     found.matches.shrink_to_fit();
@@ -88,7 +88,7 @@ FileMatches findInText(std::string_view text, const buffer::SearchQuery& query, 
     return found;
 }
 
-SearchedFile searchFile(const std::filesystem::path& path, const buffer::SearchQuery& query,
+SearchedFile searchFile(const std::filesystem::path& path, buffer::Searcher& searcher,
                         const std::atomic<bool>& cancelled, size_t most)
 {
     std::optional<FileStamp> stamp = fileStamp(path); // nothing if it's a pipe, say
@@ -108,7 +108,7 @@ SearchedFile searchFile(const std::filesystem::path& path, const buffer::SearchQ
     {
         return {};
     }
-    return {.found = findInText(text, query, cancelled, most)};
+    return {.found = findInText(text, searcher, cancelled, most)};
 }
 
 } // namespace osmium::project

@@ -59,6 +59,9 @@ public:
     // Another box may have changed the settings, or an edit the matches.
     void sync();
 
+    // What's wrong with the pattern that's typed in it, or "".
+    std::string problem() const;
+
     // Its commands ("find."), also when they're given in the text.
     bool runCommand(std::string_view name) override;
     ui::Size naturalSize() const override;
@@ -102,6 +105,7 @@ private:
     Focus focus = Focus::Text;
     TextButtons buttons; // those there's room for
     ui::Rect countRect;
+    mutable buffer::QueryCheck check;
 };
 
 } // namespace osmium::editor

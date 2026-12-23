@@ -19,7 +19,7 @@ std::string find(std::string_view text, SearchQuery query, TextRange range = {0,
     std::string out;
     for (const TextRange& match : findAll(Rope(text), query, range, cancelled).matches)
     {
-        CHECK(match.end - match.start == query.text.size());
+        CHECK((query.isRegex || match.end - match.start == query.text.size()));
         out += (out.empty() ? "" : " ") + std::to_string(match.start);
     }
     return out;
@@ -93,4 +93,53 @@ TEST_CASE("search: a large text, across the blocks it's read in")
     CHECK(find(text, {.text = "Nädel", .matchCase = true, .wholeWords = true}) == expected);
     std::string far(600'000, 'x');
     CHECK(find(far + "yz", {.text = far.substr(0, 300'000)}) == "0 300000"); // longer than a block
+}
+
+TEST_CASE("search: patterns")
+{
+    CHECK(find("one two  one", {.text = "o\\w* ", .isRegex = true}) == "0 6");
+    CHECK(find("One ONE", {.text = "one", .isRegex = true}) == "0 4");
+    CHECK(find("One ONE", {.text = "O[a-z]e", .matchCase = true, .isRegex = true}) == "0");
+    CHECK(find("cat cats", {.text = "ca|cat", .wholeWords = true, .isRegex = true}) == "0");
+    CHECK(find("aXbX", {.text = "X?", .isRegex = true}) == "0 1 3"); // not again right after a match
+    CHECK(find("ab\nab", {.text = "$", .isRegex = true}) == "2 5");
+    CHECK(find("aaa", {.text = "a+", .isRegex = true}, {1, 2}) == "1");
+    CHECK(find("cats", {.text = "cat\\b", .isRegex = true}, {0, 3}) == ""); // what's after it counts
+    CHECK(find("aa", {.text = "^a", .isRegex = true}, {1, 2}) == "");
+    CHECK(find("a", {.text = "a(", .isRegex = true}) == "");
+    QueryCheck check;
+    CHECK(check.problem({.text = "a("}) == "");
+    CHECK(check.problem({.text = "a(", .isRegex = true}) == "a ( isn't closed");
+    CHECK(check.problem({.text = "a()", .isRegex = true}) == "");
+}
+
+TEST_CASE("search: a pattern in a large text, whose matches are longer than the blocks")
+{
+    std::string text = std::string(700'000, 'x') + "<" + std::string(600'000, 'y') + ">" + std::string(300'000, 'x') + "<>";
+    std::atomic<bool> cancelled = false;
+    SearchResult result = findAll(Rope(text), {.text = "<[^>]*>", .isRegex = true}, {0, text.size()}, cancelled);
+    REQUIRE(result.matches.size() == 2);
+    CHECK(result.matches[0] == TextRange{700'000, 1'300'002});
+    CHECK(result.matches == findAll(std::string_view(text), {.text = "<[^>]*>", .isRegex = true}, cancelled).matches);
+    cancelled = true;
+    CHECK(findAll(Rope(text), {.text = "x", .isRegex = true}, {0, text.size()}, cancelled).matches.empty());
+}
+
+TEST_CASE("replacing: what the replacement can have of the match")
+{
+    auto replace = [](std::string_view text, SearchQuery query, std::string_view replacement) {
+        std::atomic<bool> never = false;
+        std::vector<TextRange> matches = findAll(text, query, never).matches;
+        REQUIRE(matches.size() == 1);
+        std::string made = Replacer(query, replacement).textFor(text, matches[0]);
+        CHECK(made == Replacer(query, replacement).textFor(Rope(text), matches[0]));
+        return made;
+    };
+    SearchQuery query = {.text = "(?<key>\\w+)=(\\d)?(\\w)", .isRegex = true};
+    CHECK(replace("- ab=7c;", query, "$3$2 $1") == "c7 ab");
+    CHECK(replace("- ab=7c;", query, "[$0] ${key} ${1}0") == "[ab=7c] ab ab0");
+    CHECK(replace("- ab=c;", query, "<$2>") == "<>"); // it wasn't there
+    CHECK(replace("- ab=c;", query, "$$1 $9 $13 ${no} ${ $ \\\\n\\n\\t\\d") == "$1 $9 ab3 ${no} ${ $ \\n\n\t\\d");
+    CHECK(replace("cats", {.text = "cat"}, "$0\\n") == "$0\\n"); // it's not a pattern
+    CHECK(replace("xab", {.text = "\\Bb|(\\w)(?:b)", .isRegex = true}, "$1") == "a");
 }

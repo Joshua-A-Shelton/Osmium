@@ -14,6 +14,12 @@ add_library(osmium_core STATIC
     Log.h
     Log.cpp
     Ref.h
+    Regex.h
+    Regex.cpp
+    RegexProgram.h
+    RegexProgram.cpp
+    RegexTable.h
+    RegexTable.cpp
     WorkerPool.h
     WorkerPool.cpp
     Utf8.h

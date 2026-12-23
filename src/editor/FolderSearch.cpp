@@ -99,7 +99,7 @@ void FolderSearch::start()
 {
     stop();
     due.reset();
-    if (wanted.text.empty() || folder.empty())
+    if (wanted.text.empty() || folder.empty() || !buffer::QueryCheck().problem(wanted).empty())
     {
         shown = {};
         shown.query = wanted;
@@ -155,6 +155,7 @@ void FolderSearch::launch(const std::shared_ptr<Run>& run)
 void FolderSearch::submit(const std::shared_ptr<Run>& run)
 {
     host.runInBackground([this, run]() -> std::function<void()> {
+        buffer::Searcher searcher(run->query);
         std::vector<project::FileMatches> found;
         size_t missed = 0;
         Clock::time_point end = Clock::now() + jobTime;
@@ -169,8 +170,8 @@ void FolderSearch::submit(const std::shared_ptr<Run>& run)
             auto open = run->open.find(std::string(path));
             project::SearchedFile file =
                 open != run->open.end()
-                    ? project::SearchedFile{project::findInText(open->second.text(), run->query, run->cancelled, mostFound)}
-                    : project::searchFile(pathIn(run->folder, path), run->query, run->cancelled, mostFound);
+                    ? project::SearchedFile{project::findInText(open->second.text(), searcher, run->cancelled, mostFound)}
+                    : project::searchFile(pathIn(run->folder, path), searcher, run->cancelled, mostFound);
             missed += file.isMissed ? 1 : 0;
             if (!file.found.lines.empty())
             {
@@ -281,8 +282,9 @@ void FolderSearch::searchAgain(const std::filesystem::path& path, std::optional<
         project::FileMatches found;
         if (index < files->size())
         {
-            found = text ? project::findInText(text->text(), query, never, mostFound)
-                         : project::searchFile(path, query, never, mostFound).found;
+            buffer::Searcher searcher(query);
+            found = text ? project::findInText(text->text(), searcher, never, mostFound)
+                         : project::searchFile(path, searcher, never, mostFound).found;
             found.index = index;
         }
         return [this, query, files, index, found = std::move(found)] {
@@ -414,7 +416,7 @@ void FolderSearch::removeSelected()
             line.firstMatch = static_cast<uint32_t>(kept.matches.size());
             kept.lines.push_back(line);
             kept.text += file.textOf(i);
-            std::span<const uint64_t> matches = file.matchesOf(i);
+            std::span<const TextRange> matches = file.matchesOf(i);
             kept.matches.insert(kept.matches.end(), matches.begin(), matches.end());
         }
     }

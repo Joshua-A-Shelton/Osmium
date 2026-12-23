@@ -50,8 +50,8 @@ private:
     struct Item
     {
         std::filesystem::path path;
-        std::vector<uint64_t> matches; // to replace
-        project::Replaced replaced;    // to undo
+        std::vector<TextRange> matches; // to replace
+        project::Replaced replaced;     // to undo
         // If it was open then: which file, and the version it became.
         uint64_t file = 0;
         uint64_t version = 0;

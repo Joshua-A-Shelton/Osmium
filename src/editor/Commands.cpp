@@ -89,6 +89,7 @@ constexpr Command commandList[] = {
     {"find.replaceAll", "Replace All"},
     {"find.matchCase", "Find: Match Case"},
     {"find.wholeWords", "Find: Whole Words"},
+    {"find.regex", "Find: Regular Expression"},
     {"find.inSelection", "Find: In Selection"},
     {"find.toggleReplace", "Find: Show or Hide Replacing"},
     {"find.otherField", "Find: Other Field"},
@@ -103,6 +104,7 @@ constexpr Command commandList[] = {
     {"search.run", "Search: Search Again"},
     {"search.matchCase", "Search: Match Case"},
     {"search.wholeWords", "Search: Whole Words"},
+    {"search.regex", "Search: Regular Expression"},
     {"search.toggleReplace", "Search: Show or Hide Replacing"},
     {"search.replaceAll", "Search: Replace All"},
     {"search.otherField", "Search: Other Field"},
@@ -346,6 +348,7 @@ constexpr DefaultKey keysInFindBox[] = {
     {"Shift+Tab", "find.otherField"},
     {"Alt+C", "find.matchCase"},
     {"Alt+W", "find.wholeWords"},
+    {"Alt+X", "find.regex"},
     {"Alt+S", "find.inSelection"},
     {"Alt+R", "find.toggleReplace"},
 };
@@ -376,6 +379,7 @@ constexpr DefaultKey keysInSearchPanel[] = {
     {"Shift+Tab", "search.otherField"},
     {"Alt+C", "search.matchCase"},
     {"Alt+W", "search.wholeWords"},
+    {"Alt+X", "search.regex"},
 };
 
 } // namespace

@@ -30,16 +30,16 @@ struct FileMatches
 {
     size_t index = 0; // in the FileList
     std::vector<FoundLine> lines;
-    std::vector<uint64_t> matches; // where they start in that text; all are as long as the query
+    std::vector<buffer::TextRange> matches; // in the file's text too; they may go on past their line
     std::string text;              // the lines' texts, one after another
 
     std::string_view textOf(size_t line) const;
-    std::span<const uint64_t> matchesOf(size_t line) const;
+    std::span<const buffer::TextRange> matchesOf(size_t line) const;
 };
 
 // The lines with matches. The text of a very long line is only a part of it,
 // with the first match.
-FileMatches findInText(std::string_view text, const buffer::SearchQuery& query, const std::atomic<bool>& cancelled,
+FileMatches findInText(std::string_view text, buffer::Searcher& searcher, const std::atomic<bool>& cancelled,
                      size_t most = buffer::mostMatches);
 
 struct SearchedFile
@@ -49,7 +49,7 @@ struct SearchedFile
 };
 // A file that isn't text (it has a zero byte near its start, as git decides
 // it; for UTF-16, a zero character) has no matches.
-SearchedFile searchFile(const std::filesystem::path& path, const buffer::SearchQuery& query,
+SearchedFile searchFile(const std::filesystem::path& path, buffer::Searcher& searcher,
                         const std::atomic<bool>& cancelled, size_t most = buffer::mostMatches);
 
 constexpr uintmax_t largestSearched = 100 * 1024 * 1024; // bytes

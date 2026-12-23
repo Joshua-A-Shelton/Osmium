@@ -296,6 +296,7 @@ Result<void> TextView::draw(render::DrawList& list)
     // baselines, so the scroll offset is rounded, not the glyphs.
     double scrollY = scrollPixelsY(m);
     float caretWidth = std::max(1.0f, std::round(style.caretWidth * displayScale()));
+    float thinnest = 2.0f * caretWidth; // match
     auto columnX = [&](size_t offset) {
         double column = static_cast<double>(state->buffer().columnOf(offset));
         return static_cast<float>(textLeft - scrollX + column * m.advance);
@@ -331,15 +332,20 @@ Result<void> TextView::draw(render::DrawList& list)
             float x1 = finder->limit()->end > contentEnd ? right : columnX(finder->limit()->end);
             list.addRect(x0, top, x1 - x0, m.lineHeight, theme.hover, 0, textClip);
         }
-        auto match = std::ranges::upper_bound(matches, start, {}, &TextRange::end);
-        for (; match != matches.end() && match->start < contentEnd; ++match)
+        auto match = std::ranges::lower_bound(matches, start, {}, &TextRange::end);
+        for (; match != matches.end() && match->start <= contentEnd; ++match)
         {
+            if (match->end == start && match->start < start)
+            {
+                continue; // it ends with the line before
+            }
             float x0 = columnX(std::max(match->start, start));
             if (x0 >= right)
             {
                 break;
             }
-            float x1 = columnX(std::min(match->end, contentEnd));
+            // One without any width, such as an empty line, is still to be seen.
+            float x1 = std::max(columnX(std::min(match->end, contentEnd)), x0 + thinnest);
             list.addRect(x0, top, x1 - x0, m.lineHeight, theme.match, 0, textClip);
         }
 

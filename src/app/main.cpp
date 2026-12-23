@@ -11,12 +11,16 @@
 
 #include "app/AppWindow.h"
 #include "app/CarriedTab.h"
+#include "buffer/TextSearch.h"
 #include "core/File.h"
 #include "core/Log.h"
 #include "core/WorkerPool.h"
 #include "editor/FileTreeView.h"
+#include "editor/FolderReplace.h"
+#include "editor/FolderSearch.h"
 #include "editor/PanelWidgets.h"
 #include "editor/QuickOpen.h"
+#include "editor/SearchView.h"
 #include "editor/TextPainter.h"
 #include "editor/UserFiles.h"
 #include "editor/Workspace.h"
@@ -31,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -128,11 +133,13 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::function<void()> watchFolders;
     std::function<void()> stopNaming;
     std::function<void()> fileInFront;
+    std::function<void()> searchOpenFiles = [] {};
     auto refreshWindows = [&] {
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
             window->refresh();
         }
+        searchOpenFiles(); // they may have been edited
     };
     // The window that shows the workspace's focused one. (The main one, if
     // that's still to be made.)
@@ -194,6 +201,35 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .userIgnoreFile = platform::gitIgnoreFile(),
     });
 
+    // Finding, in a file and in all of the folder's.
+    editor::FindSettings findSettings;
+    editor::SearchView* searchView = nullptr;
+    editor::FolderSearch folderSearch(
+        {
+            .runInBackground = runInBackground,
+            .changed = [&] { searchView->searchChanged(); },
+            .userIgnoreFile = platform::gitIgnoreFile(),
+            .workers = std::max<size_t>(pool.threadCount(), 2) - 1, // one stays free, for opening files
+        },
+        session);
+    searchOpenFiles = [&] { folderSearch.update(); };
+    editor::FolderReplace folderReplace(
+        {
+            .ask =
+                [&](const std::string& question) {
+                    std::array<std::string, 2> buttons = {"Replace", "Cancel"};
+                    return platform::showMessageBox(
+                               focusedWindow().window(), "Replace in files",
+                               question + " Files that aren't open are changed on disk at once.", buttons, 0, 1) == 0;
+                },
+            .done =
+                [&] {
+                    folderSearch.listAgain();
+                    folderSearch.start();
+                },
+        },
+        session);
+
     // The folder that's open, and the panel that shows it.
     using editor::PanelKind;
     editor::PanelWidgets panels;
@@ -209,6 +245,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             [&](const std::filesystem::path& from, const std::filesystem::path& to) {
                 session.renamed(from, to);
                 quickOpen.renamed(from, to);
+                folderSearch.listAgain();
             },
         .deleted =
             [&](const std::filesystem::path& path, bool forGood) {
@@ -274,6 +311,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         auto show = [&, folder] {
             project.open(folder);
             quickOpen.setFolder(folder);
+            folderSearch.setFolder(folder);
             workspace.focusPanel(PanelKind::Files);
         };
         if (!project.tree())
@@ -316,6 +354,51 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         files->setOnError([&](const Error& error) { session.showMessage(sentence(error.message), true); });
         fileTree = files.get();
         panels.add(PanelKind::Files, std::move(files));
+    }
+
+    // Goes to the selected line of what was found. F3 goes on from there.
+    auto openResult = [&] {
+        editor::FolderSearch::Row row = folderSearch.row(folderSearch.selected());
+        const editor::FolderSearch::Results& results = folderSearch.results();
+        findSettings.query = results.query;
+        session.open(results.pathOf(*row.file), [&, number = size_t{row.file->lines[*row.line].number},
+                                                 query = results.query](uint64_t file) {
+            editor::Tab* tab = workspace.activeTab();
+            if (!tab || !tab->view() || tab->view()->file.number != file)
+            {
+                return;
+            }
+            // Its first match, if the line is still what it was.
+            editor::TextState& state = tab->view()->state;
+            const buffer::Rope& text = state.buffer().text();
+            size_t line = std::min(number, text.lineCount() - 1);
+            size_t start = text.lineStart(line);
+            const std::atomic<bool> never = false;
+            std::vector<buffer::TextRange> matches =
+                buffer::findAll(text, query, {start, text.lineEnd(line)}, never, 1).matches;
+            matches.empty() ? state.setCursor(start, false) : state.setSelection(matches[0].start, matches[0].end);
+            state.reveal = true;
+            changed();
+        });
+    };
+    {
+        auto view = std::make_unique<editor::SearchView>(
+            painter, userFiles.theme(), folderSearch, folderReplace,
+            editor::SearchView::Host{
+                .focused =
+                    [&] {
+                        if (const editor::Tab* tab = workspace.findPanel(PanelKind::Search))
+                        {
+                            workspace.activate(tab->number);
+                        }
+                    },
+                .leave = [&] { workspace.focusFiles(); },
+                .changed = [&] { changed(); },
+                .openSelected = openResult,
+                .failed = [&](const Error& error) { session.showMessage(sentence(error.message), true); },
+            });
+        searchView = view.get();
+        panels.add(PanelKind::Search, std::move(view));
     }
 
     // --- Dialogs ---
@@ -416,7 +499,14 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     };
 
     // --- The commands no widget or window carries out ---
-    auto quit = [&] { session.whenAllHandled([&] { running = false; }); };
+    auto quit = [&] {
+        if (folderReplace.isRunning())
+        {
+            session.showMessage("Still replacing in files. Try again when it's done", true);
+            return;
+        }
+        session.whenAllHandled([&] { running = false; });
+    };
     struct AppCommand
     {
         std::string_view name;
@@ -440,6 +530,37 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             fileTree->runCommand(name);
         };
     };
+    // Those of the Search panel, given while something else has the focus.
+    auto inSearch = [&](std::string_view name) {
+        return [&, name](AppWindow&) {
+            if (!project.tree())
+            {
+                session.showMessage("Open a folder first: Ctrl+K Ctrl+O", true);
+                return;
+            }
+            bool isShow = name == "search.show" || name == "search.showReplace";
+            if (!isShow)
+            {
+                workspace.focusPanel(PanelKind::Search);
+                searchView->runCommand(name);
+                return;
+            }
+            // What's selected in a line is what to look for.
+            std::optional<std::string> text;
+            if (const editor::Tab* tab = workspace.activeTab(); tab && tab->view())
+            {
+                const editor::TextState& state = tab->view()->state;
+                const editor::Cursor& cursor = state.primaryCursor();
+                const buffer::Rope& rope = state.buffer().text();
+                if (cursor.hasSelection() && rope.lineOf(cursor.start()) == rope.lineOf(cursor.end()))
+                {
+                    text = rope.text(cursor.start(), cursor.end());
+                }
+            }
+            workspace.focusPanel(PanelKind::Search);
+            searchView->open(name == "search.showReplace", text);
+        };
+    };
     using editor::Side;
     const AppCommand appCommands[] = {
         {"file.open", openDialog},
@@ -455,6 +576,23 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {"files.newFolder", inFileTree("files.newFolder")},
         {"files.rename", inFileTree("files.rename")},
         {"files.delete", inFileTree("files.delete")},
+        {"search.show", inSearch("search.show")},
+        {"search.showReplace", inSearch("search.showReplace")},
+        {"search.toggle", [&](AppWindow&) { workspace.togglePanel(PanelKind::Search); }},
+        {"search.next", [&](AppWindow&) { searchView->runCommand("search.next"); }},
+        {"search.previous", [&](AppWindow&) { searchView->runCommand("search.previous"); }},
+        {"search.undoReplace",
+         [&](AppWindow&) {
+             folderReplace.canUndo() ? folderReplace.undo()
+                                     : session.showMessage("There's no replacement in files to undo");
+         }},
+        {"search.run", inSearch("search.run")},
+        {"search.matchCase", inSearch("search.matchCase")},
+        {"search.wholeWords", inSearch("search.wholeWords")},
+        {"search.toggleReplace", inSearch("search.toggleReplace")},
+        {"search.replaceAll", inSearch("search.replaceAll")},
+        {"search.otherField", inSearch("search.otherField")},
+        {"search.toResults", inSearch("search.toResults")},
         {"file.save",
          [&](AppWindow&) {
              if (const editor::Tab* tab = workspace.fileTab())
@@ -490,7 +628,6 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         auto found = std::ranges::find(windows, number, &AppWindow::number);
         return found != windows.end() && !(*found)->isClosed() ? found->get() : nullptr;
     });
-    editor::FindSettings findSettings;
     AppWindow::Shared shared = {
         .renderer = **renderer,
         .painter = painter,
@@ -650,6 +787,13 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         }
         makeWindows();
         carriedTab.begin();
+        // A search that waits for a pause in typing.
+        std::optional<AppWindow::Clock::time_point> searchDue = folderSearch.startsAt();
+        if (searchDue && *searchDue <= AppWindow::Clock::now())
+        {
+            folderSearch.startDue();
+            searchDue.reset();
+        }
         // Before any goes: the one with the keyboard may be among them, and
         // then the system would pick the next itself.
         followFocus();
@@ -669,9 +813,18 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                 first = *step;
             }
         }
-        if (!next)
+        if (!next && !searchDue)
         {
             handleEvent(platform::waitEvent());
+            continue;
+        }
+        if (searchDue && (!next || *searchDue < first.due))
+        {
+            auto left = std::chrono::ceil<std::chrono::milliseconds>(*searchDue - AppWindow::Clock::now());
+            if (std::optional<platform::Event> event = platform::waitEventFor(std::max(left, exactSleep)))
+            {
+                handleEvent(*event);
+            }
             continue;
         }
         auto left = std::chrono::floor<std::chrono::milliseconds>(first.due - AppWindow::Clock::now());

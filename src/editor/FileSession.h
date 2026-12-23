@@ -127,8 +127,9 @@ public:
 
     // --- Opening, saving, closing ---
     // Opens a file, and shows it once it's loaded, or at once if it's open
-    // already. If several are loading, the last one asked for is shown.
-    void open(const std::filesystem::path& path);
+    // already. If several are loading, the last one asked for is shown. Once
+    // it is, `shown` is called with its number.
+    void open(const std::filesystem::path& path, std::function<void(uint64_t number)> shown = {});
 
     // Saves a file's text as it is now (written shortly after).
     void save(uint64_t number);
@@ -212,7 +213,7 @@ private:
     File* findByPath(const std::filesystem::path& path) const; // open, or being saved there
     const SaveRequest* lastSaveOf(uint64_t number) const;
     void loadFinished(const std::filesystem::path& path, uint64_t load, const Result<Document>& loaded,
-                      size_t columns);
+                      size_t columns, const std::function<void(uint64_t)>& shown);
     void queueSave(File& file, const std::filesystem::path& path);
     void writeNextSave();
     static Result<SaveResult> write(const SaveRequest& request, const std::optional<File::OnDisk>& expected);

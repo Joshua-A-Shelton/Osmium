@@ -23,11 +23,13 @@ add_executable(osmium_tests
     editor/WorkspaceTests.cpp
     editor/FileSessionTests.cpp
     editor/FinderTests.cpp
+    editor/FolderSearchTests.cpp
     editor/MenuTests.cpp
     editor/PaletteListTests.cpp
     editor/QuickOpenTests.cpp
     editor/SettingsTests.cpp
     project/FileListTests.cpp
+    project/FileSearchTests.cpp
     project/FolderWatcherTests.cpp
     project/IgnoreTests.cpp
     project/ProjectTests.cpp

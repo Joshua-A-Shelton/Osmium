@@ -70,19 +70,26 @@ FileSession::File* FileSession::findByPath(const std::filesystem::path& path) co
 
 // --- Opening ------------------------------------------------------------------
 
-void FileSession::open(const std::filesystem::path& path)
+void FileSession::open(const std::filesystem::path& path, std::function<void(uint64_t number)> shown)
 {
     uint64_t load = ++latestLoad; // even if it's open: it's the one wanted last
     if (File* file = findByPath(path))
     {
-        host.show(file->number);
+        uint64_t number = file->number;
+        host.show(number);
+        if (shown)
+        {
+            shown(number);
+        }
         return;
     }
     showMessage(std::format("Loading {}…", pathText(path.filename())));
-    host.runInBackground([this, path, load, columns = tabWidth]() -> std::function<void()> {
+    host.runInBackground([this, path, load, columns = tabWidth, shown = std::move(shown)]() -> std::function<void()> {
         // On a worker: `this` is only passed along, not used.
         Result<Document> loaded = loadDocument(path, columns);
-        return [this, path, load, columns, loaded = std::move(loaded)] { loadFinished(path, load, loaded, columns); };
+        return [this, path, load, columns, shown, loaded = std::move(loaded)] {
+            loadFinished(path, load, loaded, columns, shown);
+        };
     });
 }
 
@@ -96,7 +103,7 @@ void FileSession::setTabWidth(size_t columns)
 }
 
 void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load, const Result<Document>& loaded,
-                               size_t columns)
+                               size_t columns, const std::function<void(uint64_t)>& shown)
 {
     if (!loaded)
     {
@@ -122,6 +129,10 @@ void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load,
     if (load == latestLoad)
     {
         host.show(file->number);
+        if (shown)
+        {
+            shown(file->number);
+        }
     }
     host.changed();
 }

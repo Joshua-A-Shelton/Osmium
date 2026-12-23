@@ -10,6 +10,8 @@ std::string_view panelTitle(PanelKind panel)
     {
     case PanelKind::Files:
         return "Files";
+    case PanelKind::Search:
+        return "Search";
     }
     return {};
 }

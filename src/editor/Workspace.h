@@ -38,7 +38,8 @@ namespace osmium::editor {
 
 enum class PanelKind : uint8_t
 {
-    Files, // the opened folder's tree
+    Files,  // the opened folder's tree
+    Search, // for a text, in all its files
 };
 
 // A file as one tab shows it.
@@ -207,8 +208,8 @@ public:
 
     // --- Panels ---
     Tab* findPanel(PanelKind panel) const; // null while it's hidden
-    // Shows a panel where it was, or if that place is gone, at the left of
-    // the main window. The focus stays, unless it's in the same pane.
+    // Shows a panel where it was; the first time, as a tab beside another
+    // one. If that place is gone, it's at the left of the main window. The focus stays, unless it's in the same pane.
     void showPanel(PanelKind panel);
     void hidePanel(PanelKind panel);
     // Hides it if it can be seen, and shows it if not.
@@ -254,7 +255,8 @@ private:
         uint64_t pane = 0;
         size_t index = 0;
     };
-    std::map<PanelKind, PanelPlace> panelPlaces;
+    PanelPlace placeBesidePanels() const;
+    std::map<PanelKind, PanelPlace> panelPlaces; // of those that have been shown
 };
 
 } // namespace osmium::editor

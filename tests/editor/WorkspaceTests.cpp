@@ -447,6 +447,42 @@ TEST_CASE("workspace: a hidden panel comes back where it was")
     CHECK(f.asked == 0);
 }
 
+TEST_CASE("workspace: a second panel starts as a tab beside the first")
+{
+    Fixture f;
+    Workspace& w = f.workspace;
+    f.load("a");
+    SUBCASE("which is there")
+    {
+        w.showPanel(PanelKind::Files);
+        w.focusPanel(PanelKind::Search);
+        CHECK(show(w) == "[##] a");
+        CHECK(*w.activeTab()->panel() == PanelKind::Search);
+        CHECK(w.focusedPane().tabs[0]->panel()[0] == PanelKind::Files);
+    }
+    SUBCASE("which is hidden")
+    {
+        w.showPanel(PanelKind::Files);
+        w.hidePanel(PanelKind::Files);
+        w.focusPanel(PanelKind::Search);
+        CHECK(show(w) == "[#] a");
+        w.showPanel(PanelKind::Files);
+        CHECK(show(w) == "[##] a");
+    }
+    SUBCASE("and there's no other")
+    {
+        w.showPanel(PanelKind::Search);
+        CHECK(show(w) == "# [a]");
+        w.showPanel(PanelKind::Files);
+        CHECK(show(w) == "## [a]");
+        // From then on, each has a place of its own.
+        w.moveTabBeside(w.findPanel(PanelKind::Search)->number, w.fileTab() ? w.panes()[0]->number : 0, Side::Right);
+        w.togglePanel(PanelKind::Search);
+        w.togglePanel(PanelKind::Search);
+        CHECK(w.panes().size() == 3);
+    }
+}
+
 TEST_CASE("workspace: the main window keeps a pane for files wherever panels go")
 {
     Fixture f;
@@ -482,7 +518,7 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         const Side sides[] = {Side::Left, Side::Right, Side::Up, Side::Down};
         Side side = sides[random() % 4];
         Workspace& w = f.workspace;
-        switch (random() % 18)
+        switch (random() % 19)
         {
         case 0:
         case 1: f.load(std::string(1, "abc"[random() % 3])); break;
@@ -526,6 +562,7 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         case 13: w.togglePanel(PanelKind::Files); break;
         case 14: w.focusPanel(PanelKind::Files); break;
         case 15: w.focusFiles(); break;
+        case 18: w.togglePanel(PanelKind::Search); break;
         default:
         {
             const Pane& pane = *w.panes()[random() % w.panes().size()];
@@ -570,7 +607,7 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
                 }
             }
         }
-        REQUIRE(panels <= 1);
+        REQUIRE(panels <= 2);
         REQUIRE(forFiles >= 1);
         for (uint64_t pane : inMain)
         {

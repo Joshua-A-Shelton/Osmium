@@ -90,6 +90,32 @@ constexpr Command commandList[] = {
     {"find.otherField", "Find: Other Field"},
     {"find.close", "Close Find"},
 
+    {"search.show", "Find in Files"},
+    {"search.showReplace", "Replace in Files"},
+    {"search.toggle", "Show or Hide Search"},
+    {"search.next", "Next Search Result", repeats},
+    {"search.previous", "Previous Search Result", repeats},
+    {"search.undoReplace", "Undo Replace in Files"},
+    {"search.run", "Search: Search Again"},
+    {"search.matchCase", "Search: Match Case"},
+    {"search.wholeWords", "Search: Whole Words"},
+    {"search.toggleReplace", "Search: Show or Hide Replacing"},
+    {"search.replaceAll", "Search: Replace All"},
+    {"search.otherField", "Search: Other Field"},
+    {"search.toResults", "Search: Go to Results"},
+    {"search.leave", "Search: Back to Text"},
+    // The palette doesn't list these.
+    {"results.up", "Up", repeats},
+    {"results.down", "Down", repeats},
+    {"results.pageUp", "Page Up", repeats},
+    {"results.pageDown", "Page Down", repeats},
+    {"results.first", "To the Top"},
+    {"results.last", "To the Bottom"},
+    {"results.expand", "Show the File's Lines", repeats},
+    {"results.collapse", "Hide the File's Lines", repeats},
+    {"results.open", "Open Selected"},
+    {"results.remove", "Leave Out", repeats},
+
     {"edit.undo", "Undo", repeats},
     {"edit.redo", "Redo", repeats},
     {"edit.copy", "Copy"},
@@ -173,6 +199,11 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+H", "find.showReplace"},
     {"F3", "find.next"},
     {"Shift+F3", "find.previous"},
+    {"Ctrl+Shift+F", "search.show"},
+    {"Ctrl+Shift+H", "search.showReplace"},
+    {"Ctrl+K Ctrl+F", "search.toggle"},
+    {"F4", "search.next"},
+    {"Shift+F4", "search.previous"},
     {"F10", "menu.open"},
     {"Ctrl+Shift+W", "window.close"},
 };
@@ -289,6 +320,34 @@ constexpr DefaultKey keysInFindBox[] = {
     {"Alt+R", "find.toggleReplace"},
 };
 
+// In the Search panel's fields.
+constexpr DefaultKey keysInSearch[] = {
+    {"Enter", "search.run"},
+    {"Down", "search.toResults"},
+    {"Ctrl+Enter", "search.replaceAll"},
+    {"Alt+R", "search.toggleReplace"},
+};
+constexpr DefaultKey keysInResults[] = {
+    {"Up", "results.up"},
+    {"Down", "results.down"},
+    {"PageUp", "results.pageUp"},
+    {"PageDown", "results.pageDown"},
+    {"Home", "results.first"},
+    {"End", "results.last"},
+    {"Right", "results.expand"},
+    {"Left", "results.collapse"},
+    {"Enter", "results.open"},
+    {"Delete", "results.remove"},
+    {"Ctrl+Z", "search.undoReplace"},
+};
+constexpr DefaultKey keysInSearchPanel[] = {
+    {"Escape", "search.leave"},
+    {"Tab", "search.otherField"},
+    {"Shift+Tab", "search.otherField"},
+    {"Alt+C", "search.matchCase"},
+    {"Alt+W", "search.wholeWords"},
+};
+
 } // namespace
 
 std::span<const Command> commands()
@@ -305,7 +364,8 @@ const Command* findCommand(std::string_view name)
 bool isKeyContext(std::string_view name)
 {
     return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext ||
-           name == treeContext || name == namingContext || name == findContext || name == replaceContext;
+           name == treeContext || name == namingContext || name == findContext || name == replaceContext ||
+           name == searchContext || name == resultsContext;
 }
 
 ui::Keymap defaultKeymap()
@@ -332,6 +392,10 @@ ui::Keymap defaultKeymap()
     addAll(keysInReplace, replaceContext);
     addAll(keysInFindBox, findContext);
     addAll(keysInFindBox, replaceContext);
+    addAll(keysInSearch, searchContext);
+    addAll(keysInResults, resultsContext);
+    addAll(keysInSearchPanel, searchContext);
+    addAll(keysInSearchPanel, resultsContext);
     return keymap;
 }
 
@@ -344,8 +408,9 @@ std::string newKeyFile()
 // may limit it to one place: "editor" (a file's text), "field" (one-line
 // text fields), "palette" (the command palette and quick open), "menu" (an
 // open menu), "tree" (the file tree), "naming" (while a name is typed
-// there), "find" (the find box) or "replace" (its second field). null as the
-// command removes a built-in shortcut.
+// there), "find" (the find box), "replace" (its second field), "search" (the
+// Search panel) or "results" (what it has found). null as the command removes
+// a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
     // { "keys": "Ctrl+K Ctrl+W", "command": "file.close" },
@@ -372,6 +437,9 @@ std::string newKeyFile()
     add(keysInFind, " (find)");
     add(keysInReplace, " (replace)");
     add(keysInFindBox, " (find, replace)");
+    add(keysInSearch, " (search)");
+    add(keysInResults, " (results)");
+    add(keysInSearchPanel, " (search, results)");
     return text;
 }
 

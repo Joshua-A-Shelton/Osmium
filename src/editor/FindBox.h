@@ -8,6 +8,7 @@
 // the pane's Finder's.
 
 #include "editor/Finder.h"
+#include "editor/TextButtons.h"
 #include "editor/TextField.h"
 #include "editor/TextPainter.h"
 #include "editor/Theme.h"
@@ -15,10 +16,8 @@
 #include "ui/Widget.h"
 
 #include <functional>
-#include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace osmium::editor {
 
@@ -79,14 +78,6 @@ private:
         Query,
         Replacement,
     };
-    struct Button
-    {
-        std::string_view command;
-        std::string_view label;
-        ui::Rect rect;
-        bool isOn = false; // an option that applies
-    };
-
     LineMetrics metrics() const;
     void open(bool withReplacement);
     void close();
@@ -96,9 +87,6 @@ private:
     void fieldChanged();
     void changed();
     std::string countText() const;
-    const Button* buttonAt(float x, float y) const;
-    Result<void> drawLabel(render::DrawList& list, std::string_view text, const ui::Rect& where, render::Color color,
-                           uint16_t clip);
 
     TextPainter& painter;
     const Theme& theme;
@@ -112,10 +100,8 @@ private:
     bool isOpen = false;
     bool replaces = false; // the second row is there
     Focus focus = Focus::Text;
-    std::vector<Button> buttons; // those there's room for
+    TextButtons buttons; // those there's room for
     ui::Rect countRect;
-    std::string_view hovered; // a button's command, or ""
-    std::string_view pressed; // it's run when released where it was pressed
 };
 
 } // namespace osmium::editor

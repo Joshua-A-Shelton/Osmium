@@ -626,6 +626,19 @@ Tab* Workspace::findPanel(PanelKind panel) const
     return nullptr;
 }
 
+// After the tab of another panel, or where one was that's hidden now.
+Workspace::PanelPlace Workspace::placeBesidePanels() const
+{
+    for (const std::unique_ptr<Pane>& pane : paneList)
+    {
+        if (std::ranges::any_of(pane->tabs, [](const auto& tab) { return tab->panel() != nullptr; }))
+        {
+            return {pane->number, pane->tabs.size()};
+        }
+    }
+    return !panelPlaces.empty() ? PanelPlace{panelPlaces.begin()->second.pane, SIZE_MAX} : PanelPlace{};
+}
+
 void Workspace::showPanel(PanelKind panel)
 {
     if (const Tab* shown = findPanel(panel))
@@ -635,6 +648,10 @@ void Workspace::showPanel(PanelKind panel)
         moveToFront(pane.recent, pane.active);
         notify();
         return;
+    }
+    if (!panelPlaces.contains(panel))
+    {
+        panelPlaces[panel] = placeBesidePanels();
     }
     PanelPlace place = panelPlaces[panel];
     Pane* pane = findPane(place.pane);

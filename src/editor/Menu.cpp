@@ -16,13 +16,14 @@ constexpr std::string_view fileMenu[] = {
 };
 constexpr std::string_view editMenu[] = {
     "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all", "", "find.show", "find.showReplace", "find.next", "find.previous",
+    "", "search.show", "search.showReplace", "search.undoReplace",
 };
 constexpr std::string_view viewMenu[] = {
-    "palette.show", "files.toggle", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
+    "palette.show", "files.toggle", "search.toggle", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
     "tab.moveUp", "tab.moveDown", "", "tab.toNewWindow", "tab.toNextWindow",
 };
 constexpr std::string_view goMenu[] = {
-    "file.quickOpen", "", "file.nextRecent", "file.previousRecent", "files.focus", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
+    "file.quickOpen", "", "file.nextRecent", "file.previousRecent", "files.focus", "", "search.next", "search.previous", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
     "", "cursor.fileStart", "cursor.fileEnd",
 };
 constexpr std::string_view helpMenu[] = {

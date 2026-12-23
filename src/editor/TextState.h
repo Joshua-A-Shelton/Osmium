@@ -44,6 +44,8 @@ public:
 
     // Kept here, set by the view.
     ScrollPosition scroll;
+    // The view is to bring the cursor into sight, once it shows this.
+    bool reveal = false;
 
     // --- Cursors ---
     // Sorted by position, never overlapping, and at least one.

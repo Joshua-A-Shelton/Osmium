@@ -20,6 +20,10 @@ add_library(osmium_document STATIC
     FileSession.cpp
     Finder.h
     Finder.cpp
+    FolderReplace.h
+    FolderReplace.cpp
+    FolderSearch.h
+    FolderSearch.cpp
     Menu.h
     Menu.cpp
     PaletteList.h
@@ -61,12 +65,16 @@ add_library(osmium_editor STATIC
     PanelWidgets.cpp
     Picker.h
     Picker.cpp
+    SearchView.h
+    SearchView.cpp
     StatusLine.h
     StatusLine.cpp
     TabBar.h
     TabBar.cpp
     TabDrag.h
     TabDrag.cpp
+    TextButtons.h
+    TextButtons.cpp
     TextField.h
     TextField.cpp
     TextPainter.h

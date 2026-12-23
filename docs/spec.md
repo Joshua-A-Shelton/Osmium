@@ -668,8 +668,8 @@ neither SDL nor Slag, so layout and routing are unit tested.
   starts and runs ranking higher), and M4's file finder will share the
   matcher. Commands run from the palette come first until Osmium closes.
   The one-line **text field** is a `Buffer` limited to one line. Contexts
-  are now "editor", "field", "palette", "menu", "tree", "naming", "find" and
-  "replace".
+  are now "editor", "field", "palette", "menu", "tree", "naming", "find",
+  "replace", "search" and "results".
 - Themes are settings files of the same format. Light and dark ship
   built-in.
 - **Settings and themes, decided (2026-12-21):** a theme names its colors
@@ -1409,6 +1409,50 @@ How that's built:
   searches, for find in files too.
 - Still to come: our own regex engine.
 
+#### Find and replace in files
+
+- **Decided: a Search panel**, which docks like the file tree and starts as a
+  tab beside it. Ctrl+Shift+F opens it, and Ctrl+Shift+H with the field for
+  replacing. What's found is grouped by file, one row for each line. A click
+  or Enter opens it there; F4 and Shift+F4 go to the next and previous one
+  from anywhere.
+- **Decided: it searches while the user types**, 120 ms after the last
+  letter. A new search stops the one before, whose results stay until there
+  are others. Enter searches again, with the files listed anew.
+- **Decided: the panel's text is its own.** Opening a result hands it to the
+  find box, so F3 goes on in that file. The find box doesn't change the panel.
+- **Decided: replacing changes closed files on disk**, and open ones in their
+  tab, where they're unsaved and undo works as usual. It **asks first**, with
+  the number of matches and files. **One command takes it all back**
+  ("Undo Replace in Files", also a button in the panel), except in files that
+  were changed since. That's for the latest replacement, until Osmium closes.
+- Delete leaves a line or a file out of the results, and so out of the
+  replacement.
+- What git ignores isn't searched, nor are links to folders, files that
+  aren't text (a zero byte in the first 8000), or files over 100 MB. The
+  panel says how many couldn't be read.
+- It stops at about 100,000 matches, and shows a "+" then.
+
+How that's built:
+
+- `project/FileSearch` and `FileReplace` do it for one file. `FolderSearch`
+  is what the panel shows, `FolderReplace` replaces and takes back, and
+  `SearchView` is the panel. `osmium_project` uses `osmium_buffer` for it.
+- **Several workers search at once.** Each takes one file after another for
+  30 ms and then lets other jobs go first, and one worker stays free. Results
+  come in the file tree's order.
+- **Open files are searched as they are in the editor**, and again after each
+  edit, only that one. Other changes on disk show up with the next search.
+- Each match keeps its place in the file and nothing more. Before replacing,
+  the file is read again: if any of its matches isn't there any more, it's
+  left alone. To take it back there's a hash of the new text, the places, and
+  what was there.
+- Replacing takes turns with saves, 32 files at a time. While it's running
+  Osmium doesn't quit.
+- Measured (2026-12-22, on 24 threads): Osmium's 228 files take 2 ms, 35,000
+  files 43 ms once the system has them in memory (500 ms before), and 208,000
+  files 0.4 to 2 s. The main thread was never busy for more than 3 ms.
+
 #### Order of work
 
 **Decided:** in steps, each with its own walkthrough. The first of the
@@ -1422,7 +1466,8 @@ three agreed on is split here, as docking makes it larger.
    2026-12-22.)*
 
 The rest of milestone 4 follows in this order (**decided**): quick open
-*(built 2026-12-22)*, find in a file *(plain text built 2026-12-22)*, find in files, session restore with recent folders and
+*(built 2026-12-22)*, find in a file *(plain text built 2026-12-22)*, find in files
+*(plain text built 2026-12-22)*, session restore with recent folders and
 the project's own settings, then UTF-16 and zoom.
 
 **Decided** for searching: first plain text, with whole words and matching
@@ -1632,6 +1677,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | M4 starts with the folder, then quick open, find in a file, find in files; own regex engine after plain search; searching on workers | §10.6 | 2026-12-22 |
 | Quick open: the palette's box; listed each time it opens; recent files first; matching on a worker | §10.6 | 2026-12-22 |
 | Find in a file: jumps while typing; text and options shared, a box per pane; replacing in the file or the selection | §10.6 | 2026-12-22 |
+| Find in files: a Search panel, searching while typing; replaces on disk after asking, with an undo | §10.6 | 2026-12-22 |
 | Features without a milestone placed in M4, M5 and M6; minimap moved to M5, after M4 | §13 | 2026-12-22 |
 
 ### 15.2 Open

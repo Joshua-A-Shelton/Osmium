@@ -19,6 +19,10 @@ void TextView::setStyle(const TextViewStyle& newStyle)
 
 void TextView::setTextState(TextState* newState)
 {
+    if (newState && newState->reveal)
+    {
+        requestLayout();
+    }
     if (newState == state)
     {
         return;
@@ -43,6 +47,17 @@ void TextView::displayScaleChanged()
 
 void TextView::layout()
 {
+    if (state && std::exchange(state->reveal, false))
+    {
+        // In the middle, unless it's in sight already.
+        double line = static_cast<double>(state->buffer().text().lineOf(state->primaryCursor().head));
+        double visible = static_cast<double>(bounds().height / metrics().lineHeight);
+        if (line < state->scroll.line || line + 1.0 > state->scroll.line + visible)
+        {
+            state->scroll.line = std::max(0.0, std::floor(line - visible / 2.0));
+        }
+        revealCaret();
+    }
     clampScroll();
 }
 

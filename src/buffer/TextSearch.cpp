@@ -62,10 +62,10 @@ bool isInsideWord(std::string_view text, size_t offset)
            isWordCharacter(characterAt(text, offset));
 }
 
-} // namespace
-
-SearchResult findAll(const Rope& text, const SearchQuery& query, TextRange range, const std::atomic<bool>& cancelled,
-                     size_t most)
+// `size`: the text's. `read` appends a part of it to a string.
+template <class Read>
+SearchResult search(size_t size, const Read& read, const SearchQuery& query, TextRange range,
+                    const std::atomic<bool>& cancelled, size_t most)
 {
     SearchResult result;
     std::string wanted = query.text;
@@ -77,7 +77,7 @@ SearchResult findAll(const Rope& text, const SearchQuery& query, TextRange range
     {
         foldText(wanted);
     }
-    size_t end = std::min(range.end, text.size());
+    size_t end = std::min(range.end, size);
     std::string block;
     for (size_t position = range.start; position < end && !cancelled;)
     {
@@ -87,7 +87,7 @@ SearchResult findAll(const Rope& text, const SearchQuery& query, TextRange range
         size_t from = position - std::min(position, longestCharacter);
         size_t blockEnd = std::min(end, position + blockSize);
         block.clear();
-        text.appendText(from, std::min(text.size(), blockEnd + wanted.size() + longestCharacter), block);
+        read(from, std::min(size, blockEnd + wanted.size() + longestCharacter), block);
         if (!query.matchCase)
         {
             foldText(block);
@@ -113,6 +113,21 @@ SearchResult findAll(const Rope& text, const SearchQuery& query, TextRange range
         position = result.matches.empty() ? blockEnd : std::max(blockEnd, result.matches.back().end);
     }
     return result;
+}
+
+} // namespace
+
+SearchResult findAll(const Rope& text, const SearchQuery& query, TextRange range, const std::atomic<bool>& cancelled,
+                     size_t most)
+{
+    auto read = [&](size_t start, size_t end, std::string& out) { text.appendText(start, end, out); };
+    return search(text.size(), read, query, range, cancelled, most);
+}
+
+SearchResult findAll(std::string_view text, const SearchQuery& query, const std::atomic<bool>& cancelled, size_t most)
+{
+    auto read = [&](size_t start, size_t end, std::string& out) { out += text.substr(start, end - start); };
+    return search(text.size(), read, query, {0, text.size()}, cancelled, most);
 }
 
 } // namespace osmium::buffer

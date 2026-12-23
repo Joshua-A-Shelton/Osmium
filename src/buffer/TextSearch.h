@@ -1,12 +1,14 @@
 #pragma once
 
-// Finds a text in a Rope (spec §10.6). For a worker, on a snapshot.
+// Finds a text in a Rope, or in a file that was read (spec §10.6). For a
+// worker, on a snapshot.
 
 #include "buffer/Rope.h"
 
 #include <atomic>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace osmium::buffer {
@@ -39,6 +41,9 @@ constexpr size_t mostMatches = 1'000'000;
 // All matches within `range`, or `most` of them. None if the query's text is
 // empty. Gives up once `cancelled` is set.
 SearchResult findAll(const Rope& text, const SearchQuery& query, TextRange range, const std::atomic<bool>& cancelled,
+                     size_t most = mostMatches);
+// The same, in all of a text.
+SearchResult findAll(std::string_view text, const SearchQuery& query, const std::atomic<bool>& cancelled,
                      size_t most = mostMatches);
 
 } // namespace osmium::buffer

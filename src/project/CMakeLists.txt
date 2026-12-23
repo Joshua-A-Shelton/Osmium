@@ -1,9 +1,13 @@
 # project: the folder that's open (spec §10.6): its file tree,
 # .gitignore, noticing changes on disk (which has a thread), the system's
-# trash, the list for quick open, and later searching. No widgets, so all of it is unit tested.
+# trash, the list for quick open, and searching and replacing in files. No widgets, so all of it is unit tested.
 add_library(osmium_project STATIC
     FileList.h
     FileList.cpp
+    FileReplace.h
+    FileReplace.cpp
+    FileSearch.h
+    FileSearch.cpp
     FileTree.h
     FileTree.cpp
     FolderChanges.h
@@ -19,4 +23,4 @@ if(WIN32)
 else()
     target_sources(osmium_project PRIVATE FolderWatcherLinux.cpp TrashLinux.cpp)
 endif()
-target_link_libraries(osmium_project PUBLIC osmium_core)
+target_link_libraries(osmium_project PUBLIC osmium_core osmium_buffer)

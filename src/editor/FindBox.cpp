@@ -257,31 +257,31 @@ void FindBox::layout()
     float right = bounds().x + bounds().width - padding;
     float top = bounds().y + padding;
     float secondTop = top + m.lineHeight + padding;
-    auto widthOf = [&](std::string_view label) {
-        return std::round(static_cast<float>(columnsOf(label, tabWidth) + 2) * m.advance);
-    };
+    auto widthOf = [&](std::string_view label) { return TextButtons::widthOf(label, m); };
 
     float left = bounds().x + padding;
     std::string_view fold = replaces ? "▾" : "▸";
-    buttons.push_back({"find.toggleReplace", fold, {left, top, widthOf(fold), m.lineHeight}});
+    buttons.add("find.toggleReplace", fold, {left, top, widthOf(fold), m.lineHeight});
     left += widthOf(fold) + gap;
 
     // From the right end, as far as there's room beside the field: what
     // matters most comes first.
     struct Part
     {
-        Button button; // without a command: the number of matches
+        std::string_view command; // none: the number of matches
+        std::string_view label;
+        bool isOn;
         float width;
         int order; // from left to right
     };
     std::vector<Part> parts = {
-        {{"find.close", "×"}, widthOf("×"), 6},
-        {{}, static_cast<float>(countWidth) * m.advance, 3},
-        {{"find.next", "↓"}, widthOf("↓"), 5},
-        {{"find.previous", "↑"}, widthOf("↑"), 4},
-        {{"find.matchCase", "Aa", {}, settings.query.matchCase}, widthOf("Aa"), 0},
-        {{"find.wholeWords", "Word", {}, settings.query.wholeWords}, widthOf("Word"), 1},
-        {{"find.inSelection", "Selection", {}, finder.limit().has_value()}, widthOf("Selection"), 2},
+        {"find.close", "×", false, widthOf("×"), 6},
+        {"", "", false, static_cast<float>(countWidth) * m.advance, 3},
+        {"find.next", "↓", false, widthOf("↓"), 5},
+        {"find.previous", "↑", false, widthOf("↑"), 4},
+        {"find.matchCase", "Aa", settings.query.matchCase, widthOf("Aa"), 0},
+        {"find.wholeWords", "Word", settings.query.wholeWords, widthOf("Word"), 1},
+        {"find.inSelection", "Selection", finder.limit().has_value(), widthOf("Selection"), 2},
     };
     float room = right - left - static_cast<float>(shortestField) * m.advance;
     size_t fitting = 0;
@@ -295,17 +295,16 @@ void FindBox::layout()
     std::ranges::sort(parts, {}, &Part::order);
     float fieldWidth = std::max(0.0f, std::round(right - used - left));
     float x = left + fieldWidth + gap;
-    for (Part& part : parts)
+    for (const Part& part : parts)
     {
         ui::Rect partRect = {x, top, part.width, m.lineHeight};
-        if (part.button.command.empty())
+        if (part.command.empty())
         {
             countRect = partRect;
         }
         else
         {
-            part.button.rect = partRect;
-            buttons.push_back(part.button);
+            buttons.add(part.command, part.label, partRect, part.isOn);
         }
         x += part.width + gap;
     }
@@ -321,45 +320,38 @@ void FindBox::layout()
     fieldWidth = std::clamp(right - left - buttonsWidth, 0.0f, fieldWidth);
     place(*replacementField, {left, secondTop, fieldWidth, m.lineHeight});
     x = left + fieldWidth + gap;
-    buttons.push_back({"find.replace", "Replace", {x, secondTop, widthOf("Replace"), m.lineHeight}});
+    buttons.add("find.replace", "Replace", {x, secondTop, widthOf("Replace"), m.lineHeight});
     x += widthOf("Replace") + gap;
-    buttons.push_back({"find.replaceAll", "Replace All", {x, secondTop, widthOf("Replace All"), m.lineHeight}});
+    buttons.add("find.replaceAll", "Replace All", {x, secondTop, widthOf("Replace All"), m.lineHeight});
 }
 
 // --- Input ------------------------------------------------------------------------
 
-const FindBox::Button* FindBox::buttonAt(float x, float y) const
-{
-    auto found = std::ranges::find_if(buttons, [&](const Button& button) { return button.rect.contains(x, y); });
-    return found != buttons.end() ? &*found : nullptr;
-}
-
 void FindBox::pointerLeft()
 {
-    hovered = {};
-    requestRedraw();
+    if (buttons.pointerLeft())
+    {
+        requestRedraw();
+    }
 }
 
 bool FindBox::handleEvent(const platform::Event& event)
 {
     using platform::EventType;
-    const Button* button = buttonAt(event.x, event.y);
-    std::string_view command = button ? button->command : std::string_view();
     switch (event.type)
     {
     case EventType::MouseDown:
-        pressed = event.button == platform::MouseButton::Left ? command : std::string_view();
+        buttons.press(event);
         return true;
     case EventType::MouseUp:
-        if (std::string_view released = std::exchange(pressed, {}); !released.empty() && released == command)
+        if (std::string_view command = buttons.release(event); !command.empty())
         {
             runCommand(command);
         }
         return true;
     case EventType::MouseMoved:
-        if (command != hovered)
+        if (buttons.pointerAt(event.x, event.y))
         {
-            hovered = command;
             requestRedraw();
         }
         return true;
@@ -386,15 +378,6 @@ std::string FindBox::countText() const
     return current ? std::format("{} of {}{}", *current + 1, count, more) : std::format("{}{} found", count, more);
 }
 
-Result<void> FindBox::drawLabel(render::DrawList& list, std::string_view text, const ui::Rect& where,
-                                render::Color color, uint16_t clip)
-{
-    LineMetrics m = metrics();
-    float width = static_cast<float>(columnsOf(text, tabWidth)) * m.advance;
-    return painter.drawLine(list, text, m, tabWidth, std::round(where.x + (where.width - width) / 2.0f),
-                            where.y + m.baseline, where.x, where.x + where.width, color, clip);
-}
-
 Result<void> FindBox::draw(render::DrawList& list)
 {
     const ui::Rect& area = bounds();
@@ -406,23 +389,16 @@ Result<void> FindBox::draw(render::DrawList& list)
     list.addRect(area.x, area.y, area.width, area.height, theme.popup);
     list.addRect(area.x, area.y + area.height - line, area.width, line, theme.border);
     uint16_t clip = list.addClip(area.x, area.y, area.width, area.height);
-    uint8_t radius = static_cast<uint8_t>(std::round(3.0f * displayScale()));
-    for (const Button& button : buttons)
+    LineMetrics m = metrics();
+    if (Result<void> drawn = buttons.draw(list, painter, theme, m, displayScale(), clip); !drawn)
     {
-        if (button.isOn || button.command == hovered)
-        {
-            list.addRect(button.rect.x, button.rect.y, button.rect.width, button.rect.height,
-                         button.isOn ? theme.selection : theme.border, radius, clip);
-        }
-        if (Result<void> drawn =
-                drawLabel(list, button.label, button.rect, button.isOn ? theme.text : theme.mutedText, clip);
-            !drawn)
-        {
-            return drawn;
-        }
+        return drawn;
     }
-    bool isMissing = finder.matches().empty();
-    return drawLabel(list, countText(), countRect, isMissing ? theme.error : theme.mutedText, clip);
+    std::string count = countText(); // in the middle of its place
+    float width = static_cast<float>(columnsOf(count, tabWidth)) * m.advance;
+    return painter.drawLine(list, count, m, tabWidth, std::round(countRect.x + (countRect.width - width) / 2.0f),
+                            countRect.y + m.baseline, countRect.x, countRect.x + countRect.width,
+                            finder.matches().empty() ? theme.error : theme.mutedText, clip);
 }
 
 } // namespace osmium::editor

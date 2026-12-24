@@ -332,6 +332,7 @@ void AppWindow::applySettings()
     style.lineSpacing = static_cast<float>(settings.lineHeight);
     style.tabWidth = settings.tabWidth;
     style.closePairs = settings.closePairs;
+    style.minimap = shared.minimap.value_or(settings.minimap);
     panes->setStyle(style);
     systemWindow.setOwnTitleBar(settings.ownTitleBar);
     titleBar->setOwn(settings.ownTitleBar);

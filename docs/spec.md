@@ -175,7 +175,7 @@ and say clearly how to install one when it's missing.
 - Syntax highlighting (§8.4), with semantic highlighting from the
   language server layered on top.
 - Tabs, split panes (horizontal/vertical), minimap (**Decided
-  2026-12-19:** in v1, part of M3).
+  2026-12-19:** in v1) and scrollbar (§8.6).
 
 **Workspace**
 - Open a folder as the workspace; file tree with create, rename, delete
@@ -603,6 +603,29 @@ line of a block, so everything that works with several cursors works with it.
   any other text is pasted as usual.
 
 In a 30 MB file, typing a bracket or Enter takes well under a millisecond.
+
+### 8.6 Minimap and scrollbar
+
+**Decided and built (2026-12-23).** At the right of each file's text
+(`editor/Overview.h`).
+
+- **The minimap** draws each word as a bar in its color: a line is 2 logical
+  pixels high, a column 1 wide, and 100 columns are shown. It has a frame around
+  what's in view, and shows selections and what was found.
+- **A file that doesn't fit moves along**, so the lines always have the same
+  size, and the end is reached when the text's is. Only the lines in it are read,
+  so the file's length doesn't matter.
+- **The scrollbar** is for the whole file, with marks for the cursor and for what
+  was found. It's there without the minimap, too.
+- Both are dragged by the frame or the thumb; a click elsewhere goes there first.
+- **On by default**; `editor.minimap` or "Show or Hide Minimap" (Ctrl+K Ctrl+M)
+  turn it off. The command counts for all windows, until Osmium ends or the
+  settings are saved. A pane where less than 60 columns were left for text has
+  none.
+
+Everything is plain rectangles, made anew for each frame: about 2,000 of them
+for 400 lines, in 0.3 ms (measured in a release build), also in a file of
+400,000 lines.
 
 ## 9. Plugins
 
@@ -1857,7 +1880,7 @@ workspaces), M5 (the editing helpers, column selection) and M6
 | M2 | Editing | Text buffer (§7), cursor, selection, typing, undo/redo, save; unit and randomized tests. **Decided (2026-12-21):** built **all at once**; an **`editor::Buffer`** in the GPU-free `osmium_document` library holds the text, cursors, undo log and saved state, and saves (the view draws it); the model holds **multiple cursors and selections from the start**; undo as in §7; **saving** writes a temporary file beside the original and renames it over, falling back to writing in place where a rename would break something (hard links, an owner or permissions that can't be kept, a folder that can't be written), a symlink's target is what's written (Vim's `backupcopy=auto` approach), and a **read-only file is refused** with an error (Save As still works); the **caret blinks** whenever the window has focus (a small, deliberate exception to idle CPU, §1); with **unsaved changes**, closing the file or quitting asks: save, discard or cancel (a system message box) (opening asked too, until tabs arrived in M3; saves write the text as it was when asked for, in order); a **kill signal** (SIGTERM, or Ctrl+C in the terminal) quits at once, without asking |
 | M3 | Editor shell | UI toolkit; tabs, splits, command palette, keybindings, settings, themes, status bar. **Decided (2026-12-21):** built in slices; before the first, opening and saving move out of `main.cpp` into a GPU-free class with its own tests; the first slice is the **UI toolkit (§10.1) and tabs** (built 2026-12-21). **Tabs, decided (2026-12-21):** Ctrl+Tab goes through files by how recently they were active; opening an open file switches to its tab; Ctrl+W, a middle click or the × closes a tab, asking about unsaved changes; closing the last leaves the start screen; quitting asks about each changed file in turn, and cancelling keeps everything open. The second slice is **commands, shortcuts and the user's key file** (§10.2, built 2026-12-21), the third the **command palette** (§10.2, built 2026-12-21), and the fourth **settings and themes** (§10.2, built 2026-12-21). The fifth was **panes, tearable tabs and windows** (§10.5, built 2026-12-22). The **minimap** moved to M5 (2026-12-22) |
 | M4 | Workspace | File tree, file watcher, quick open, find and replace in file, find in files, `.gitignore`; recent files and workspaces; **session restore**, with unsaved changes; opening UTF-16 files; font and UI zoom |
-| M5 | Highlighting | **First step built 2026-12-23: lexers and colors (§8.4).** **The editing helpers and column selection, too (§8.5).** Next the minimap. Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
+| M5 | Highlighting | **First step built 2026-12-23: lexers and colors (§8.4).** **The editing helpers and column selection, too (§8.5), and the minimap with a scrollbar (§8.6): all built.** Lexer format, C++ and C# lexers, incremental re-lexing; the editing helpers that need to know strings and comments: **auto-indent, bracket matching, auto-closing pairs, comment toggle**; column selection; the **minimap** (from M3), which can then show the colors |
 | M6 | LSP | JSON-RPC, clangd: diagnostics, completion, hover, go to definition, then the rest of §5.1; then C#; **notifications** for problems (§5.1), as servers are the first to need them |
 | M7 | Terminal | PTY, VT parser, terminal panel |
 | M8 | Tasks | Task definitions, CMake and dotnet presets, problem matchers |
@@ -1978,6 +2001,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Lexers: regex rules in states; the state of each line kept, lines colored as they're shown; one file per language; few guesses | §8.4 | 2026-12-23 |
 | Editing helpers: indented as the file is; pairs closed only where nothing follows; levels by brackets; pasted lines moved as an undo step of their own; the pair at the cursor marked | §8.5 | 2026-12-23 |
 | Column selection: a cursor for each line that reaches the block; Alt+drag, middle drag, Alt+Shift+arrows; pasted as a block | §8.5 | 2026-12-23 |
+| Minimap: words as colored bars, moves along with long files, on by default but not in narrow panes; a thin scrollbar with marks for the whole file | §8.6 | 2026-12-23 |
 
 ### 15.2 Open
 

@@ -31,6 +31,7 @@ void TextView::setTextState(TextState* newState, Highlighter* fileHighlighter)
     }
     state = newState;
     dragUnit = DragUnit::None;
+    overviewDrag.reset();
     clampScroll(); // the view may have another size than when it was last shown
 }
 
@@ -93,7 +94,7 @@ void TextView::clampScroll()
     double lastLine = static_cast<double>(state->buffer().text().lineCount() - 1);
     state->scroll.line = std::clamp(state->scroll.line, 0.0, lastLine);
     // Sideways: until the widest line's end is in view, with a little room.
-    float textWidth = std::max(0.0f, bounds().width - textOffset(m));
+    float textWidth = std::max(0.0f, textRight() - bounds().x - textOffset(m));
     float visibleColumns = m.advance > 0 ? textWidth / m.advance : 0;
     double widest = static_cast<double>(state->buffer().widestLine()) + 4.0;
     state->scroll.column = std::clamp(state->scroll.column, 0.0, std::max(0.0, widest - visibleColumns));
@@ -194,7 +195,7 @@ void TextView::revealCaret()
     {
         state->scroll.line = line + 1.0f + lineMargin - visibleLines;
     }
-    float visibleColumns = std::max(0.0f, (bounds().width - textOffset(m)) / m.advance);
+    float visibleColumns = std::max(0.0f, (textRight() - bounds().x - textOffset(m)) / m.advance);
     float columnMargin = std::min(4.0f, std::floor(visibleColumns / 4.0f));
     if (column - columnMargin < state->scroll.column)
     {
@@ -242,7 +243,7 @@ size_t TextView::offsetAt(float x, float y) const
 
 bool TextView::isOverText(float x, float y) const
 {
-    return state && x >= bounds().x + gutterWidth(metrics()) && x < bounds().x + bounds().width && y >= bounds().y &&
+    return state && x >= bounds().x + gutterWidth(metrics()) && x < textRight() && y >= bounds().y &&
            y < bounds().y + bounds().height;
 }
 
@@ -271,7 +272,7 @@ Result<void> TextView::drawText(render::DrawList& list, std::string_view text, d
 Result<void> TextView::draw(render::DrawList& list)
 {
     Metrics m = metrics();
-    float right = bounds().x + bounds().width;
+    float right = textRight();
     float bottom = bounds().y + bounds().height;
 
     if (!state)
@@ -292,7 +293,7 @@ Result<void> TextView::draw(render::DrawList& list)
     list.addRect(bounds().x, bounds().y, gutter, bounds().height, theme.gutter);
     float textLeft = bounds().x + textOffset(m);
     uint16_t gutterClip = list.addClip(bounds().x, bounds().y, gutter, bounds().height);
-    uint16_t textClip = list.addClip(bounds().x + gutter, bounds().y, std::max(0.0f, bounds().width - gutter),
+    uint16_t textClip = list.addClip(bounds().x + gutter, bounds().y, std::max(0.0f, right - bounds().x - gutter),
                                      bounds().height);
 
     // Each line is read from its start up to the last visible column, and
@@ -432,6 +433,8 @@ Result<void> TextView::draw(render::DrawList& list)
             }
         }
     }
+    drawMinimap(list);
+    drawScrollbar(list);
     return {};
 }
 

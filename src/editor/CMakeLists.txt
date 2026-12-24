@@ -51,6 +51,8 @@ add_library(osmium_document STATIC
     PaletteList.cpp
     Fonts.h
     Fonts.cpp
+    Overview.h
+    Overview.cpp
     PaneLayout.h
     PaneLayout.cpp
     PickerList.h
@@ -124,5 +126,6 @@ add_library(osmium_editor STATIC
     TitleBar.cpp
     TextView.h
     TextView.cpp
-    TextViewInput.cpp)
+    TextViewInput.cpp
+    TextViewOverview.cpp)
 target_link_libraries(osmium_editor PUBLIC osmium_document osmium_project osmium_platform osmium_text osmium_render osmium_ui)

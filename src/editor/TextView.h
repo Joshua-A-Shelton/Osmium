@@ -4,6 +4,7 @@
 // text beside them with its selections and carets, scrolled smoothly in
 // pixels. It shows a TextState, keeps its caret in sight, and turns
 // commands, typed text and the mouse into calls on it (TextViewInput.cpp).
+// On the right are the minimap and the scrollbar (TextViewOverview.cpp).
 // Only the visible lines are read from the rope and laid out, each
 // frame, so the cost of a frame doesn't depend on the file's size.
 
@@ -12,6 +13,7 @@
 #include "editor/Commands.h"
 #include "editor/Finder.h"
 #include "editor/Highlighter.h"
+#include "editor/Overview.h"
 #include "editor/TextPainter.h"
 #include "editor/TextState.h"
 #include "editor/Theme.h"
@@ -19,6 +21,7 @@
 #include "ui/Widget.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,7 +34,8 @@ struct TextViewStyle
     float lineSpacing = 1.4f; // line height, as a multiple of the font size
     size_t tabWidth = 4;
     float caretWidth = 2.0f; // logical units
-    bool closePairs = true; // as the setting
+    bool closePairs = true; // as the settings
+    bool minimap = true;
 };
 
 class TextView : public ui::Widget
@@ -128,6 +132,7 @@ public:
         return true;
     }
     void focusGained() override;
+    void pointerLeft() override;
     platform::PointerShape pointerShape(float x, float y) const override;
 
 protected:
@@ -167,12 +172,32 @@ private:
     // the view's left edge. Drawing and the scroll limit both use these.
     float gutterWidth(const Metrics& m) const;
     float textOffset(const Metrics& m) const;
+    float textRight() const; // where the text's part of the view ends
     // The vertical scroll in whole pixels (glyphs sit on whole pixels).
     double scrollPixelsY(const Metrics& m) const;
     void scrollBy(double lines, double columns);
     void clampScroll();
     Result<void> drawText(render::DrawList& list, std::string_view text, double x, float baseline, float left,
                           float right, render::Color color, uint16_t clip);
+
+    // --- Beside the text ---
+    enum class OverviewPart
+    {
+        Minimap,
+        Scrollbar,
+    };
+    float scrollbarWidth() const;
+    float minimapWidth() const; // 0 if there's none
+    ScrolledText scrolledText() const;
+    float mapStep() const; // a line's height in the minimap
+    MinimapLayout minimapLayout() const;
+    ScrollbarLayout scrollbarLayout() const;
+    void drawMinimap(render::DrawList& list);
+    void drawScrollbar(render::DrawList& list);
+    std::optional<OverviewPart> overviewAt(float x) const;
+    void setOverviewHover(std::optional<OverviewPart> part);
+    void grabOverview(OverviewPart part, float y);
+    void dragOverview(float y);
 
     TextPainter& painter;
     TextPainter& messagePainter;
@@ -191,12 +216,16 @@ private:
     TextRange dragOrigin; // the word or line the drag started on
     LineColumn dragCorner; // where one for columns started, and
     bool dragMoved = false; // whether it went anywhere: before, it's a click
+    std::optional<OverviewPart> overviewDrag;
+    std::optional<OverviewPart> overviewHover;
+    float overviewGrabbedAt = 0; // from the top of its frame or thumb
     bool caretVisible = true;
     std::string message;
     // Reused for each visible line.
     std::string lineText;
     std::vector<Lexer::Token> tokens;
     std::vector<TextPainter::ColorSpan> lineColors;
+    std::vector<OverviewBar> overviewBars;
 };
 
 } // namespace osmium::editor

@@ -27,6 +27,12 @@ bool TextView::handleEvent(const platform::Event& event)
     case EventType::MouseDown:
         return handleMouseDown(event);
     case EventType::MouseMoved:
+        setOverviewHover(dragUnit == DragUnit::None ? overviewAt(event.x) : std::nullopt);
+        if (overviewDrag)
+        {
+            dragOverview(event.y);
+            return true;
+        }
         if (dragUnit == DragUnit::None)
         {
             return false;
@@ -44,6 +50,12 @@ bool TextView::handleEvent(const platform::Event& event)
         }
         return true;
     case EventType::MouseUp:
+        if (overviewDrag && event.button == platform::MouseButton::Left)
+        {
+            overviewDrag.reset();
+            requestRedraw();
+            return true;
+        }
         if (event.button == dragButton)
         {
             dragUnit = DragUnit::None;
@@ -75,6 +87,11 @@ platform::PointerShape TextView::pointerShape(float x, float y) const
 {
     return isOverText(x, y) || dragUnit != DragUnit::None ? platform::PointerShape::Text
                                                           : platform::PointerShape::Arrow;
+}
+
+void TextView::pointerLeft()
+{
+    setOverviewHover(std::nullopt);
 }
 
 void TextView::focusGained()
@@ -172,6 +189,14 @@ bool TextView::handleText(const std::string& text)
 // button, selects columns.
 bool TextView::handleMouseDown(const platform::Event& event)
 {
+    if (std::optional<OverviewPart> part = overviewAt(event.x))
+    {
+        if (event.button == platform::MouseButton::Left)
+        {
+            grabOverview(*part, event.y);
+        }
+        return true;
+    }
     if (event.button == platform::MouseButton::Middle)
     {
         if (dragUnit == DragUnit::None)

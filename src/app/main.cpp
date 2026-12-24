@@ -182,6 +182,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::optional<Clock::time_point> sessionDue;
     editor::Zoom zoom = store.zoom();
     std::optional<Clock::time_point> zoomDue; // to be saved
+    std::optional<bool> minimap; // switched on or off, which counts until the settings are saved
     int restoring = 0; // until it's 0, there's no whole session to save
     editor::UnsavedBackup backup(
         {
@@ -752,6 +753,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         case editor::UserFiles::Kind::Settings:
         {
             std::vector<std::string> problems = userFiles.loadSettings();
+            minimap.reset();
             applySettings();
             report(problems);
             break;
@@ -888,6 +890,14 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {"zoom.textOut", zoomBy("zoom.textOut")},
         {"zoom.reset", zoomBy("zoom.reset")},
         {"files.toggle", [&](AppWindow&) { workspace.togglePanel(PanelKind::Files); }},
+        {"minimap.toggle",
+         [&](AppWindow&) {
+             minimap = !minimap.value_or(userFiles.settings().minimap);
+             for (const std::unique_ptr<AppWindow>& window : windows)
+             {
+                 window->applySettings();
+             }
+         }},
         {"files.focus", [&](AppWindow&) { workspace.focusPanel(PanelKind::Files); }},
         {"files.newFile", inFileTree("files.newFile")},
         {"files.newFolder", inFileTree("files.newFolder")},
@@ -1004,6 +1014,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .buttonImages = buttonImages,
         .buttons = desktopButtons(),
         .zoom = zoom,
+        .minimap = minimap,
         .tornOff = {},
         .recentCommands = {},
         .dragLeaves = {},

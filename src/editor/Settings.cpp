@@ -90,6 +90,14 @@ constexpr Setting settingList[] = {
          s.closePairs = v.boolean() ? *v.boolean() : s.closePairs;
          return v.boolean() != nullptr;
      }},
+    {"editor.minimap", "true",
+     "Whether there's a small picture of the file beside its text. Panes too\n"
+     "narrow for it don't have one.",
+     "true or false",
+     [](const Json& v, Settings& s) {
+         s.minimap = v.boolean() ? *v.boolean() : s.minimap;
+         return v.boolean() != nullptr;
+     }},
     {"editor.caretBlink", "true", "Whether the caret blinks.", "true or false",
      [](const Json& v, Settings& s) {
          s.caretBlink = v.boolean() ? *v.boolean() : s.caretBlink;

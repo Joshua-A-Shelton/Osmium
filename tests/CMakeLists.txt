@@ -22,6 +22,7 @@ add_executable(osmium_tests
     editor/BufferTests.cpp
     editor/TextDiffTests.cpp
     editor/TextStateTests.cpp
+    editor/OverviewTests.cpp
     editor/PaneLayoutTests.cpp
     editor/WorkspaceTests.cpp
     editor/ZoomTests.cpp

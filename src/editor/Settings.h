@@ -22,6 +22,7 @@ struct Settings
     size_t tabWidth = 4;
     bool insertSpaces = true; // to indent files whose lines don't say; else tabs
     bool closePairs = true;   // adds the closing bracket or quote
+    bool minimap = true;      // beside files' text
     bool caretBlink = true;
     bool ownTitleBar = true; // drawn by Osmium, not by the system
     double cornerRadius = 6; // of a window with that, in logical pixels; 0 for square corners

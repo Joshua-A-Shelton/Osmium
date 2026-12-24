@@ -64,7 +64,8 @@ public:
         editor::PaneArea::Finding finding;
         editor::ButtonImages& buttonImages;
         editor::ButtonLayout buttons; // applySettings() after changing these or the images,
-        const editor::Zoom& zoom;     // or this
+        const editor::Zoom& zoom;     // or one of these
+        const std::optional<bool>& minimap; // whether to show it, instead of what the setting says
         // The new window, by its number, that was made by dragging a tab
         // outside: it goes where the pointer is.
         std::optional<uint64_t> tornOff;

@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
+#include <numbers>
 #include <utility>
 
 namespace osmium::editor {
@@ -348,12 +350,25 @@ Result<void> WindowButtons::drawPlain(render::DrawList& list, size_t index)
         break;
     case WindowButton::Close:
     {
-        // The one with slanted lines, so it comes from the font.
-        LineMetrics m = painter.metrics(18.0f * scale, 1.0f);
-        float baseline = std::round(area.y + (area.height - m.lineHeight) / 2.0f) + m.baseline;
-        uint16_t clip = list.addClip(area.x, area.y, area.width, area.height);
-        return painter.drawLine(list, "×", m, tabWidth, std::round(area.x + (area.width - painter.width("×", m)) / 2.0f), baseline,
-                                area.x, area.x + area.width, color, clip);
+        // Slanted lines, pixel by pixel: each as opaque as it's covered. (The
+        // font's × has another size in each font.)
+        int side = static_cast<int>(size);
+        for (int row = 0; row < side; ++row)
+        {
+            for (int column = 0; column < side; ++column)
+            {
+                int toDiagonal = std::min(std::abs(row - column), std::abs(row + column - (side - 1)));
+                float distance = static_cast<float>(toDiagonal) / std::numbers::sqrt2_v<float>;
+                float covered = std::min(1.0f, line / 2.0f + 0.5f - distance);
+                if (covered > 0.0f)
+                {
+                    render::Color faded = color;
+                    faded.a *= covered;
+                    list.addRect(x + static_cast<float>(column), y + static_cast<float>(row), 1.0f, 1.0f, faded);
+                }
+            }
+        }
+        break;
     }
     }
     return {};

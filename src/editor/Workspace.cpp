@@ -628,17 +628,24 @@ Tab* Workspace::findPanel(PanelKind panel) const
     return nullptr;
 }
 
+// The Problems panel starts across the bottom, the others at the left.
+static bool startsAtLeft(PanelKind panel)
+{
+    return panel != PanelKind::Problems;
+}
+
 // After the tab of another panel, or where one was that's hidden now.
 PanelPlace Workspace::placeBesidePanels() const
 {
     for (const std::unique_ptr<Pane>& pane : paneList)
     {
-        if (std::ranges::any_of(pane->tabs, [](const auto& tab) { return tab->panel() != nullptr; }))
+        if (std::ranges::any_of(pane->tabs, [](const auto& tab) { return tab->panel() && startsAtLeft(*tab->panel()); }))
         {
             return {pane->number, pane->tabs.size()};
         }
     }
-    return !panelPlaces.empty() ? PanelPlace{panelPlaces.begin()->second.pane, SIZE_MAX} : PanelPlace{};
+    auto hidden = std::ranges::find_if(panelPlaces, [](const auto& item) { return startsAtLeft(item.first); });
+    return hidden != panelPlaces.end() ? PanelPlace{hidden->second.pane, SIZE_MAX} : PanelPlace{};
 }
 
 void Workspace::showPanel(PanelKind panel)
@@ -653,7 +660,7 @@ void Workspace::showPanel(PanelKind panel)
     }
     if (!panelPlaces.contains(panel))
     {
-        panelPlaces[panel] = placeBesidePanels();
+        panelPlaces[panel] = startsAtLeft(panel) ? placeBesidePanels() : PanelPlace{};
     }
     PanelPlace place = panelPlaces[panel];
     Pane* pane = findPane(place.pane);
@@ -664,7 +671,7 @@ void Workspace::showPanel(PanelKind panel)
         if (!known)
         {
             place.pane = ++lastNumber;
-            windowList.front()->layout.addAtEdge(Side::Left, place.pane, true);
+            windowList.front()->layout.addAtEdge(startsAtLeft(panel) ? Side::Left : Side::Down, place.pane, true);
         }
         pane = &addPaneWithNumber(place.pane);
     }

@@ -24,6 +24,8 @@ constexpr int smallestHeight = 240;
 
 // The caret's blink (spec §13, M2: it blinks whenever the window has focus).
 constexpr std::chrono::milliseconds blinkInterval = 530ms;
+// The pointer rests once it hasn't moved for this long.
+constexpr std::chrono::milliseconds restsAfter = 400ms;
 
 // Waiting for a window to take a frame holds up everything else, so it's
 // done a little at a time, and starts only shortly before it should be ready.
@@ -181,7 +183,15 @@ std::unique_ptr<ui::Widget> AppWindow::makeWidgets()
     notShown = std::move(startScreen);
     status = &column->add(std::make_unique<editor::StatusLine>(shared.painter, theme));
     status->setLength(ui::Length::natural());
+    status->setOnProblems([this] { runCommand("problems.toggle"); });
     windowFrame->add(std::move(column));
+    noticeView = &windowFrame->add(std::make_unique<editor::NoticeView>(
+        shared.painter, theme,
+        editor::NoticeView::Host{
+            .close = [this](uint64_t notice) { shared.closeNotice(notice); },
+            .run = [this](const std::string& command) { runCommand(command); },
+        }));
+    windowFrame->setNotices(*noticeView, *body);
     return frame;
 }
 
@@ -205,13 +215,14 @@ void AppWindow::refresh()
     showStart(showsStart);
     tree.setFocusBelowOverlays(showsStart ? start : &panes->focusedContent());
 
-    std::vector<std::array<uint64_t, 3>> versions;
+    std::vector<std::array<uint64_t, 4>> versions;
     for (uint64_t pane : workspace.layout(ownNumber).panes())
     {
         const editor::Tab* shown = workspace.findPane(pane)->activeTab();
         if (const editor::FileView* view = shown ? shown->view() : nullptr)
         {
-            versions.push_back({view->file.number, view->file.buffer.version(), view->file.highlighter.version()});
+            versions.push_back({view->file.number, view->file.buffer.version(), view->file.highlighter.version(),
+                                view->file.problems.version()});
         }
     }
     if (versions != shownVersions)
@@ -219,6 +230,14 @@ void AppWindow::refresh()
         shownVersions = std::move(versions);
         tree.requestRedraw();
     }
+
+    uint64_t notices = workspace.focusedWindow() == ownNumber ? shared.notices.version() : 0;
+    if (notices != shownNotices)
+    {
+        shownNotices = notices;
+        noticeView->setNotices(notices != 0 ? shared.notices.all() : std::span<const editor::Notice>());
+    }
+    status->setProblems(shared.problems.errorCount(), shared.problems.warningCount());
 
     // The status line shows the active file's path, unless a message
     // (loading, an error, "saved") is up; that's for the focused window, and
@@ -624,6 +643,14 @@ void AppWindow::handleEvent(const platform::Event& event)
     {
         return;
     }
+    if (event.type == EventType::MouseMoved)
+    {
+        pointerRests = Clock::now() + restsAfter;
+    }
+    else if (isUserInput(event.type) || event.type == EventType::MouseLeft || event.type == EventType::FocusLost)
+    {
+        pointerRests.reset();
+    }
     switch (event.type)
     {
     case EventType::CloseRequested:
@@ -757,6 +784,10 @@ std::optional<AppWindow::Step> AppWindow::nextStep()
     {
         next = Step{nextBlink, nextBlink};
     }
+    if (visible() && pointerRests && (!next || *pointerRests < next->due))
+    {
+        next = Step{*pointerRests, *pointerRests};
+    }
     return next;
 }
 
@@ -767,6 +798,11 @@ Result<void> AppWindow::step()
     {
         showCaret(!caretOn);
         nextBlink = now + blinkInterval;
+    }
+    if (visible() && pointerRests && now >= *pointerRests)
+    {
+        pointerRests.reset();
+        tree.pointerRested();
     }
     if (!visible() || !tree.needsRedraw())
     {

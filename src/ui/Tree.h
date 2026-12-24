@@ -93,6 +93,8 @@ public:
     // Routes an input event; false if no widget handled it (or it isn't
     // one: window events are the caller's).
     bool dispatch(const platform::Event& event);
+    // Tells the widget under the pointer that it has stayed where it is.
+    void pointerRested();
     // The keyboard focus; null for none, and then keys go to the root.
     void setFocus(Widget* widget);
     // The same below any overlays: if one has the focus now, it keeps it,

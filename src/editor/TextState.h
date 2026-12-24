@@ -56,6 +56,8 @@ public:
     ScrollPosition scroll;
     // The view is to bring the cursor into sight, once it shows this.
     bool reveal = false;
+    // And to show the message of the problem that's there.
+    bool tellProblem = false;
 
     // --- Cursors ---
     // Sorted by position, never overlapping, and at least one.

@@ -29,6 +29,7 @@ public:
     // For a file with this name; null if there's no language for it. It's the
     // same one until the languages are loaded again.
     std::shared_ptr<Lexer> lexerFor(const std::filesystem::path& file);
+    std::shared_ptr<const Language> languageFor(const std::filesystem::path& file) const; // the same
 
     // The language file to edit for a file with this name, in this folder. If
     // it doesn't exist yet, it's made: a copy of the built-in one, or of a

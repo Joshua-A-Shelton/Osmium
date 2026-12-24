@@ -135,7 +135,7 @@ TEST_CASE("settings: a new file changes nothing, and what it lists are the defau
     CHECK(settingsFrom(newSettingsFile(), settings).empty());
     CHECK(settings == Settings{});
     std::string all = uncommented(newSettingsFile());
-    CHECK(parsed(all).object()->size() == 15);
+    CHECK(parsed(all).object()->size() == 17);
     settings = {"x", "x", "x", "x", "x", 20, 2, 2, false, false, 0, true};
     CHECK(settingsFrom(all, settings).empty());
     CHECK(settings == Settings{});
@@ -204,6 +204,7 @@ TEST_CASE("theme: the built-in ones are readable")
         CHECK(contrast(t.accent, t.popup) >= 4.5);
         CHECK(contrast(t.accent, t.selection) >= 4);
         CHECK(contrast(t.error, t.panel) >= 4.5);
+        CHECK(contrast(t.warning, t.panel) >= 4.5);
         for (auto part : {t.comment, t.keyword, t.type, t.function, t.string, t.escape, t.number, t.directive})
         {
             INFO(colorText(part));
@@ -387,6 +388,16 @@ TEST_CASE("user files: a project's settings go on top, but only those about edit
     CHECK(files.projectSettingsFile() == project / ".osmium" / "settings.json");
     CHECK(files.loadSettings().empty());
     CHECK(files.settings().tabWidth == 3);
+    // It can turn servers off, but not on.
+    folder.write("project/.osmium/settings.json", R"({"languages.servers": false})");
+    CHECK(files.loadSettings().empty());
+    CHECK_FALSE(files.settings().languageServers);
+    folder.write("project/.osmium/settings.json", R"({"languages.servers": true})");
+    CHECK(files.loadSettings().empty());
+    CHECK(files.settings().languageServers);
+    folder.write("settings.json", R"({"languages.servers": false})");
+    CHECK(files.loadSettings().empty());
+    CHECK_FALSE(files.settings().languageServers);
     files.setProject({});
     CHECK(files.kindOf(project / ".osmium" / "settings.json") == UserFiles::Kind::None);
 }

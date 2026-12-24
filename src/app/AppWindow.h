@@ -13,8 +13,11 @@
 #include "editor/ButtonImages.h"
 #include "editor/Menu.h"
 #include "editor/MenuPopup.h"
+#include "editor/NoticeView.h"
+#include "editor/Notices.h"
 #include "editor/PaneArea.h"
 #include "editor/PanelWidgets.h"
+#include "editor/ProblemList.h"
 #include "editor/Picker.h"
 #include "editor/SavedSession.h"
 #include "editor/StartScreen.h"
@@ -66,6 +69,9 @@ public:
         editor::ButtonLayout buttons; // applySettings() after changing these or the images,
         const editor::Zoom& zoom;     // or one of these
         const std::optional<bool>& minimap; // whether to show it, instead of what the setting says
+        const editor::Notices& notices; // shown in the workspace's focused window
+        const editor::ProblemList& problems; // for the status line
+        std::function<void(uint64_t notice)> closeNotice;
         // The new window, by its number, that was made by dragging a tab
         // outside: it goes where the pointer is.
         std::optional<uint64_t> tornOff;
@@ -160,7 +166,8 @@ public:
     }
 
     // --- Drawing ---
-    // What there is to do next: a frame, or the caret's blink.
+    // What there is to do next: a frame, the caret's blink, or telling the
+    // widgets that the pointer rests.
     struct Step
     {
         Clock::time_point due;
@@ -213,6 +220,7 @@ private:
     editor::StartScreen* start = nullptr;
     std::unique_ptr<ui::Widget> notShown; // the other one
     editor::StatusLine* status = nullptr;
+    editor::NoticeView* noticeView = nullptr;
     ui::Tree tree;
     editor::Picker* picker = nullptr; // the palette, say, while it's open
     editor::MenuPopup* menu = nullptr; // the same
@@ -231,14 +239,16 @@ private:
     bool roundCorners = false; // drawn by us, that is
     bool hidden = false; // on another desktop, for example
     bool invisible = false; // while its tab is over another window
-    // Each file it shows, and which version of its text and its colors. An
+    // Each file it shows, and which version of its text, colors and problems. An
     // edit in another window can change them.
-    std::vector<std::array<uint64_t, 3>> shownVersions;
+    std::vector<std::array<uint64_t, 4>> shownVersions;
+    uint64_t shownNotices = 0; // their version; 0 for none
 
     float zoomNotches = 0; // of the wheel, that aren't a whole step yet
 
     bool caretOn = true;
     Clock::time_point nextBlink;
+    std::optional<Clock::time_point> pointerRests; // unless it moves before that
 
     // The next frame. First it waits for the window to take one, from
     // `waitFrom`; that gives `frameStart`, when it's drawn.

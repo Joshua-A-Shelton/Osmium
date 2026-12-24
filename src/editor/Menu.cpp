@@ -19,11 +19,11 @@ constexpr std::string_view editMenu[] = {
     "", "search.show", "search.showReplace", "search.undoReplace",
 };
 constexpr std::string_view viewMenu[] = {
-    "palette.show", "files.toggle", "search.toggle", "minimap.toggle", "", "zoom.in", "zoom.out", "zoom.textIn", "zoom.textOut", "zoom.reset", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
+    "palette.show", "files.toggle", "search.toggle", "problems.toggle", "minimap.toggle", "", "zoom.in", "zoom.out", "zoom.textIn", "zoom.textOut", "zoom.reset", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
     "tab.moveUp", "tab.moveDown", "", "tab.toNewWindow", "tab.toNextWindow",
 };
 constexpr std::string_view goMenu[] = {
-    "file.quickOpen", "", "file.nextRecent", "file.previousRecent", "files.focus", "", "search.next", "search.previous", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
+    "file.quickOpen", "", "file.nextRecent", "file.previousRecent", "files.focus", "", "search.next", "search.previous", "problems.next", "problems.previous", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
     "", "cursor.bracket", "cursor.fileStart", "cursor.fileEnd",
 };
 constexpr std::string_view helpMenu[] = {

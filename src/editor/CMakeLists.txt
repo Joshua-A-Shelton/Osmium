@@ -23,6 +23,8 @@ add_library(osmium_document STATIC
     Document.cpp
     EncodingList.h
     EncodingList.cpp
+    FileProblems.h
+    FileProblems.cpp
     FileSession.h
     FileSession.cpp
     Finder.h
@@ -41,6 +43,8 @@ add_library(osmium_document STATIC
     IndentationList.cpp
     Language.h
     Language.cpp
+    LanguageServers.h
+    LanguageServers.cpp
     Languages.h
     Languages.cpp
     Lexer.h
@@ -51,18 +55,24 @@ add_library(osmium_document STATIC
     PaletteList.cpp
     Fonts.h
     Fonts.cpp
+    Notices.h
+    Notices.cpp
     Overview.h
     Overview.cpp
     PaneLayout.h
     PaneLayout.cpp
     PickerList.h
     PickerList.cpp
+    ProblemList.h
+    ProblemList.cpp
     QuickOpen.h
     QuickOpen.cpp
     RecentFolders.h
     RecentFolders.cpp
     SavedSession.h
     SavedSession.cpp
+    ServerText.h
+    ServerText.cpp
     SessionStore.h
     SessionStore.cpp
     Settings.h
@@ -83,9 +93,11 @@ add_library(osmium_document STATIC
     UserFiles.cpp
     Workspace.h
     Workspace.cpp
+    WrappedText.h
+    WrappedText.cpp
     Zoom.h
     Zoom.cpp)
-target_link_libraries(osmium_document PUBLIC osmium_core osmium_buffer osmium_project osmium_text osmium_ui)
+target_link_libraries(osmium_document PUBLIC osmium_core osmium_buffer osmium_lsp osmium_project osmium_text osmium_ui)
 
 add_library(osmium_editor STATIC
     AtlasTextures.h
@@ -100,12 +112,16 @@ add_library(osmium_editor STATIC
     LineCommands.cpp
     MenuPopup.h
     MenuPopup.cpp
+    NoticeView.h
+    NoticeView.cpp
     PaneArea.h
     PaneArea.cpp
     PanelWidgets.h
     PanelWidgets.cpp
     Picker.h
     Picker.cpp
+    ProblemsView.h
+    ProblemsView.cpp
     SearchView.h
     SearchView.cpp
     StartScreen.h
@@ -127,5 +143,6 @@ add_library(osmium_editor STATIC
     TextView.h
     TextView.cpp
     TextViewInput.cpp
-    TextViewOverview.cpp)
+    TextViewOverview.cpp
+    TextViewProblems.cpp)
 target_link_libraries(osmium_editor PUBLIC osmium_document osmium_project osmium_platform osmium_text osmium_render osmium_ui)

@@ -160,6 +160,8 @@ std::optional<Theme> readColorScheme(std::string_view kdeglobals)
     // most like it, as far as they can be read on this background.
     bool isDark = contrast(*background, {0, 0, 0, 1}) < contrast(*background, {1, 1, 1, 1});
     const Theme own = isDark ? darkTheme() : lightTheme();
+    theme.warning = readable(view("ForegroundNeutral").value_or(own.warning), *text,
+                             {theme.background, theme.panel, theme.popup}, 4.0f);
     for (Color Theme::* part : {&Theme::comment, &Theme::keyword, &Theme::type, &Theme::function, &Theme::string,
                                &Theme::escape, &Theme::number, &Theme::directive})
     {

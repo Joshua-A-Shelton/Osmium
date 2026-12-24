@@ -1,7 +1,8 @@
 #pragma once
 
 // The bar along the bottom of the window. On the left: what's open, or a
-// message that takes its place (loading, an error). On the right: details
+// message that takes its place (loading, an error). On the right: how many
+// problems there are, which can be clicked, and details
 // (for now, the line count; later the cursor position and the like).
 
 #include "core/Error.h"
@@ -10,7 +11,10 @@
 #include "render/Quad.h"
 #include "ui/Widget.h"
 
+#include <cstddef>
+#include <functional>
 #include <string>
+#include <utility>
 
 namespace osmium::editor {
 
@@ -34,10 +38,17 @@ public:
 
     void setText(std::string text, StatusKind kind = StatusKind::Normal);
     void setDetail(std::string text);
+    void setProblems(size_t errors, size_t warnings); // nothing is shown of 0
+    void setOnProblems(std::function<void()> callback) // they were clicked
+    {
+        onProblems = std::move(callback);
+    }
 
     // One line high; the width is whatever there is.
     ui::Size naturalSize() const override;
     Result<void> draw(render::DrawList& list) override;
+    bool handleEvent(const platform::Event& event) override;
+    void pointerLeft() override;
 
 protected:
     void displayScaleChanged() override;
@@ -51,6 +62,12 @@ private:
     std::string text;
     StatusKind kind = StatusKind::Normal;
     std::string detail;
+    std::string errors; // "2 errors", or empty
+    std::string warnings;
+    std::function<void()> onProblems;
+    ui::Rect problemsRect; // where they were drawn
+    bool isHovered = false; // they are
+    bool isPressed = false;
 };
 
 } // namespace osmium::editor

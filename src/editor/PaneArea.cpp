@@ -98,7 +98,7 @@ private:
         {
             findBox.leaveFields(); // another file is there to be typed in
         }
-        view.setTextState(state, file ? &file->file.highlighter : nullptr);
+        view.setTextState(state, file ? &file->file.highlighter : nullptr, file ? &file->file.problems : nullptr);
         finder->setTextState(state);
         if (!state)
         {

@@ -5,12 +5,14 @@
 // pixels. It shows a TextState, keeps its caret in sight, and turns
 // commands, typed text and the mouse into calls on it (TextViewInput.cpp).
 // On the right are the minimap and the scrollbar (TextViewOverview.cpp).
+// What language servers report is marked in it (TextViewProblems.cpp).
 // Only the visible lines are read from the rope and laid out, each
 // frame, so the cost of a frame doesn't depend on the file's size.
 
 #include "core/Error.h"
 #include "editor/Brackets.h"
 #include "editor/Commands.h"
+#include "editor/FileProblems.h"
 #include "editor/Finder.h"
 #include "editor/Highlighter.h"
 #include "editor/Overview.h"
@@ -46,8 +48,9 @@ public:
 
     void setStyle(const TextViewStyle& style);
     // What to show (not owned; null for none), scrolled to where it was left.
-    // `fileHighlighter` colors it, and goes with it (null only if it is).
-    void setTextState(TextState* state, Highlighter* fileHighlighter);
+    // `fileHighlighter` colors it, and goes with it, as do the file's
+    // problems (null only if it is).
+    void setTextState(TextState* state, Highlighter* fileHighlighter, const FileProblems* fileProblems);
     // Whose matches to mark in the text (not owned; null for none).
     void setFinder(const Finder* paneFinder)
     {
@@ -133,6 +136,7 @@ public:
     }
     void focusGained() override;
     void pointerLeft() override;
+    void pointerRested(float x, float y) override;
     platform::PointerShape pointerShape(float x, float y) const override;
 
 protected:
@@ -180,6 +184,16 @@ private:
     Result<void> drawText(render::DrawList& list, std::string_view text, double x, float baseline, float left,
                           float right, render::Color color, uint16_t clip);
 
+    // --- Problems ---
+    render::Color colorOf(const Problem& problem) const;
+    void findVisibleProblems(size_t start, size_t end);
+    void underline(render::DrawList& list, const Problem& problem, float x0, float x1, float top, uint16_t clip);
+    std::optional<size_t> problemAt(float x, float y) const;
+    void showMessageAt(size_t offset, bool byPointer);
+    void hideMessage();
+    void pointerMoved(float x, float y);
+    Result<void> drawMessage(render::DrawList& list);
+
     // --- Beside the text ---
     enum class OverviewPart
     {
@@ -205,6 +219,7 @@ private:
     TextViewStyle style;
     TextState* state = nullptr;
     Highlighter* highlighter = nullptr;
+    const FileProblems* problems = nullptr;
     const Finder* finder = nullptr;
     BracketMatcher* brackets = nullptr;
     std::function<void()> onChanged;
@@ -221,11 +236,22 @@ private:
     float overviewGrabbedAt = 0; // from the top of its frame or thumb
     bool caretVisible = true;
     std::string message;
+    // The box with what's reported at one place.
+    struct ShownMessage
+    {
+        size_t offset;
+        bool byPointer;
+        uint64_t problemsVersion;
+        uint64_t textVersion;
+        ui::Rect box; // where it was drawn
+    };
+    std::optional<ShownMessage> shownMessage;
     // Reused for each visible line.
     std::string lineText;
     std::vector<Lexer::Token> tokens;
     std::vector<TextPainter::ColorSpan> lineColors;
     std::vector<OverviewBar> overviewBars;
+    std::vector<const Problem*> visibleProblems; // of the frame being drawn
 };
 
 } // namespace osmium::editor

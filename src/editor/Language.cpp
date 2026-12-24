@@ -48,6 +48,10 @@ public:
             {
                 readPairs(value);
             }
+            else if (name == "server")
+            {
+                readServer(value);
+            }
             else if (name != "states")
             {
                 add(value, std::format("there's nothing called \"{}\" in a language", name));
@@ -113,6 +117,29 @@ private:
         language.lineComment = line ? *line->string() : "";
         language.blockCommentStart = block ? *block->array()->front().string() : "";
         language.blockCommentEnd = block ? *block->array()->back().string() : "";
+    }
+
+    void readServer(const Json& value)
+    {
+        const Json* command = value.find("command");
+        const Json* arguments = value.find("args");
+        bool isRight = command && command->string() && !command->string()->empty() &&
+                       (!arguments || (arguments->array() && std::ranges::all_of(*arguments->array(), [](const Json& a) {
+                                           return a.string() != nullptr;
+                                       })));
+        if (!isRight)
+        {
+            if (!value.isNull()) // which is for none
+            {
+                add(value, R"("server" must be such as { "command": "clangd", "args": ["--background-index"] }, or null)");
+            }
+            return;
+        }
+        language.server = {*command->string(), {}};
+        for (const Json& argument : arguments ? *arguments->array() : Json::Array())
+        {
+            language.server->arguments.push_back(*argument.string());
+        }
     }
 
     void readPairs(const Json& value)

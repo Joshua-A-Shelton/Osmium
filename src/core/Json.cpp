@@ -88,7 +88,10 @@ void Json::append(std::string& out, bool lines, size_t depth) const
     else if (const double* digits = number())
     {
         std::array<char, 32> buffer;
-        auto end = std::to_chars(buffer.data(), buffer.data() + buffer.size(), *digits).ptr;
+        // Whole numbers without an exponent, which some programs don't take.
+        bool isWhole = std::abs(*digits) < 1e15 && *digits == std::trunc(*digits);
+        auto end = isWhole ? std::to_chars(buffer.data(), buffer.data() + buffer.size(), static_cast<int64_t>(*digits)).ptr
+                           : std::to_chars(buffer.data(), buffer.data() + buffer.size(), *digits).ptr;
         std::isfinite(*digits) ? out.append(buffer.data(), end) : out.append("null");
     }
     else if (const std::string* text = string())

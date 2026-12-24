@@ -25,7 +25,11 @@
 #include "editor/Fonts.h"
 #include "editor/Highlighting.h"
 #include "editor/IndentationList.h"
+#include "editor/LanguageServers.h"
+#include "editor/Notices.h"
 #include "editor/PanelWidgets.h"
+#include "editor/ProblemList.h"
+#include "editor/ProblemsView.h"
 #include "editor/QuickOpen.h"
 #include "editor/RecentFolders.h"
 #include "editor/SearchView.h"
@@ -193,6 +197,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     WorkerPool pool;
     std::vector<std::unique_ptr<AppWindow>> windows; // the main one first
     std::function<void(const std::filesystem::path&)> reloadUserFile; // these are set below
+    std::function<void(const std::filesystem::path&)> tellSaved = [](const std::filesystem::path&) {};
     std::function<void()> changed;
     std::function<void()> watchFolders;
     std::function<void()> desktopChanged;
@@ -201,8 +206,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::function<void()> searchOpenFiles = [] {};
     std::function<void()> openFilesChanged = [] {};
     std::function<void()> updateColors = [] {};
+    std::function<void()> updateProblems = [] {};
     auto refreshShown = [&] {
         updateColors();
+        updateProblems();
         for (const std::unique_ptr<AppWindow>& window : windows)
         {
             window->refresh();
@@ -241,7 +248,11 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                                            pathText(path.filename())),
                                buttons, 1, 1) == 0;
                 },
-            .saved = [&](const std::filesystem::path& path) { reloadUserFile(path); },
+            .saved =
+                [&](const std::filesystem::path& path) {
+                    reloadUserFile(path);
+                    tellSaved(path);
+                },
             .watch = [&] { watchFolders(); },
             .activeChanged =
                 [&] {
@@ -258,7 +269,45 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                                       userFiles.languages());
     updateColors = [&] { highlighting.update(); };
     tellProblem = [&](const std::string& message) { session.showMessage(message, true); };
+
+    // What language servers have found, and notifications.
+    editor::Notices notices;
+    editor::ProblemList problemList(session);
+    editor::ProblemsView* problemsView = nullptr;
+    updateProblems = [&] {
+        problemList.update();
+        if (problemsView && problemList.rowCount() > 0) // an edit moves them
+        {
+            problemsView->requestRedraw();
+        }
+    };
+    // Not in refreshShown(), as that's called by what a server has to say.
+    editor::LanguageServers servers(
+        {
+            .toMainThread = [](std::function<void()> task) { platform::postToMainThread(std::move(task)); },
+            .runInBackground = runInBackground,
+            .now = [] { return Clock::now(); },
+            .changed = refreshShown,
+            .watch = [&] { watchFolders(); },
+            .tell = [&](const std::string& message) { session.showMessage(message); },
+            .notify =
+                [&](editor::Notice notice) {
+                    notices.add(std::move(notice), Clock::now());
+                    refreshShown();
+                },
+            .withdraw =
+                [&](const std::string& about) {
+                    notices.closeAbout(about);
+                    refreshShown();
+                },
+        },
+        session, userFiles.languages());
+    auto applyServerSettings = [&] {
+        servers.setEnabled(userFiles.settings().languageServers);
+        servers.setBuildFolder(pathFromText(userFiles.settings().buildFolder));
+    };
     openFilesChanged = [&] {
+        servers.update();
         backup.update(session.files(), Clock::now());
         sessionDue = sessionDue.value_or(Clock::now() + sessionDelay);
     };
@@ -376,6 +425,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                     folders.push_back(change.folder);
                 }
                 session.foldersChanged(folders);
+                servers.foldersChanged(folders);
                 if (!kdeFolder.empty() &&
                     std::ranges::any_of(folders, [&](const auto& folder) { return isWithin(folder, kdeFolder); }))
                 {
@@ -392,6 +442,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {
             std::vector<std::filesystem::path> folders = project.foldersToWatch();
             std::ranges::move(session.foldersToWatch(), std::back_inserter(folders));
+            std::ranges::move(servers.foldersToWatch(), std::back_inserter(folders));
             if (!kdeFolder.empty())
             {
                 folders.insert(folders.end(),
@@ -479,7 +530,8 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     bool starting = true; // what it starts with isn't there yet
     auto showsStart = [&] {
         return !starting && !project.tree() && session.files().empty() && !session.isLoading() && restoring == 0 &&
-               !workspace.findPanel(PanelKind::Files) && !workspace.findPanel(PanelKind::Search);
+               !workspace.findPanel(PanelKind::Files) && !workspace.findPanel(PanelKind::Search) &&
+               !workspace.findPanel(PanelKind::Problems);
     };
     auto openFolder = [&](const std::filesystem::path& path) {
         std::filesystem::path folder = cleanPath(path);
@@ -518,6 +570,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             folderLock = std::move(*taken);
             store.opened(folder);
             backup.setProject(folder);
+            servers.setFolder(folder); // before its settings apply
             std::vector<std::string> problems = userFiles.setProject(folder);
             settingsChanged();
             std::optional<editor::SavedSession> saved = folderLock ? store.load(folder) : std::nullopt;
@@ -620,6 +673,57 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         panels.add(PanelKind::Search, std::move(view));
     }
 
+    // Goes to a problem, and shows its message there.
+    auto goToProblem = [&](editor::ProblemList::Place place) {
+        const editor::FileSession::File* file = session.find(place.file);
+        session.open(file->buffer.path(), [&, place](uint64_t number) {
+            editor::Tab* tab = workspace.activeTab();
+            if (number != place.file || !tab || !tab->view() || tab->view()->file.number != number)
+            {
+                return;
+            }
+            editor::TextState& state = tab->view()->state;
+            state.setCursor(place.offset, false);
+            state.reveal = true;
+            state.tellProblem = true;
+            changed();
+        });
+    };
+    auto nextProblem = [&](bool forward) {
+        return [&, forward](AppWindow&) {
+            problemList.update();
+            std::optional<editor::ProblemList::Place> from;
+            if (const editor::Tab* tab = workspace.fileTab())
+            {
+                from = {tab->view()->file.number, tab->view()->state.primaryCursor().head};
+            }
+            std::optional<editor::ProblemList::Place> next = problemList.next(from, forward);
+            next ? goToProblem(*next) : session.showMessage("There are no errors or warnings");
+        };
+    };
+    {
+        auto view = std::make_unique<editor::ProblemsView>(
+            painter, userFiles.theme(), problemList,
+            editor::ProblemsView::Host{
+                .focused =
+                    [&] {
+                        if (const editor::Tab* tab = workspace.findPanel(PanelKind::Problems))
+                        {
+                            workspace.activate(tab->number);
+                        }
+                    },
+                .leave = [&] { workspace.focusFiles(); },
+                .openSelected =
+                    [&] {
+                        editor::ProblemList::Row row = problemList.row(problemList.selected());
+                        goToProblem({row.file->number, row.problem->range.start});
+                    },
+                .folder = [&] { return project.tree() ? project.tree()->folder() : std::filesystem::path(); },
+            });
+        problemsView = view.get();
+        panels.add(PanelKind::Problems, std::move(view));
+    }
+
     // --- Dialogs ---
     // Ctrl+O while a dialog is up would open a second one.
     bool dialogShown = false;
@@ -706,6 +810,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         readButtons(); // the theme may be the desktop's now, or not any more
         session.setTabWidth(userFiles.settings().tabWidth);
         session.setInsertSpaces(userFiles.settings().insertSpaces);
+        applyServerSettings();
         painter.sizesChanged();
         textPainter.sizesChanged();
         bool isNew = false;
@@ -748,6 +853,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             break;
         case editor::UserFiles::Kind::Languages:
             report(userFiles.loadLanguages());
+            servers.update(); // which may be others
             refreshShown();
             break;
         case editor::UserFiles::Kind::Settings:
@@ -899,6 +1005,15 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
              }
          }},
         {"files.focus", [&](AppWindow&) { workspace.focusPanel(PanelKind::Files); }},
+        {"problems.toggle",
+         [&](AppWindow&) {
+             const editor::Tab* active = workspace.activeTab();
+             bool isIn = active && active->panel() && *active->panel() == PanelKind::Problems;
+             isIn ? workspace.hidePanel(PanelKind::Problems) : workspace.focusPanel(PanelKind::Problems);
+         }},
+        {"problems.next", nextProblem(true)},
+        {"problems.previous", nextProblem(false)},
+        {"servers.restart", [&](AppWindow&) { servers.restart(); }},
         {"files.newFile", inFileTree("files.newFile")},
         {"files.newFolder", inFileTree("files.newFolder")},
         {"files.rename", inFileTree("files.rename")},
@@ -998,6 +1113,9 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
          [&](AppWindow& from) { from.isMain() ? quit() : workspace.closeWindow(from.number()); }},
     };
 
+    tellSaved = [&](const std::filesystem::path& path) { servers.saved(path); };
+    applyServerSettings();
+
     // --- The windows ---
     app::CarriedTab carriedTab(workspace, [&](uint64_t number) {
         auto found = std::ranges::find(windows, number, &AppWindow::number);
@@ -1015,6 +1133,13 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .buttons = desktopButtons(),
         .zoom = zoom,
         .minimap = minimap,
+        .notices = notices,
+        .problems = problemList,
+        .closeNotice =
+            [&](uint64_t notice) {
+                notices.close(notice);
+                refreshShown();
+            },
         .tornOff = {},
         .recentCommands = {},
         .dragLeaves = {},
@@ -1251,12 +1376,22 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {
             saveSession(false);
         }
+        if (std::optional<Clock::time_point> due = servers.dueAt(); due && *due <= now)
+        {
+            servers.runDue();
+        }
+        if (std::optional<Clock::time_point> due = notices.dueAt(); due && *due <= now)
+        {
+            notices.removeOld(now);
+            refreshShown();
+        }
         if (zoomDue && *zoomDue <= now)
         {
             saveZoom();
         }
         std::optional<Clock::time_point> workDue;
-        for (std::optional<Clock::time_point> due : {folderSearch.startsAt(), backup.dueAt(), sessionDue, zoomDue})
+        for (std::optional<Clock::time_point> due : {folderSearch.startsAt(), backup.dueAt(), sessionDue, zoomDue, servers.dueAt(),
+                                                       notices.dueAt()})
         {
             workDue = due && (!workDue || *due < *workDue) ? due : workDue;
         }

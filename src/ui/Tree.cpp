@@ -289,6 +289,16 @@ bool Tree::dispatch(const platform::Event& event)
     }
 }
 
+void Tree::pointerRested()
+{
+    updateLayout();
+    Widget* widget = captured || shownDrag() ? nullptr : widgetAt(pointerX, pointerY);
+    if (widget)
+    {
+        widget->pointerRested(pointerX, pointerY);
+    }
+}
+
 // --- Dragging ---------------------------------------------------------------------
 
 void Tree::startDrag(std::unique_ptr<Drag> started)

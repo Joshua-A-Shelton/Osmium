@@ -35,6 +35,7 @@ struct Theme
     render::Color accent;    // the active tab's mark, matched letters
     render::Color caret;
     render::Color error;
+    render::Color warning;
     // Parts of a text (Language.h).
     render::Color comment;
     render::Color keyword;

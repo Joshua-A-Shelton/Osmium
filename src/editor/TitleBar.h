@@ -15,6 +15,7 @@
 #include "core/Error.h"
 #include "editor/ButtonImages.h"
 #include "editor/Menu.h"
+#include "editor/NoticeView.h"
 #include "editor/TabBar.h"
 #include "editor/TextPainter.h"
 #include "editor/Theme.h"
@@ -202,6 +203,12 @@ public:
     {
     }
     void setVisible(bool visible);
+    // A child to put at the bottom right of `area`, on top of the others.
+    void setNotices(NoticeView& view, const ui::Widget& area)
+    {
+        notices = &view;
+        noticeArea = &area;
+    }
     float thickness() const; // in pixels; 0 while it's not visible
     Result<void> draw(render::DrawList& list) override;
 
@@ -210,6 +217,8 @@ protected:
 
 private:
     const Theme& theme;
+    NoticeView* notices = nullptr;
+    const ui::Widget* noticeArea = nullptr;
     bool isVisible = false;
 };
 

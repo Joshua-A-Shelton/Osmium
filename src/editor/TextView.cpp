@@ -18,18 +18,29 @@ void TextView::setStyle(const TextViewStyle& newStyle)
     clampScroll(); // and draws again
 }
 
-void TextView::setTextState(TextState* newState, Highlighter* fileHighlighter)
+void TextView::setTextState(TextState* newState, Highlighter* fileHighlighter, const FileProblems* fileProblems)
 {
     highlighter = fileHighlighter;
+    problems = fileProblems;
     if (newState && newState->reveal)
     {
         requestLayout();
     }
+    bool tellsProblem = newState && std::exchange(newState->tellProblem, false);
     if (newState == state)
     {
+        if (tellsProblem)
+        {
+            showMessageAt(state->primaryCursor().head, false);
+        }
         return;
     }
     state = newState;
+    shownMessage.reset();
+    if (tellsProblem)
+    {
+        showMessageAt(state->primaryCursor().head, false);
+    }
     dragUnit = DragUnit::None;
     overviewDrag.reset();
     clampScroll(); // the view may have another size than when it was last shown
@@ -319,6 +330,8 @@ Result<void> TextView::draw(render::DrawList& list)
         return static_cast<float>(textLeft - scrollX + column * m.advance);
     };
     size_t firstLine = static_cast<size_t>(scrollY / m.lineHeight);
+    size_t lastLine = std::min(rope.lineCount() - 1, firstLine + static_cast<size_t>(bounds().height / m.lineHeight) + 1);
+    findVisibleProblems(rope.lineStart(std::min(firstLine, rope.lineCount() - 1)), rope.lineEnd(lastLine));
     for (size_t line = firstLine; line < rope.lineCount(); ++line)
     {
         float top = bounds().y + static_cast<float>(static_cast<double>(line) * m.lineHeight - scrollY);
@@ -421,6 +434,27 @@ Result<void> TextView::draw(render::DrawList& list)
             return drawn;
         }
 
+        for (const Problem* problem : visibleProblems)
+        {
+            if (problem->range.start > contentEnd || problem->range.end < start ||
+                (problem->range.end == start && problem->range.start < start))
+            {
+                continue;
+            }
+            // Of a further line not what it's indented by.
+            size_t from = std::max(problem->range.start, start);
+            if (problem->range.start < start)
+            {
+                from += std::min(lineText.find_first_not_of(" \t"), lineText.size());
+            }
+            float x0 = columnX(std::min(from, contentEnd));
+            float x1 = x0 < right ? columnX(std::min(problem->range.end, contentEnd)) : x0;
+            if (from <= problem->range.end && x0 < right) // one without any width is still to be seen
+            {
+                underline(list, *problem, x0, std::max(x1, x0 + m.advance), top, textClip);
+            }
+        }
+
         // Carets, on top.
         if (caretVisible && hasFocus())
         {
@@ -435,7 +469,7 @@ Result<void> TextView::draw(render::DrawList& list)
     }
     drawMinimap(list);
     drawScrollbar(list);
-    return {};
+    return drawMessage(list);
 }
 
 } // namespace osmium::editor

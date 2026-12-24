@@ -23,6 +23,8 @@ struct Settings
     bool insertSpaces = true; // to indent files whose lines don't say; else tabs
     bool closePairs = true;   // adds the closing bracket or quote
     bool minimap = true;      // beside files' text
+    bool languageServers = true; // whether any are started
+    std::string buildFolder; // with compile_commands.json, in the project; empty for the latest
     bool caretBlink = true;
     bool ownTitleBar = true; // drawn by Osmium, not by the system
     double cornerRadius = 6; // of a window with that, in logical pixels; 0 for square corners

@@ -68,6 +68,13 @@ std::vector<std::string> Languages::load(const std::filesystem::path& folder)
         {
             problems.push_back(std::format("{}, {}", pathText(path.filename()), problem));
         }
+        // One that doesn't say anything about a server, as it may be from
+        // before there were any, has the built-in one's.
+        auto known = std::ranges::find(builtInLanguages, name, &BuiltInLanguage::name);
+        if (!json->find("server") && known != builtInLanguages.end())
+        {
+            language->server = builtIn(*known)->server;
+        }
         loaded.push_back({.language = std::move(language)});
     }
     for (const BuiltInLanguage& known : builtInLanguages)
@@ -104,6 +111,12 @@ std::shared_ptr<Lexer> Languages::lexerFor(const std::filesystem::path& file)
         entry.lexer = std::make_shared<Lexer>(entry.language);
     }
     return entry.lexer;
+}
+
+std::shared_ptr<const Language> Languages::languageFor(const std::filesystem::path& file) const
+{
+    size_t number = find(file);
+    return number < entries.size() ? entries[number].language : nullptr;
 }
 
 Result<std::filesystem::path> Languages::fileFor(const std::filesystem::path& file,

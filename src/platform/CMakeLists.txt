@@ -6,7 +6,13 @@ add_library(osmium_platform STATIC
     DesktopDrag.cpp
     Event.h
     Platform.h
-    Platform.cpp)
+    Platform.cpp
+    Process.h)
+if(WIN32)
+    target_sources(osmium_platform PRIVATE ProcessWindows.cpp)
+else()
+    target_sources(osmium_platform PRIVATE ProcessLinux.cpp)
+endif()
 target_link_libraries(osmium_platform
     PUBLIC osmium_core
     PRIVATE SDL3::SDL3-static)

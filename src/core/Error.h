@@ -19,6 +19,7 @@ enum class ErrorCode
     Graphics,    // Slag failed, or no usable GPU
     FileSystem,  // a file couldn't be opened or read
     InvalidData, // a file's contents are malformed (e.g. a broken font)
+    NotFound,    // a program that was to be started isn't there
     Unsupported, // valid data in a form Osmium doesn't handle yet
 };
 

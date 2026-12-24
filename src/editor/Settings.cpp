@@ -103,6 +103,24 @@ constexpr Setting settingList[] = {
          s.caretBlink = v.boolean() ? *v.boolean() : s.caretBlink;
          return v.boolean() != nullptr;
      }},
+    {"languages.servers", "true",
+     "Whether language servers are started: programs such as clangd, that find\n"
+     "errors. A project can only turn them off.",
+     "true or false",
+     [](const Json& v, Settings& s) {
+         s.languageServers = s.languageServers && (!v.boolean() || *v.boolean());
+         return v.boolean() != nullptr;
+     },
+     true},
+    {"cpp.buildFolder", "\"\"",
+     "The folder with the compile_commands.json that clangd goes by, seen from\n"
+     "the project's. If it's empty, the one that was written last is used.",
+     "the name of a folder",
+     [](const Json& v, Settings& s) {
+         s.buildFolder = v.string() ? *v.string() : s.buildFolder;
+         return v.string() != nullptr;
+     },
+     true},
     {"window.font", "\"system\"",
      "The font of menus, tabs and panels: the name of an installed one, or\n"
      "\"system\" for the desktop's own.",

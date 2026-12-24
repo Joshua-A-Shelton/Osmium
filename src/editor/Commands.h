@@ -27,7 +27,7 @@ const Command* findCommand(std::string_view name); // null if there's none
 // palette and quick open (the list; what's typed goes to the field in it), an
 // open menu, and the file tree (or while a name is typed in it, "naming"),
 // the find box (or its second field, "replace"), and the Search panel (or
-// what it has found, "results"), and the start screen.
+// what it has found, "results"), the Problems panel, and the start screen.
 constexpr std::string_view editorContext = "editor";
 constexpr std::string_view fieldContext = "field";
 constexpr std::string_view paletteContext = "palette";
@@ -38,6 +38,7 @@ constexpr std::string_view findContext = "find";
 constexpr std::string_view replaceContext = "replace";
 constexpr std::string_view searchContext = "search";
 constexpr std::string_view resultsContext = "results";
+constexpr std::string_view problemsContext = "problems";
 constexpr std::string_view startContext = "start"; // the start screen
 bool isKeyContext(std::string_view name);
 

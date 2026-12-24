@@ -19,6 +19,9 @@ const std::string_view languageFileHelp = R"json(// A language: how its text is 
 // off. "pairs" are the characters that belong together: brackets, for
 // indenting and for marking the other one, and quotes, which are only closed.
 //
+// "server" is the language server: a program that finds errors, and its
+// arguments. It has to be installed. null is for none.
+//
 // "states" says what's what. The text is always in one of them, first in
 // "main". A state is a list of rules, and the first one that matches where the
 // text goes on counts. What none matches has the state's own color. A rule has:
@@ -51,6 +54,7 @@ constexpr std::string_view cpp = R"json({
               "*.tpp", "*.ixx", "*.cppm", "*.ino"],
     "comment": { "line": "//", "block": ["/*", "*/"] },
     "pairs": ["()", "[]", "{}", "\"\"", "''"],
+    "server": { "command": "clangd", "args": ["--background-index", "--background-index-priority=low"] },
 
     "states": {
         "main": [

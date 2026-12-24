@@ -563,7 +563,14 @@ void WindowFrame::layout()
     const ui::Rect& r = bounds();
     for (const std::unique_ptr<ui::Widget>& child : children())
     {
-        place(*child, {r.x + t, r.y + t, std::max(0.0f, r.width - 2.0f * t), std::max(0.0f, r.height - 2.0f * t)});
+        if (child.get() != notices)
+        {
+            place(*child, {r.x + t, r.y + t, std::max(0.0f, r.width - 2.0f * t), std::max(0.0f, r.height - 2.0f * t)});
+        }
+    }
+    if (notices)
+    {
+        place(*notices, notices->placeIn(noticeArea->bounds()));
     }
 }
 

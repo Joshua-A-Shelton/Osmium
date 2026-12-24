@@ -155,6 +155,25 @@ void TextView::drawMinimap(render::DrawList& list)
             list.addRect(x0, top, x1 - x0, barHeight, faded(theme.of(bar.kind), 0.65f), 0, clip);
         }
     }
+
+    // Errors and warnings, where they start.
+    for (const Problem& problem : problems ? problems->all() : std::span<const Problem>())
+    {
+        double top = static_cast<double>(rope.lineOf(problem.range.start)) * step - scrolled;
+        if (top >= static_cast<double>(bounds().height))
+        {
+            break;
+        }
+        size_t column = top >= 0 && !problem.isHint() ? state->buffer().columnOf(problem.range.start) : mapColumns;
+        if (column < mapColumns)
+        {
+            size_t end = std::min(problem.range.end, state->buffer().lineContentEnd(rope.lineOf(problem.range.start)));
+            size_t columns = std::max<size_t>(3, state->buffer().columnOf(end) - column); // to be seen, however narrow
+            float x0 = textLeft + static_cast<float>(column) * columnWidth;
+            float x1 = std::min(textEnd, x0 + static_cast<float>(columns) * columnWidth);
+            list.addRect(x0, bounds().y + static_cast<float>(top), x1 - x0, step, faded(colorOf(problem), 0.85f), 0, clip);
+        }
+    }
 }
 
 void TextView::drawScrollbar(render::DrawList& list)
@@ -187,6 +206,21 @@ void TextView::drawScrollbar(render::DrawList& list)
         }
         size_t from = std::max(rope.lineStart(next), match->start + 1);
         match = std::ranges::lower_bound(match, matches.end(), from, {}, &TextRange::start);
+    }
+    // Warnings and then errors, on the right half, in the same way.
+    for (lsp::Severity severity : {lsp::Severity::Warning, lsp::Severity::Error})
+    {
+        float last = -mark;
+        for (const Problem& problem : problems ? problems->all() : std::span<const Problem>())
+        {
+            float y = problem.severity == severity ? markTop(rope.lineOf(problem.range.start)) : last;
+            if (y >= last + mark)
+            {
+                list.addRect(left + std::round(width / 2.0f), bounds().y + y, width - std::round(width / 2.0f), mark,
+                             colorOf(problem), 0, clip);
+                last = y;
+            }
+        }
     }
     // The cursor, all across.
     float y = markTop(rope.lineOf(state->primaryCursor().head));

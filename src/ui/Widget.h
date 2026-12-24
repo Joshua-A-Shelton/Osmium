@@ -153,6 +153,10 @@ public:
     virtual void pointerLeft()
     {
     }
+    // The pointer has been here for a moment without moving.
+    virtual void pointerRested([[maybe_unused]] float x, [[maybe_unused]] float y)
+    {
+    }
     // For a widget shown as an overlay (Tree::showOverlay): where it goes,
     // given the whole window.
     virtual Rect overlayRect(const Rect& window) const

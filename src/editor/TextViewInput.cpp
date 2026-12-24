@@ -27,6 +27,7 @@ bool TextView::handleEvent(const platform::Event& event)
     case EventType::MouseDown:
         return handleMouseDown(event);
     case EventType::MouseMoved:
+        pointerMoved(event.x, event.y);
         setOverviewHover(dragUnit == DragUnit::None ? overviewAt(event.x) : std::nullopt);
         if (overviewDrag)
         {
@@ -75,6 +76,7 @@ bool TextView::handleEvent(const platform::Event& event)
         {
             std::swap(x, y);
         }
+        hideMessage();
         scrollByWheel(x, y);
         return true;
     }
@@ -92,6 +94,10 @@ platform::PointerShape TextView::pointerShape(float x, float y) const
 void TextView::pointerLeft()
 {
     setOverviewHover(std::nullopt);
+    if (shownMessage && shownMessage->byPointer)
+    {
+        hideMessage();
+    }
 }
 
 void TextView::focusGained()
@@ -104,6 +110,7 @@ void TextView::focusGained()
 
 void TextView::changed()
 {
+    hideMessage();
     revealCaret();
     if (onChanged)
     {
@@ -154,6 +161,10 @@ bool TextView::runCommand(std::string_view name)
     if (!state)
     {
         return false;
+    }
+    if (name == "cursor.single")
+    {
+        hideMessage(); // Escape, that is
     }
     if (action == std::end(actions))
     {

@@ -434,7 +434,9 @@ needs about 1 GB of memory. Two options:
 Proposal: load files fully for now (M2), and decide before 1.0 whether
 huge files are common enough to justify the hybrid.
 
-### 7.3 Positions (proposal)
+### 7.3 Positions
+
+**Decided (2026-12-24).**
 
 Positions inside Osmium are byte offsets. LSP positions are
 (line, character), where "character" defaults to UTF-16 code units.
@@ -445,6 +447,53 @@ UTF-16 per line for servers that don't.
 ## 8. Language support
 
 ### 8.1 LSP client
+
+**Decided (2026-12-24)**, with the first step of M6 (clangd, reported problems,
+notifications), which is built:
+
+- **Groundwork:** as below, in a child process with one I/O thread for each.
+- **Starting:** with the first file of a language, without asking. Also for a
+  file opened without a folder. Files over 5 MB aren't sent to servers; the
+  status line says so once.
+- **Which program:** the language's file has it (`"server"`: the program and its
+  arguments, or null for none). One setting turns all servers off. A project's
+  settings can turn them off, but never name a program.
+- **After a crash:** restarted after 1, 2, then 4 seconds. If it crashes again,
+  it stays off, with a notification that has a Restart button. Ten minutes
+  without a crash start the count again.
+- **Index:** clangd indexes the whole project, at its `low` priority (the middle
+  one of three).
+- **Build flags:** Osmium looks for `compile_commands.json` in the project and its
+  build folders, and has clangd use the one written last; a setting can name a
+  folder instead. When another becomes the newest, clangd is restarted with it,
+  and a notification says so. A CMake project without one gets a notification
+  that says how to turn it on. Nothing in the project is changed.
+- **Problems in the text:** a wavy line under errors (`error`) and warnings
+  (a new theme color, `warning`: amber; KDE's own with the desktop's theme), and
+  marks in the scrollbar and minimap. Hints get a faint dotted line. The message
+  is in a small box when the pointer rests on it, or below the line after F8.
+- **F8 / Shift+F8:** the next or previous error or warning, on to the next file
+  that has some, and around. Not to hints.
+- **Problems panel** (Alt+6): by file, hints last; a click goes there. The first
+  time, it's below the text, across the bottom. The status line counts the errors
+  and warnings of all files that servers have reported on, and opens it.
+- **Notifications:** a small box at the bottom right, with buttons. It stays if
+  there's something to do, else it goes after some seconds. It never takes the
+  keyboard.
+
+**Details of these** (Decided 2026-12-24):
+
+- The settings' names: `languages.servers`, and `cpp.buildFolder` (a folder seen
+  from the project's).
+- Ctrl+K Ctrl+Shift+L restarts the servers (every command has a key).
+- Alt+6 gives the panel the keyboard, and hides it when it has it already.
+- The status line shows no count while there are no errors or warnings.
+- Notifications go after 8 seconds; there are 4 at most. The message box comes
+  when the pointer has rested for 0.4 seconds.
+- The message box is at most 560 wide (logical), with up to 5 problems and 14
+  lines of each. A server's longer notes are shown as they come, up to that.
+- The color for warnings: `#E8B04A` in the dark theme, `#8A5200` in the light one.
+- The notifications' texts, as they are in `LanguageServers.cpp`.
 
 - Our own JSON parser/writer and a hand-written subset of LSP 3.17 types:
   only the messages we use, as plain structs with explicit parse/write
@@ -2002,6 +2051,8 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Editing helpers: indented as the file is; pairs closed only where nothing follows; levels by brackets; pasted lines moved as an undo step of their own; the pair at the cursor marked | §8.5 | 2026-12-23 |
 | Column selection: a cursor for each line that reaches the block; Alt+drag, middle drag, Alt+Shift+arrows; pasted as a block | §8.5 | 2026-12-23 |
 | Minimap: words as colored bars, moves along with long files, on by default but not in narrow panes; a thin scrollbar with marks for the whole file | §8.6 | 2026-12-23 |
+| Positions: byte offsets; UTF-8 to language servers, UTF-16 to those that can't | §7.3 | 2026-12-24 |
+| Language servers: first step (clangd, problems, notifications), with its details | §8.1 | 2026-12-24 |
 
 ### 15.2 Open
 
@@ -2011,8 +2062,7 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | 2 | Large files: relax the 1 GB budget or hybrid memory-mapped leaves | §7.2 | Load fully for now; decide before 1.0 |
 | 3 | Text shaping: own shaper vs HarfBuzz (rasterizing is decided: coverage, §10.4) | §10.4 | Own simple shaper first; revisit for ligatures or complex scripts |
 | 4 | Syntax highlighting: whether tree-sitter is wanted beside the lexers | §8.4 | Lexers built 2026-12-23; tree-sitter deferred |
-| 5 | Process model: LSP, DAP, plugins, shells as child processes | §6.1 | Proposal, not yet reviewed |
-| 8 | Position encoding: byte offsets, UTF-8 to LSP | §7.3 | Proposal, not yet reviewed |
+| 5 | Process model: DAP, plugins, shells as child processes (decided for LSP) | §6.1 | Proposal, not yet reviewed |
 | 9 | Plugin IPC transport and message format | §9.4 | Proposal, not yet reviewed |
 | 11 | Retained UI design: further widgets (basics, layout and event routing decided 2026-12-21) | §10.1 | Added as needed |
 | 13 | In-house components: VT parser, file watching, PTYs (JSON and regex are built) | §4.2 | Proposal, not yet reviewed |

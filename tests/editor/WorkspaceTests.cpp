@@ -483,6 +483,47 @@ TEST_CASE("workspace: a second panel starts as a tab beside the first")
     }
 }
 
+TEST_CASE("workspace: the Problems panel starts below, and keeps to itself")
+{
+    Fixture f;
+    Workspace& w = f.workspace;
+    f.load("a");
+    auto isBelow = [&] {
+        uint64_t problems = 0;
+        for (const auto& pane : w.panes())
+        {
+            problems = pane->find(w.findPanel(PanelKind::Problems)->number) ? pane->number : problems;
+        }
+        return w.layout(w.mainWindow()).neighbors(problems, Side::Down).empty() &&
+               !w.layout(w.mainWindow()).neighbors(problems, Side::Up).empty();
+    };
+    SUBCASE("before the others")
+    {
+        w.showPanel(PanelKind::Problems);
+        CHECK(show(w) == "[a] #");
+        CHECK(isBelow());
+        w.showPanel(PanelKind::Files); // not beside it
+        CHECK(show(w) == "# [a] #");
+        w.showPanel(PanelKind::Search);
+        CHECK(show(w) == "## [a] #");
+    }
+    SUBCASE("after them, and while they're hidden")
+    {
+        w.showPanel(PanelKind::Files);
+        w.showPanel(PanelKind::Problems);
+        CHECK(show(w) == "# [a] #");
+        CHECK(isBelow());
+        w.hidePanel(PanelKind::Problems);
+        w.hidePanel(PanelKind::Files);
+        w.showPanel(PanelKind::Problems);
+        CHECK(show(w) == "[a] #");
+        CHECK(isBelow());
+        w.hidePanel(PanelKind::Problems);
+        w.showPanel(PanelKind::Search);
+        CHECK(show(w) == "# [a]");
+    }
+}
+
 TEST_CASE("workspace: the main window keeps a pane for files wherever panels go")
 {
     Fixture f;
@@ -562,7 +603,7 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
         case 13: w.togglePanel(PanelKind::Files); break;
         case 14: w.focusPanel(PanelKind::Files); break;
         case 15: w.focusFiles(); break;
-        case 18: w.togglePanel(PanelKind::Search); break;
+        case 18: w.togglePanel(random() % 2 == 0 ? PanelKind::Search : PanelKind::Problems); break;
         default:
         {
             const Pane& pane = *w.panes()[random() % w.panes().size()];
@@ -607,7 +648,7 @@ TEST_CASE("workspace: random opening, splitting, moving and closing")
                 }
             }
         }
-        REQUIRE(panels <= 2);
+        REQUIRE(panels <= 3);
         REQUIRE(forFiles >= 1);
         for (uint64_t pane : inMain)
         {

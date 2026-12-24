@@ -2,6 +2,8 @@
 # .gitignore, noticing changes on disk (which has a thread), the system's
 # trash, the list for quick open, and searching and replacing in files. No widgets, so all of it is unit tested.
 add_library(osmium_project STATIC
+    CompileCommands.h
+    CompileCommands.cpp
     FileList.h
     FileList.cpp
     FileReplace.h

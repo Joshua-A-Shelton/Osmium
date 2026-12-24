@@ -8,6 +8,7 @@
 //       "files": ["*.toy"],
 //       "comment": { "line": "//", "block": ["/*", "*/"] },
 //       "pairs": ["()", "{}", "\"\""],
+//       "server": { "command": "toy-server", "args": ["--stdio"] },
 //       "states": {
 //           "main": [
 //               { "match": "/\\*", "color": "comment", "push": "comment" },
@@ -91,6 +92,14 @@ struct LanguagePair
     bool operator==(const LanguagePair&) const = default;
 };
 
+// The language server for it: a program, and its arguments.
+struct ServerCommand
+{
+    std::string program;
+    std::vector<std::string> arguments;
+    bool operator==(const ServerCommand&) const = default;
+};
+
 struct Language
 {
     std::string name;
@@ -99,6 +108,7 @@ struct Language
     std::string blockCommentStart;  // both or neither
     std::string blockCommentEnd;
     std::vector<LanguagePair> pairs;
+    std::optional<ServerCommand> server;
     std::vector<LanguageState> states; // the first is "main"
 };
 

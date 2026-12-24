@@ -22,6 +22,7 @@ enum class PanelKind : uint8_t
 {
     Files,  // the opened folder's tree
     Search, // for a text, in all its files
+    Problems, // that language servers have reported
 };
 
 // Where a hidden panel was: in this pane, at that place among its tabs. If

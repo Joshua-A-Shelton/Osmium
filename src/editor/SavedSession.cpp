@@ -14,6 +14,7 @@ namespace {
 constexpr std::pair<PanelKind, std::string_view> panelNames[] = {
     {PanelKind::Files, "files"},
     {PanelKind::Search, "search"},
+    {PanelKind::Problems, "problems"},
 };
 
 std::string_view nameOf(PanelKind panel)

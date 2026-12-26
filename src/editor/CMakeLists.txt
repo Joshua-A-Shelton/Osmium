@@ -150,6 +150,8 @@ add_library(osmium_editor STATIC
     PanelWidgets.cpp
     Picker.h
     Picker.cpp
+    PluginsView.h
+    PluginsView.cpp
     ProblemsView.h
     ProblemsView.cpp
     ReferencesView.h

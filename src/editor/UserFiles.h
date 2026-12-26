@@ -69,6 +69,27 @@ public:
     // What plugins add. A key that's taken stays what it is: by one of
     // Osmium's commands, or an earlier one in the list. Loads the keys again.
     std::vector<std::string> setPluginCommands(std::vector<PluginCommand> commands);
+    // Those that plugins didn't get, as another command has them.
+    struct LostKeys
+    {
+        std::string command;
+        std::vector<ui::KeyStroke> keys;
+        std::string takenBy;  // a command
+        bool hasOther = false; // the user gave it other keys
+    };
+    const std::vector<LostKeys>& lostKeys() const
+    {
+        return keysLost;
+    }
+    // The plugins there are now. Reads their settings again, from the files as
+    // they were last loaded, and gives the mistakes that are new. Until it's
+    // called, theirs aren't judged.
+    std::vector<std::string> setPluginSettings(std::vector<PluginSettings> settings);
+    // Of all of those, by name.
+    const Json::Object& pluginValues() const
+    {
+        return currentPluginValues;
+    }
     std::vector<std::string> loadLanguages()
     {
         return knownLanguages.load(languagesFolder());
@@ -115,6 +136,8 @@ private:
     std::optional<Theme> knownTheme(std::string_view name) const;
     std::vector<std::string> loadTheme();
     ui::Keymap builtInKeys() const; // and the plugins'
+    void findLostKeys();
+    std::vector<std::string> applyPluginSettings();
     std::filesystem::path projectSettingsPath() const;
     std::filesystem::path languagesFolder() const;
     Result<std::filesystem::path> makeOwn(std::filesystem::path path, const std::string& contents) const;
@@ -122,12 +145,17 @@ private:
     std::filesystem::path folder;
     std::filesystem::path project;
     Settings userSettings;    // without the project's
+    std::optional<Json> settingsFileRead; // as last read
     std::optional<Json> projectSettings; // as last read
     Settings currentSettings; // both
     Theme currentTheme;
     std::string loadedTheme; // currentTheme's name
     ui::Keymap currentKeymap;
     std::vector<PluginCommand> pluginCommands;
+    std::vector<LostKeys> keysLost;
+    std::optional<std::vector<PluginSettings>> pluginSettings;
+    Json::Object currentPluginValues;
+    std::vector<std::string> toldOfPlugins; // mistakes in their settings
     Languages knownLanguages;
     bool systemDark = true;
     std::optional<Theme> desktopTheme;

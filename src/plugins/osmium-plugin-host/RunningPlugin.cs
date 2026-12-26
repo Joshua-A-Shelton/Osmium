@@ -11,24 +11,30 @@ internal sealed class RunningPlugin : IEditorConnection
     private readonly PluginLoadContext _context;
     private readonly string _assemblyPath;
     private readonly Editor _editor;
+    private readonly CancellationTokenSource _stopping = new();
     private Plugin? _plugin;
 
     /// <param name="name">Its folder's, which is what it's known by.</param>
     /// <param name="assemblyPath">Of the file with its code.</param>
     /// <param name="commands">Those in its plugin.json.</param>
-    public RunningPlugin(string name, string assemblyPath, IReadOnlySet<string> commands, Connection connection)
+    /// <param name="settings">The same, with their values now.</param>
+    public RunningPlugin(string name, string assemblyPath, IReadOnlySet<string> commands, JsonObject settings,
+        Connection connection)
     {
         Name = name;
         Turn = new Turn(name);
         _assemblyPath = assemblyPath;
         _connection = connection;
         _context = new PluginLoadContext(name, assemblyPath);
-        _editor = new Editor(this, commands);
+        _editor = new Editor(this, commands, ReadSettings(settings), _stopping.Token);
     }
 
     public string Name { get; }
 
     public Turn Turn { get; }
+
+    /// <summary>It was told to end what it does.</summary>
+    public bool IsStopping => _stopping.IsCancellationRequested;
 
     /// <summary>Whether Osmium was told that it doesn't respond.</summary>
     public bool IsStuck { get; set; }
@@ -59,8 +65,16 @@ internal sealed class RunningPlugin : IEditorConnection
         return run(_editor);
     });
 
+    public Task ChangeSettings(JsonObject settings) => Turn.Run(() =>
+    {
+        _editor.Settings.Update(ReadSettings(settings));
+        return Task.CompletedTask;
+    });
+
     public async Task Stop()
     {
+        // Not in its turn, which it may be keeping for itself.
+        Task cancelled = _stopping.CancelAsync();
         try
         {
             await Turn.Run(() =>
@@ -68,6 +82,7 @@ internal sealed class RunningPlugin : IEditorConnection
                 _plugin?.Stop();
                 return Task.CompletedTask;
             });
+            await cancelled;
         }
         finally
         {
@@ -88,6 +103,22 @@ internal sealed class RunningPlugin : IEditorConnection
     /// <param name="plugin">Whose it is, or null for the host's own.</param>
     public static void WriteLog(Connection connection, string? plugin, LogLevel level, string text) =>
         connection.Notify("log", new JsonObject { ["plugin"] = plugin, ["level"] = (int)level, ["text"] = text });
+
+    private static Dictionary<string, object> ReadSettings(JsonObject settings)
+    {
+        Dictionary<string, object> values = [];
+        foreach ((string name, JsonNode? value) in settings)
+        {
+            values[name] = value switch
+            {
+                JsonArray list => list.Select(item => $"{item}").ToArray(),
+                JsonValue single when single.TryGetValue(out bool isOn) => isOn,
+                JsonValue single when single.TryGetValue(out double number) => number,
+                _ => $"{value}",
+            };
+        }
+        return values;
+    }
 
     private static IEnumerable<Type> FindTypes(Assembly assembly) =>
         assembly.GetTypes().Where(type => type.IsSubclassOf(typeof(Plugin)) && !type.IsAbstract);

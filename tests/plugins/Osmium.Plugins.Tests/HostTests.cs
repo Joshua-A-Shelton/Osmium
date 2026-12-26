@@ -1,4 +1,5 @@
 using System.IO.Pipelines;
+using System.Runtime.Loader;
 using System.Text.Json.Nodes;
 using Osmium.PluginHost;
 using Xunit;
@@ -55,6 +56,7 @@ public sealed class HostTests : IDisposable
         ["plugin"] = "hello",
         ["assembly"] = assembly,
         ["commands"] = new JsonArray([.. commands.Select(command => JsonValue.Create(command))]),
+        ["settings"] = new JsonObject { ["hello.greeting"] = "Hello!" },
     });
 
     private string Run(string command, List<JsonObject>? before = null) =>
@@ -97,6 +99,69 @@ public sealed class HostTests : IDisposable
         Assert.Equal("the plugin isn't running.", Run("hello.greet"));
         Assert.Equal("ok", Start(Hello));
         Assert.Equal("ok", Run("hello.greet"));
+    }
+
+    [Fact]
+    public void TellsOfChangedSettings()
+    {
+        Assert.Equal("ok", Start(Hello));
+        List<JsonObject> messages = [];
+        JsonObject changed = new()
+        {
+            ["plugin"] = "hello",
+            ["settings"] = new JsonObject { ["hello.greeting"] = "Hi!" },
+        };
+        Assert.Equal("ok", Ask("settings/changed", changed, messages));
+        Assert.Contains(messages, message => $"{message["params"]!["text"]}" == "changed: hello.greeting");
+        messages.Clear();
+        Assert.Equal("ok", Run("hello.greet", messages));
+        Assert.Contains(messages, message => $"{message["params"]!["text"]}" == "Hi!");
+    }
+
+    [Fact]
+    public async Task StopsWhatIsRunning()
+    {
+        Assert.Equal("ok", Start(Hello));
+        Task<JsonNode?> waits = _osmium.Request("command/run",
+            new JsonObject { ["plugin"] = "hello", ["command"] = "hello.wait" });
+        ++_lastRequest;
+        _ = _osmium.Request("plugin/stop", new JsonObject { ["plugin"] = "hello" });
+        ++_lastRequest;
+        List<string> texts = [];
+        for (int answers = 0; answers < 2;)
+        {
+            JsonObject message = _osmium.Read()!;
+            if (message["method"] is null)
+            {
+                Assert.Null(message["error"]);
+                _osmium.Answered(message);
+                ++answers;
+            }
+            texts.Add($"{message["params"]?["text"]}");
+        }
+        await waits;
+        Assert.Contains("no longer waiting", texts);
+    }
+
+    [Fact]
+    public void UnloadsWhatWasStopped()
+    {
+        const string Name = "unloaded"; // no other test's
+        for (int i = 0; i < 5; ++i)
+        {
+            Assert.Equal("ok", Ask("plugin/start", new JsonObject { ["plugin"] = Name, ["assembly"] = Hello }));
+            Assert.Equal("ok", Ask("command/run", new JsonObject { ["plugin"] = Name, ["command"] = "hello.wave" }));
+            Assert.Equal("ok", Ask("plugin/stop", new JsonObject { ["plugin"] = Name }));
+        }
+        int left = 5;
+        for (int i = 0; i < 50 && left > 0; ++i)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Thread.Sleep(10);
+            left = AssemblyLoadContext.All.Count(context => context.Name == Name);
+        }
+        Assert.Equal(0, left);
     }
 
     [Fact]

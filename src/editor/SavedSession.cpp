@@ -16,6 +16,7 @@ constexpr std::pair<PanelKind, std::string_view> panelNames[] = {
     {PanelKind::Search, "search"},
     {PanelKind::Problems, "problems"},
     {PanelKind::References, "references"},
+    {PanelKind::Plugins, "plugins"},
 };
 
 std::string_view nameOf(PanelKind panel)

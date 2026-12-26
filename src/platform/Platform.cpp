@@ -1192,6 +1192,18 @@ std::filesystem::path kdeConfigFolder()
 #endif
 }
 
+std::string pathForPeople(const std::filesystem::path& path)
+{
+#if !defined(_WIN32)
+    std::filesystem::path home = pathVariable("HOME");
+    if (!home.empty() && path != home && isWithin(path, home))
+    {
+        return "~/" + pathText(path.lexically_relative(home));
+    }
+#endif
+    return pathText(path);
+}
+
 Result<void> openPage(const std::string& address)
 {
     if (!SDL_OpenURL(address.c_str()))

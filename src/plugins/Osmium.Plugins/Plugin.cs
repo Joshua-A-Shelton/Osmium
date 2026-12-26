@@ -15,7 +15,7 @@ public abstract class Plugin
     /// <summary>Called once, when the plugin is first needed.</summary>
     public abstract void Start(Editor editor);
 
-    /// <summary>Called when the plugin is turned off, and when Osmium ends. It has a second then.</summary>
+    /// <summary>Called when the plugin is turned off or loaded anew, and when Osmium ends. It has a second then.</summary>
     public virtual void Stop()
     {
     }

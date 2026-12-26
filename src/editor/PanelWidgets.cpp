@@ -16,6 +16,8 @@ std::string_view panelTitle(PanelKind panel)
         return "Problems";
     case PanelKind::References:
         return "References";
+    case PanelKind::Plugins:
+        return "Plugins";
     }
     return {};
 }

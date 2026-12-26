@@ -11,6 +11,7 @@
 #include <format>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <utility>
 
 namespace osmium::editor {
@@ -103,6 +104,32 @@ ui::Keymap UserFiles::builtInKeys() const
     return keymap;
 }
 
+void UserFiles::findLostKeys()
+{
+    keysLost.clear();
+    for (const PluginCommand& command : pluginCommands)
+    {
+        std::string_view context = command.context;
+        const ui::KeyBinding* taken = command.keys.empty() ? nullptr : currentKeymap.conflict(command.keys, context);
+        // The user's own may be in the way too: of all the keys, or the first few.
+        for (size_t count = 1; count <= command.keys.size(); ++count)
+        {
+            const ui::KeyBinding* found =
+                currentKeymap.find(std::span(command.keys).first(count), std::span(&context, 1));
+            taken = found && found->keys.size() == count ? found : taken;
+            if (taken == found && found && found->command != command.name)
+            {
+                break;
+            }
+        }
+        if (taken && taken->command != command.name)
+        {
+            bool hasOther = !currentKeymap.keysFor(command.name, std::span(&context, 1)).empty();
+            keysLost.push_back({command.name, command.keys, taken->command, hasOther});
+        }
+    }
+}
+
 std::vector<std::string> UserFiles::loadKeys()
 {
     std::vector<std::string> problems;
@@ -110,6 +137,7 @@ std::vector<std::string> UserFiles::loadKeys()
     if (folder.empty() || !isThere(path))
     {
         currentKeymap = builtInKeys();
+        findLostKeys();
         return problems;
     }
     if (std::optional<Json> json = readUserFile(path, problems))
@@ -128,7 +156,43 @@ std::vector<std::string> UserFiles::loadKeys()
                 logInfo("keys.json has a key for {}, which no plugin that's on has", binding.command);
             }
         }
+        findLostKeys();
     }
+    return problems;
+}
+
+std::vector<std::string> UserFiles::setPluginSettings(std::vector<PluginSettings> settings)
+{
+    pluginSettings = std::move(settings);
+    return applyPluginSettings();
+}
+
+std::vector<std::string> UserFiles::applyPluginSettings()
+{
+    currentPluginValues.clear();
+    if (!pluginSettings)
+    {
+        return {};
+    }
+    for (const PluginSettings& plugin : *pluginSettings)
+    {
+        for (const PluginSetting& setting : plugin.settings)
+        {
+            currentPluginValues.emplace_back(setting.name, setting.normal);
+        }
+    }
+    std::vector<std::string> problems;
+    auto read = [&](const std::optional<Json>& file, SettingsOf whose, std::string_view name) {
+        for (const std::string& problem :
+             file ? readPluginSettings(*file, *pluginSettings, currentPluginValues, whose) : std::vector<std::string>())
+        {
+            problems.push_back(std::format("{}, {}", name, problem));
+        }
+    };
+    read(settingsFileRead, SettingsOf::User, "settings.json");
+    read(projectSettings, SettingsOf::Project, ".osmium/settings.json");
+    std::vector<std::string> before = std::exchange(toldOfPlugins, problems);
+    std::erase_if(problems, [&](const std::string& problem) { return std::ranges::contains(before, problem); });
     return problems;
 }
 
@@ -139,11 +203,14 @@ std::vector<std::string> UserFiles::loadSettings()
     if (folder.empty() || !isThere(path))
     {
         userSettings = {};
+        settingsFileRead.reset();
     }
     else if (std::optional<Json> json = readUserFile(path, problems))
     {
         userSettings = {};
         addProblems(path, readSettings(*json, userSettings), problems);
+        settingsFileRead = std::move(json);
+        toldOfPlugins.clear(); // it's been changed, or the user asks again
     }
     currentSettings = userSettings;
     std::filesystem::path projectPath = projectSettingsPath();
@@ -170,8 +237,8 @@ std::vector<std::string> UserFiles::loadSettings()
             problems.push_back(std::format(".osmium/settings.json, {}", problem));
         }
     }
-    std::vector<std::string> more = loadTheme();
-    problems.insert(problems.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+    std::ranges::move(applyPluginSettings(), std::back_inserter(problems));
+    std::ranges::move(loadTheme(), std::back_inserter(problems));
     return problems;
 }
 

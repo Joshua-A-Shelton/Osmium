@@ -112,7 +112,7 @@ TEST_CASE("settings: mistakes are reported, and the rest still counts")
         "editor.fontSize": 500,
         "editor.tabWidth": 2.5,
         "editor.caretBlink": 1,
-        "editor.fontsize": 12,
+        "fontsize": 12,
         "theme": null,
         "editor.lineHeight": 1.5
     })", settings);
@@ -120,13 +120,15 @@ TEST_CASE("settings: mistakes are reported, and the rest still counts")
                           "line 2: \"editor.fontSize\" must be a number from 6 to 72",
                           "line 3: \"editor.tabWidth\" must be a whole number from 1 to 16",
                           "line 4: \"editor.caretBlink\" must be true or false",
-                          "line 5: there's no setting called \"editor.fontsize\"",
+                          "line 5: there's no setting called \"fontsize\"",
                           "line 6: \"theme\" must be the name of a theme",
                       });
     Settings expected;
     expected.lineHeight = 1.5;
     CHECK(settings == expected);
     CHECK(settingsFrom("[]", settings).size() == 1);
+    // It may be a plugin's: PluginsTests.cpp.
+    CHECK(settingsFrom(R"({ "editor.fontsize": 12 })", settings).empty());
 }
 
 TEST_CASE("settings: a new file changes nothing, and what it lists are the defaults")

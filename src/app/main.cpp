@@ -32,6 +32,7 @@
 #include "editor/PlaceHistory.h"
 #include "editor/Plugins.h"
 #include "editor/ProblemList.h"
+#include "editor/PluginsView.h"
 #include "editor/ProblemsView.h"
 #include "editor/QuickOpen.h"
 #include "editor/ReferenceList.h"
@@ -334,6 +335,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         },
         session, userFiles.languages());
     std::function<void(const std::vector<std::string>&)> reportProblems; // set below
+    editor::PluginsView* pluginsView = nullptr;
     editor::Plugins plugins(
         {
             .toMainThread = [](std::function<void()> task) { platform::postToMainThread(std::move(task)); },
@@ -341,6 +343,18 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             .notify = notify,
             .withdraw = withdraw,
             .commandsChanged = [&] { reportProblems(userFiles.setPluginCommands(plugins.commands())); },
+            .settingsChanged =
+                [&] {
+                    reportProblems(userFiles.setPluginSettings(plugins.settings()));
+                    plugins.setValues(userFiles.pluginValues());
+                },
+            .changed =
+                [&] {
+                    if (pluginsView)
+                    {
+                        pluginsView->listChanged();
+                    }
+                },
             .watch = [&] { platform::postToMainThread([&] { watchFolders(); }); },
             .copy =
                 [&](const std::string& text) {
@@ -458,6 +472,13 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     using editor::PanelKind;
     editor::PanelWidgets panels;
     editor::FileTreeView* fileTree = nullptr;
+    auto askDelete = [&](const std::filesystem::path& path) {
+        std::array<std::string, 2> buttons = {"Delete for Good", "Cancel"};
+        return platform::showMessageBox(focusedWindow().window(), "Delete",
+                                        std::format("There's no {} for {}. Delete it for good?", project::trashName,
+                                                    pathText(path.filename())),
+                                        buttons, 1, 1) == 0;
+    };
     project::Project project({
         .runInBackground = runInBackground,
         .changed = [&] { fileTree->projectChanged(); },
@@ -478,14 +499,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                 session.showMessage(forGood ? std::format("Deleted {}", name)
                                             : std::format("Moved {} to the {}", name, project::trashName));
             },
-        .askDelete =
-            [&](const std::filesystem::path& path) {
-                std::array<std::string, 2> buttons = {"Delete for Good", "Cancel"};
-                return platform::showMessageBox(focusedWindow().window(), "Delete",
-                                                std::format("There's no {} for {}. Delete it for good?",
-                                                            project::trashName, pathText(path.filename())),
-                                                buttons, 1, 1) == 0;
-            },
+        .askDelete = askDelete,
         .userIgnoreFile = platform::gitIgnoreFile(),
     });
 
@@ -624,7 +638,8 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     auto showsStart = [&] {
         return !starting && !project.tree() && session.files().empty() && !session.isLoading() && restoring == 0 &&
                !workspace.findPanel(PanelKind::Files) && !workspace.findPanel(PanelKind::Search) &&
-               !workspace.findPanel(PanelKind::Problems) && !workspace.findPanel(PanelKind::References);
+               !workspace.findPanel(PanelKind::Problems) && !workspace.findPanel(PanelKind::References) &&
+               !workspace.findPanel(PanelKind::Plugins);
     };
     auto openFolder = [&](const std::filesystem::path& path) {
         std::filesystem::path folder = cleanPath(path);
@@ -1137,6 +1152,20 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             }
         });
     };
+    auto pluginFolderDialog = [&] {
+        if (dialogShown)
+        {
+            return;
+        }
+        dialogShown = true;
+        platform::showOpenFolderDialog(focusedWindow().window(), [&](std::optional<std::filesystem::path> path) {
+            dialogShown = false;
+            if (path)
+            {
+                plugins.addFolder(cleanPath(*path));
+            }
+        });
+    };
     // It's just an empty folder for now.
     auto newProject = [&](AppWindow& from) {
         if (dialogShown)
@@ -1193,6 +1222,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         session.setTabWidth(userFiles.settings().tabWidth);
         session.setInsertSpaces(userFiles.settings().insertSpaces);
         applyServerSettings();
+        plugins.setValues(userFiles.pluginValues());
         painter.sizesChanged();
         textPainter.sizesChanged();
         bool isNew = false;
@@ -1258,6 +1288,104 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             session.showMessage(sentence(path.error().message), true);
         }
     };
+
+    // --- The Plugins panel ---
+    // An installed one's folder goes to the trash.
+    auto deletePlugin = [&](const editor::PluginInfo& plugin) {
+        std::string title = std::format("Move to {}", project::trashTitle);
+        std::array<std::string, 2> buttons = {title, "Cancel"};
+        if (platform::showMessageBox(focusedWindow().window(), "Remove",
+                                     std::format("Move the plugin \"{}\" to the {}?", plugin.name, project::trashTitle),
+                                     buttons, 0, 1) != 0)
+        {
+            return;
+        }
+        plugins.prepareRemoval(plugin.folder);
+        auto finished = [&, id = plugin.id](const Result<void>& done) {
+            done ? plugins.removed(id) : session.showMessage(sentence(done.error().message), true);
+        };
+        runInBackground([&, finished, folder = plugin.folder]() -> std::function<void()> {
+            Result<bool> moved = project::moveToTrash(folder);
+            return [&, finished, folder, moved] {
+                if (!moved || *moved)
+                {
+                    finished(moved ? Result<void>() : std::unexpected(moved.error()));
+                }
+                else if (askDelete(folder))
+                {
+                    runInBackground([finished, folder]() -> std::function<void()> {
+                        Result<void> done = deletePath(folder);
+                        return [finished, done] { finished(done); };
+                    });
+                }
+            };
+        });
+    };
+    {
+        auto view = std::make_unique<editor::PluginsView>(
+            painter, userFiles.theme(),
+            editor::PluginsView::Host{
+                .focused =
+                    [&] {
+                        if (const editor::Tab* tab = workspace.findPanel(PanelKind::Plugins))
+                        {
+                            workspace.activate(tab->number);
+                        }
+                    },
+                .leave = [&] { workspace.focusFiles(); },
+                .list = [&] { return plugins.list(); },
+                .lostKeys =
+                    [&](const editor::PluginInfo& plugin) {
+                        std::vector<std::string> texts;
+                        for (const editor::UserFiles::LostKeys& lost : userFiles.lostKeys())
+                        {
+                            if (lost.command.starts_with(plugin.id + "."))
+                            {
+                                std::string taken = std::format("{} is taken by {}", ui::keysText(lost.keys),
+                                                                plugins.titleOf(lost.takenBy));
+                                texts.push_back(lost.hasOther
+                                                    ? taken + "."
+                                                    : std::format("{}, so \"{}\" has no key.", taken,
+                                                                  plugins.shortTitleOf(lost.command)));
+                            }
+                        }
+                        return texts;
+                    },
+                .folderText = platform::pathForPeople,
+                .whenEmpty = std::format("No plugins. They go in {}.",
+                                         platform::pathForPeople(inside(platform::dataFolder(), "plugins"))),
+                .run = [&](std::string_view) { pluginFolderDialog(); },
+                .runFor =
+                    [&](const editor::PluginInfo& plugin, std::string_view command) {
+                        if (command == "plugins.turnOnOff")
+                        {
+                            plugin.mayTurnOff ? plugins.turnOff(plugin.id) : plugins.turnOn(plugin.id);
+                        }
+                        else if (command == "plugins.reload")
+                        {
+                            plugins.reload(plugin.id);
+                        }
+                        else if (command == "plugins.restart")
+                        {
+                            plugins.restart();
+                        }
+                        else if (command == "plugins.settings")
+                        {
+                            edit(userFiles.settingsFile());
+                        }
+                        else if (command == "plugins.remove")
+                        {
+                            plugin.inDevelopment ? plugins.forget(plugin.id) : deletePlugin(plugin);
+                        }
+                        else if (Result<void> opened = platform::openPage(lsp::uriOf(plugin.folder)); !opened)
+                        {
+                            session.showMessage(sentence(opened.error().message), true);
+                        }
+                    },
+            });
+        pluginsView = view.get();
+        panels.add(PanelKind::Plugins, std::move(view));
+    }
 
     // --- Zoom ---
     auto saveZoom = [&] {
@@ -1361,6 +1489,13 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             isIn ? workspace.hidePanel(panel) : workspace.focusPanel(panel);
         };
     };
+    // From elsewhere: shows the panel, with what's selected in it.
+    auto inPlugins = [&](std::string_view name) {
+        return [&, name](AppWindow&) {
+            workspace.focusPanel(PanelKind::Plugins);
+            pluginsView->runCommand(name);
+        };
+    };
     using editor::Side;
     const AppCommand appCommands[] = {
         {"file.open", openDialog},
@@ -1413,6 +1548,13 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {"problems.previous", nextProblem(false)},
         {"servers.restart", [&](AppWindow&) { servers.restart(); }},
         {"plugins.restart", [&](AppWindow&) { plugins.restart(); }},
+        {"plugins.toggle", toggleFocused(PanelKind::Plugins)},
+        {"plugins.addFolder", inPlugins("plugins.addFolder")},
+        {"plugins.turnOnOff", inPlugins("plugins.turnOnOff")},
+        {"plugins.reload", inPlugins("plugins.reload")},
+        {"plugins.openFolder", inPlugins("plugins.openFolder")},
+        {"plugins.settings", inPlugins("plugins.settings")},
+        {"plugins.remove", inPlugins("plugins.remove")},
         {"files.newFile", inFileTree("files.newFile")},
         {"files.newFolder", inFileTree("files.newFolder")},
         {"files.rename", inFileTree("files.rename")},

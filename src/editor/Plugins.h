@@ -6,11 +6,15 @@
 //
 // A plugin is needed when one of its commands is run. It's started then, and
 // the host with it, if it's the first.
+//
+// One in development is used from the folder it's built in, and loaded anew
+// after each build.
 
 #include "editor/DotNetAdvice.h"
 #include "editor/Notices.h"
 #include "editor/PluginDescription.h"
 #include "editor/PluginHost.h"
+#include "editor/Settings.h"
 
 #include <chrono>
 #include <cstdint>
@@ -26,6 +30,39 @@
 
 namespace osmium::editor {
 
+// A plugin as the Plugins panel shows it.
+struct PluginInfo
+{
+    enum class State
+    {
+        New, // the user hasn't said whether to allow it
+        Off,
+        On,
+        Running,
+        Error,
+    };
+    // `command` is one of the panel's or the app's, or empty: then `run` does it.
+    struct Button
+    {
+        std::string label;
+        std::string command;
+        std::function<void()> run = {};
+    };
+    std::string id;
+    std::string name;
+    std::string version;
+    std::string author;
+    std::string description;
+    std::filesystem::path folder; // no two have the same
+    bool inDevelopment = false;
+    State state = State::Off;
+    bool mayTurnOff = false;                              // else it may be turned on
+    std::string problem;                                  // for State::Error
+    std::string reloadedAt;                               // "14:03", or empty
+    std::vector<std::pair<PluginSetting, Json>> settings; // with their values
+    std::vector<Button> buttons;                          // without those that all have
+};
+
 class Plugins
 {
 public:
@@ -40,6 +77,8 @@ public:
         std::function<void(const std::string& about)> withdraw; // a notice that no longer holds
         // commands() are others.
         std::function<void()> commandsChanged;
+        std::function<void()> settingsChanged;             // settings() are: setValues() is to follow
+        std::function<void()> changed;                     // something in list() is
         std::function<void()> watch;                       // foldersToWatch() may be others
         std::function<void(const std::string& text)> copy; // to the clipboard
         std::function<void(const std::string& page)> openPage;
@@ -68,6 +107,28 @@ public:
         return itsCommands;
     }
     void run(std::string_view command); // nothing if it isn't one of them
+    // Of any command: "Hello: Say Hello". The short one is without the name.
+    std::string titleOf(std::string_view command) const;
+    std::string shortTitleOf(std::string_view command) const;
+
+    // Which settings there are, also of plugins that are off.
+    std::vector<PluginSettings> settings() const;
+    // What they're set to now, by name. Tells the plugins what's new.
+    void setValues(Json::Object newValues);
+
+    // --- For the panel ---
+    std::vector<PluginInfo> list();     // by name
+    void turnOn(const std::string& id); // which allows it, if it's new
+    void turnOff(const std::string& id);
+    void reload(const std::string& id);
+    // One in development, by the folder it's built in. That allows it.
+    void addFolder(const std::filesystem::path& folder);
+    // Takes one in development off the list.
+    void forget(const std::string& id);
+    // For an installed one whose folder is to be deleted: ends it. After that,
+    // it's forgotten what the user said about it.
+    void prepareRemoval(const std::filesystem::path& folder);
+    void removed(const std::string& id);
 
     // Ends the host and starts again, also what was given up.
     void restart();
@@ -85,6 +146,12 @@ private:
         Refused,
         Crashes, // allowed, but it kept crashing
     };
+    struct Known // a plugin that the user has said something about
+    {
+        std::string id;
+        Consent consent;
+        std::filesystem::path folder; // of one in development
+    };
     enum class State
     {
         Off,     // hasn't been needed
@@ -98,24 +165,40 @@ private:
         std::string id;
         std::optional<PluginDescription> description; // nothing if there's a mistake in it
         std::string problem;                          // which; or why it can't be used otherwise
+        std::filesystem::path folder;
+        bool inDevelopment = false;
+        bool isGone = false;                       // in development, and there's nothing in its folder now
+        std::string files;                         // what they were like when it was read: another text after a build
+        std::optional<Clock::time_point> reloadAt; // unless its folder changes again before
+        std::string reloadedAt;                    // a time of day
         State state = State::Off;
+        bool isStopping = false;          // it hasn't answered yet; if it's Waiting, it's started then
+        uint64_t round = 0;               // how often it was started: answers of an earlier round are late
+        std::string failure;              // for State::Failed
         std::vector<std::string> toRun;   // commands, once it's running
         std::vector<std::string> running; // the same, that haven't ended
     };
 
-    void readFolder();
-    Plugin readPluginIn(const std::filesystem::path& folder) const;
+    // Of those in development, only these are read again.
+    void readFolder(const std::vector<std::string>& development = {});
+    Plugin readPluginIn(const std::filesystem::path& folder, const std::string& id, bool inDevelopment) const;
+    void readDevelopment(std::vector<Plugin>& found, const std::vector<std::string>& again);
+    void reloadBuilt(const std::string& id);
+    void startAnew(Plugin& plugin);
     void readMemory();
     void saveMemory() const;
+    const Known* known(std::string_view id) const;
     Consent consentTo(std::string_view id) const;
-    void setConsent(const std::string& id, Consent consent);
+    void setConsent(const std::string& id, Consent consent, const std::filesystem::path& folder = {});
+    void forgetConsent(const std::string& id);
     void askFor(const Plugin& plugin);
     bool isOn(const Plugin& plugin) const;
     void updateCommands();
+    Json::Object valuesOf(const Plugin& plugin) const;
+    PluginInfo infoOf(const Plugin& plugin);
 
     Plugin* find(std::string_view id);
     std::string nameOf(std::string_view id) const; // for people
-    std::string titleOf(std::string_view command) const;
     void need(Plugin& plugin);
     void startHost();
     void startPlugin(Plugin& plugin);
@@ -132,9 +215,12 @@ private:
     Host host;
     Places places;
     DotNetAdvice advice;
-    std::vector<Plugin> plugins;                           // by id
-    std::vector<std::pair<std::string, Consent>> consents; // the first given comes first
-    std::vector<std::string> askedFor;                     // since the start
+    std::vector<Plugin> plugins; // by id
+    std::vector<Plugin> doubles; // installed, but one in development has the name
+    std::vector<Known> consents; // the first given comes first
+    std::vector<PluginSettings> itsSettings;
+    Json::Object values;               // of the settings
+    std::vector<std::string> askedFor; // since the start
     std::vector<PluginCommand> itsCommands;
 
     std::unique_ptr<PluginHost> process;

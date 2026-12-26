@@ -1,5 +1,7 @@
 #include "editor/Settings.h"
 
+#include "core/Log.h"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -171,6 +173,10 @@ std::vector<std::string> readSettings(const Json& file, Settings& settings, Sett
     for (const auto& [name, value] : *file.object())
     {
         auto setting = std::ranges::find(settingList, name, &Setting::name);
+        if (setting == std::end(settingList) && name.contains('.'))
+        {
+            continue;
+        }
         if (setting == std::end(settingList))
         {
             problems.push_back(std::format("line {}: there's no setting called \"{}\"", value.line(), name));
@@ -183,6 +189,62 @@ std::vector<std::string> readSettings(const Json& file, Settings& settings, Sett
         else if (!setting->set(value, settings))
         {
             problems.push_back(std::format("line {}: \"{}\" must be {}", value.line(), name, setting->expected));
+        }
+    }
+    return problems;
+}
+
+bool isOwnSetting(std::string_view name)
+{
+    return std::ranges::contains(settingList, name, &Setting::name);
+}
+
+bool beginsLikeOwnSetting(std::string_view name)
+{
+    std::string_view group = name.substr(0, name.find('.'));
+    return std::ranges::any_of(settingList, [&](const Setting& setting) {
+        return setting.name.contains('.') && setting.name.substr(0, setting.name.find('.')) == group;
+    });
+}
+
+std::vector<std::string> readPluginSettings(const Json& file, std::span<const PluginSettings> plugins,
+                                            Json::Object& values, SettingsOf whose)
+{
+    std::vector<std::string> problems;
+    for (const auto& [name, value] : file.object() ? *file.object() : Json::Object())
+    {
+        if (!name.contains('.') || isOwnSetting(name))
+        {
+            continue;
+        }
+        auto plugin = std::ranges::find(plugins, name.substr(0, name.find('.')), &PluginSettings::plugin);
+        if (plugin == plugins.end() && !beginsLikeOwnSetting(name))
+        {
+            logInfo("line {} of settings.json: there's no plugin for \"{}\"", value.line(), name);
+            continue;
+        }
+        const PluginSetting* setting = nullptr;
+        if (plugin != plugins.end())
+        {
+            auto found = std::ranges::find(plugin->settings, name, &PluginSetting::name);
+            setting = found != plugin->settings.end() ? &*found : nullptr;
+        }
+        if (!setting)
+        {
+            problems.push_back(std::format("line {}: there's no setting called \"{}\"", value.line(), name));
+        }
+        else if (whose == SettingsOf::Project && !setting->forProjects)
+        {
+            problems.push_back(std::format("line {}: \"{}\" can't be set for a project, only in your own settings",
+                                           value.line(), name));
+        }
+        else if (!setting->takes(value))
+        {
+            problems.push_back(std::format("line {}: \"{}\" must be {}", value.line(), name, setting->expected()));
+        }
+        else if (auto entry = std::ranges::find(values, name, &Json::Member::first); entry != values.end())
+        {
+            entry->second = value;
         }
     }
     return problems;

@@ -3,6 +3,7 @@
     "version": "0.1",
     "author": "Osmium",
     "description": "Says hello, and does what plugins shouldn't: for tests.",
+    "id": "hello",
     "api": 1,
     "assembly": "Hello.dll",
     "commands": {
@@ -10,6 +11,12 @@
         "hello.fail": { "title": "Fail" },
         "hello.crash": { "title": "Crash" },
         "hello.hang": { "title": "Hang for 15 Seconds" },
+        "hello.wait": { "title": "Wait Until It's Stopped" },
         "hello.missing": { "title": "Nothing Behind It" }
+    },
+    "settings": {
+        "hello.greeting": { "default": "Hello!", "description": "What it says the first time." },
+        "hello.volume": { "default": 5, "minimum": 1, "maximum": 11, "description": "How loud. Not that it matters." },
+        "hello.language": { "default": "English", "choices": ["English", "French"], "projects": true }
     }
 }

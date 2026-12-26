@@ -207,6 +207,8 @@ std::string clipboardText(); // empty if there's no text on it
 
 // Opens a web page in the user's browser.
 Result<void> openPage(const std::string& address);
+// A path as text, with "~" for the user's home folder where that's usual.
+std::string pathForPeople(const std::filesystem::path& path);
 
 // Queues `task` to run on the main thread, and wakes it with a
 // TasksPosted event. Callable from any thread: this is how workers hand

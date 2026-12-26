@@ -12,8 +12,9 @@ namespace Osmium.PluginHost;
 /// </summary>
 /// <remarks>
 /// From Osmium: initialize { version }, plugin/start { plugin, assembly,
-/// commands }, plugin/stop { plugin }, command/run { plugin, command }, ping.
-/// All are requests.
+/// commands, settings }, plugin/stop { plugin }, command/run { plugin, command },
+/// settings/changed { plugin, settings }, ping. All are requests. Settings are
+/// names with their values.
 /// To Osmium: notice/show { plugin, text, isError }, a request; and log
 /// { plugin, level, text }, plugin/stuck { plugin }, plugin/responds
 /// { plugin }, plugin/crashing { plugin }.
@@ -26,7 +27,7 @@ internal sealed class Host(Connection connection)
     /// <summary>A part of a plugin's code that takes longer keeps the rest of it waiting too long.</summary>
     private static readonly TimeSpan StuckAfter = TimeSpan.FromSeconds(10);
 
-    /// <summary>For plugins' Stop, when Osmium ends.</summary>
+    /// <summary>For plugins' Stop.</summary>
     private static readonly TimeSpan LongestStop = TimeSpan.FromSeconds(1);
 
     private readonly ConcurrentDictionary<string, RunningPlugin> _plugins = new();
@@ -78,13 +79,26 @@ internal sealed class Host(Connection connection)
                 case "plugin/stop":
                     if (_plugins.TryRemove(name, out RunningPlugin? stopped))
                     {
-                        await stopped.Stop();
+                        await StopSoon(stopped);
+                    }
+                    break;
+                case "settings/changed":
+                    if (_plugins.TryGetValue(name, out RunningPlugin? told))
+                    {
+                        await told.ChangeSettings(parameters["settings"] as JsonObject ?? []);
                     }
                     break;
                 case "command/run":
                     RunningPlugin plugin = _plugins.GetValueOrDefault(name)
                         ?? throw new PluginException("the plugin isn't running.");
-                    await plugin.RunCommand(parameters["command"]?.ToString() ?? "");
+                    try
+                    {
+                        await plugin.RunCommand(parameters["command"]?.ToString() ?? "");
+                    }
+                    catch (OperationCanceledException) when (plugin.IsStopping)
+                    {
+                        // As it was told.
+                    }
                     break;
                 default:
                     connection.AnswerError(id, $"unknown request: {method}");
@@ -104,10 +118,24 @@ internal sealed class Host(Connection connection)
         }
     }
 
+    // The next version of the plugin may be waiting for this one to be gone.
+    private async Task StopSoon(RunningPlugin plugin)
+    {
+        try
+        {
+            await plugin.Stop().WaitAsync(LongestStop);
+        }
+        catch (TimeoutException)
+        {
+            plugin.Log(LogLevel.Warning, "it was told to stop, but is still busy");
+        }
+    }
+
     private async Task Start(string name, JsonObject parameters)
     {
         HashSet<string> commands = [.. (parameters["commands"] as JsonArray ?? []).Select(command => $"{command}")];
-        RunningPlugin plugin = new(name, parameters["assembly"]?.ToString() ?? "", commands, connection);
+        RunningPlugin plugin = new(name, parameters["assembly"]?.ToString() ?? "", commands,
+            parameters["settings"] as JsonObject ?? [], connection);
         if (!_plugins.TryAdd(name, plugin))
         {
             throw new PluginException("the plugin is running already.");

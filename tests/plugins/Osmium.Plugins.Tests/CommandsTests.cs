@@ -20,7 +20,8 @@ public sealed class CommandsTests
     private readonly Recorder _recorder = new();
     private readonly Editor _editor;
 
-    public CommandsTests() => _editor = new Editor(_recorder, new HashSet<string> { "a.one", "a.two" });
+    public CommandsTests() => _editor = new Editor(_recorder, new HashSet<string> { "a.one", "a.two" },
+        new Dictionary<string, object>(), CancellationToken.None);
 
     [Fact]
     public async Task RunsWhatWasAdded()

@@ -61,6 +61,14 @@ constexpr Command commandList[] = {
     {"references.leave", "References: Back to Text"},
     {"servers.restart", "Restart Language Servers"},
     {"plugins.restart", "Restart Plugins"},
+    {"plugins.toggle", "Show or Hide Plugins"},
+    {"plugins.addFolder", "Plugins: Add Folder..."},
+    {"plugins.turnOnOff", "Plugins: Turn On or Off"},
+    {"plugins.reload", "Plugins: Reload"},
+    {"plugins.openFolder", "Plugins: Open Folder"},
+    {"plugins.settings", "Plugins: Open Settings"},
+    {"plugins.remove", "Plugins: Remove"},
+    {"plugins.leave", "Plugins: Back to Text"},
     {"files.newFile", "New File"},
     {"files.newFolder", "New Folder"},
     {"files.rename", "Rename"},
@@ -253,6 +261,7 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Shift+F8", "problems.previous"},
     {"Ctrl+K Ctrl+Shift+L", "servers.restart"},
     {"Ctrl+K Ctrl+Shift+X", "plugins.restart"},
+    {"Ctrl+Shift+X", "plugins.toggle"},
     {"Ctrl+K Ctrl+S", "keys.edit"},
     {"Ctrl+,", "settings.edit"},
     {"Ctrl+K Ctrl+,", "project.settings"},
@@ -443,6 +452,24 @@ constexpr DefaultKey keysInProblems[] = {
     {"Enter", "results.open"},
     {"Escape", "problems.leave"},
 };
+constexpr DefaultKey keysInPlugins[] = {
+    {"Up", "results.up"},
+    {"Down", "results.down"},
+    {"PageUp", "results.pageUp"},
+    {"PageDown", "results.pageDown"},
+    {"Home", "results.first"},
+    {"End", "results.last"},
+    {"Right", "results.expand"},
+    {"Left", "results.collapse"},
+    {"Enter", "results.open"},
+    {"A", "plugins.addFolder"},
+    {"Space", "plugins.turnOnOff"},
+    {"R", "plugins.reload"},
+    {"O", "plugins.openFolder"},
+    {"S", "plugins.settings"},
+    {"Delete", "plugins.remove"},
+    {"Escape", "plugins.leave"},
+};
 constexpr DefaultKey keysInReferences[] = {
     {"Up", "results.up"},
     {"Down", "results.down"},
@@ -491,6 +518,7 @@ bool isKeyContext(std::string_view name)
     return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext ||
            name == treeContext || name == namingContext || name == findContext || name == replaceContext ||
            name == searchContext || name == resultsContext || name == problemsContext || name == referencesContext ||
+           name == pluginsContext ||
            name == startContext;
 }
 
@@ -522,6 +550,7 @@ ui::Keymap defaultKeymap()
     addAll(keysInResults, resultsContext);
     addAll(keysInProblems, problemsContext);
     addAll(keysInReferences, referencesContext);
+    addAll(keysInPlugins, pluginsContext);
     addAll(keysInStart, startContext);
     addAll(keysInSearchPanel, searchContext);
     addAll(keysInSearchPanel, resultsContext);
@@ -539,7 +568,7 @@ std::string newKeyFile()
 // open menu), "tree" (the file tree), "naming" (while a name is typed
 // there), "find" (the find box), "replace" (its second field), "search" (the
 // Search panel), "results" (what it has found), "problems" (the Problems
-// panel), "references" (the References panel) or "start" (the list of recent folders). null as the command removes
+// panel), "references" (the References panel), "plugins" (the Plugins panel) or "start" (the list of recent folders). null as the command removes
 // a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
@@ -571,6 +600,7 @@ std::string newKeyFile()
     add(keysInResults, " (results)");
     add(keysInProblems, " (problems)");
     add(keysInReferences, " (references)");
+    add(keysInPlugins, " (plugins)");
     add(keysInStart, " (start)");
     add(keysInSearchPanel, " (search, results)");
     return text;

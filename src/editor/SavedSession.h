@@ -24,6 +24,7 @@ enum class PanelKind : uint8_t
     Search, // for a text, in all its files
     Problems, // that language servers have reported
     References, // to a name
+    Plugins,
 };
 
 // Where a hidden panel was: in this pane, at that place among its tabs. If

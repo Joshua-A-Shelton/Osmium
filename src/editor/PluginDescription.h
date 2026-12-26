@@ -12,11 +12,18 @@
 //       "assembly": "Hello.dll",
 //       "commands": {
 //           "hello.greet": { "title": "Say Hello", "keys": "Ctrl+Alt+H", "context": "editor" }
+//       },
+//       "settings": {
+//           "hello.greeting": { "default": "Hello!", "description": "What it says." }
 //       }
 //   }
 //
 // A plugin is known by the name of its folder, "hello" here, and its commands
-// begin with that. "keys" and "context" mean what they do in keys.json.
+// and settings begin with that. One in development is in a build folder, and
+// says its name itself: "id": "hello". "keys" and "context" mean what they do
+// in keys.json. A setting's default gives its type; a text may be limited to
+// "choices", a number by "minimum" and "maximum". Only with "projects": true
+// may a project set it.
 
 #include "core/Json.h"
 #include "ui/Keymap.h"
@@ -41,6 +48,21 @@ struct PluginCommand
     bool operator==(const PluginCommand&) const = default;
 };
 
+struct PluginSetting
+{
+    std::string name; // "hello.greeting"
+    Json normal;      // the default: text, a number, true or false, or a list of texts
+    std::string description;
+    std::vector<std::string> choices; // if there are any, a text must be one
+    std::optional<double> minimum;
+    std::optional<double> maximum;
+    bool forProjects = false;
+
+    bool takes(const Json& value) const;
+    std::string expected() const; // for messages: "must be ..."
+    bool operator==(const PluginSetting& other) const;
+};
+
 struct PluginDescription
 {
     std::string id; // its folder's name
@@ -52,10 +74,12 @@ struct PluginDescription
     int api = 0;
     std::string assembly; // a file in the folder
     std::vector<PluginCommand> commands;
+    std::vector<PluginSetting> settings;
 };
 
-// Why a plugin's folder can't be called that; empty if it can.
-std::string wrongPluginName(std::string_view id);
+// Why a plugin can't be called that; empty if it can. `what`: where the name is
+// from, for the message.
+std::string wrongPluginName(std::string_view id, std::string_view what = "its folder's name");
 
 // Nothing if there's a mistake: then `problem` says which, with its line.
 // `unknown` gets the fields that this Osmium doesn't know. With a higher "api"

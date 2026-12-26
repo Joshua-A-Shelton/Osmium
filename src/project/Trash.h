@@ -16,8 +16,10 @@ namespace osmium::project {
 // What people call it here.
 #if defined(_WIN32)
 constexpr std::string_view trashName = "Recycle Bin";
+constexpr std::string_view trashTitle = "Recycle Bin"; // on a button
 #else
 constexpr std::string_view trashName = "trash";
+constexpr std::string_view trashTitle = "Trash";
 #endif
 
 // Moves a file or folder (of a link, the link itself) there. False if there's

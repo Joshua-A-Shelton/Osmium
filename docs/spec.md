@@ -1124,6 +1124,82 @@ without plugins. `tests/plugins/hello` is a plugin to try things with. Measured 
 a release build: the host answers after 32 ms and the first plugin runs after 40 ms, with
 10 MB of its own memory (32 MB with the files of .NET that it maps).
 
+**Details of the second part** (Decided 2026-12-26, built the same day):
+
+- **The panel** starts at the left, beside Files. "Add folder..." is a button above the list
+  (key A, and in the palette) that opens the system's folder dialog.
+- **States:** "New" (not allowed yet), "Off", "On" (allowed, not needed yet), "Running", and
+  "Error" in red (crashed, can't start, a mistake in `plugin.json`, .NET missing).
+- **Keys:** Up and Down select, Enter or Right unfolds, Left folds, Space turns a plugin on or
+  off, R reloads it, O opens its folder, S opens `settings.json`, Escape goes back to the text.
+  The buttons are for the mouse. The commands: `plugins.toggle`, `plugins.addFolder`,
+  `plugins.turnOnOff`, `plugins.reload`, `plugins.openFolder`, `plugins.settings`,
+  `plugins.remove`, `plugins.leave`, and the shared `results.` ones for moving and unfolding.
+- **The unfolded row** has first the description, author, folder, "In development", the
+  reload, the last error, the keys it didn't get (`Ctrl+P is taken by Go to File, so "Fail"
+  has no key.`) and the settings, then the buttons. The state is at the right of the row.
+- **Buttons of a new or broken plugin** are those of its notification: Allow and Don't Allow;
+  Turn On after crashes; Restart if it couldn't be started; Copy Command (or Download Page)
+  and Restart if .NET is missing.
+- **Turning a running plugin off** stops it at once: `Stop()` runs, its commands and keys go,
+  its code is unloaded. What it's in the middle of is told to stop, and isn't waited for.
+- **A plugin in development** is added by its build folder. As that's called "debug", say,
+  `plugin.json` has a field `id` for it; for an installed plugin the folder's name counts, and
+  a different `id` is a mistake. Adding it is allowing it.
+- **The same name twice:** the one that was there first stays. Adding is refused: `The folder
+  can't be added: there's already a plugin called "hello".` (or `it has no plugin.json`, `its
+  plugin.json has no "id"`). One that's installed later: `The plugin "Hello" stays off: one in
+  development has the same name.`
+- **Reloading by itself** comes once nothing in the build folder has changed for half a second,
+  and only if `plugin.json` and the assembly are there; until then the old code runs on. If
+  they're gone, the row stays, as "Error": `Its folder has no plugin.json`.
+- **A reloaded plugin** that was running is started again at once. Others wait until they're
+  needed.
+- **Removing** (Delete, or a button): one in development is taken off the list, and its files
+  stay. An installed one's folder goes to the trash, after a question. Those that come with
+  Osmium can only be turned off. `Move the plugin "Hello" to the Trash?` (Move to Trash,
+  Cancel); where there's no trash, the question of the Files panel. Its permission is
+  forgotten, its lines in `settings.json` stay.
+- **All buttons:** On and Running: Turn Off, Reload. Off: Turn On. New: Allow, Don't Allow.
+  Crashed too often: Turn On. Couldn't be started: Restart, Turn Off. .NET missing: Copy
+  Command (or the page), Restart, Turn Off. A mistake in `plugin.json`: Reload. Then for
+  all: Open Folder, Settings (if it has any), Remove. The keys do what these buttons do.
+- **For authors:** `editor.Stopping`, a `CancellationToken` that's cancelled when the plugin
+  is turned off or reloaded, or Osmium ends. `editor.Settings.Changed += names => ...` gets
+  the names. `Get` takes `string`, `bool`, `int`, `double` and `IReadOnlyList<string>`, and
+  throws if the name isn't in `plugin.json`.
+- **Also** (built without asking, approved afterwards): only one plugin is unfolded at a time;
+  "Reloaded at" also comes after R; old code gets one second to stop before the new starts;
+  `Get<int>` rounds; mistakes in settings are worded like those in Osmium's own.
+- **From the palette,** a command about one plugin shows the panel and acts at once on the row
+  that's selected in it.
+- **After a build,** a plugin that couldn't be started is tried again. One that was turned off
+  for crashing stays off.
+- **If a plugin fails** when it's told of changed settings: `The plugin "Hello" failed to apply
+  its changed settings: ...`, and the whole error is logged.
+- **A key it didn't get** is shown also if the user gave the command another: `Ctrl+P is taken
+  by Quick Open.`
+- **The number `api`** stays 1 until there's a version that others can install.
+- **An empty list** says `No plugins. They go in ~/.local/share/osmium/plugins.`
+- **After a reload by itself** the unfolded row says "Reloaded at 14:03", and the log too. A
+  notification comes only if it fails.
+- **Settings** in `plugin.json`: `"settings": { "hello.greeting": { "default": "Hello!",
+  "description": "What it says." } }`. The default gives the type: text, number, true or
+  false, or a list of texts. Optional: `choices` for texts, `minimum` and `maximum` for
+  numbers, and `"projects": true` if a project may set it; else that gives a message.
+- **The unfolded row lists the settings**, with description and value, and has a "Settings"
+  button. They're changed in the file.
+- **For authors:** `editor.Settings.Get<string>("hello.greeting")` gives the value without
+  waiting; the event `editor.Settings.Changed` says which have changed.
+- **An unknown setting** is only logged if it belongs to no plugin that's there. If the plugin
+  is there and has no such setting, it's a mistake, with a message and the line.
+
+How the second part is built: `PluginsView` is the panel, and shows what `Plugins::list()`
+says. `plugins.json` also has the folders of plugins in development. A build is noticed by
+the names, sizes and times of the files in its folder. A plugin's old code gets a second to
+stop before the new one starts. Settings are checked in `Settings.cpp` (`readPluginSettings`)
+once it's known which plugins there are. That stopped code is really unloaded has a test.
+
 **How it's built** (Decided 2026-12-26: in parts, with a stop after each to try it and to
 ask what's open for the next). The parts:
 

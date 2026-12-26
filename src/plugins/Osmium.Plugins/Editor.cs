@@ -5,15 +5,28 @@ public sealed class Editor
 {
     private readonly IEditorConnection _connection;
 
-    internal Editor(IEditorConnection connection, IReadOnlySet<string> commandNames)
+    internal Editor(IEditorConnection connection, IReadOnlySet<string> commandNames,
+        IReadOnlyDictionary<string, object> settings, CancellationToken stopping)
     {
         _connection = connection;
+        Settings = new Settings(settings);
+        Stopping = stopping;
         Log = new Log(connection);
         Commands = new Commands(commandNames, Log);
     }
 
     /// <summary>What the plugin's commands do.</summary>
     public Commands Commands { get; }
+
+    /// <summary>The plugin's settings.</summary>
+    public Settings Settings { get; }
+
+    /// <summary>
+    /// Cancelled when the plugin is to end: it's turned off or loaded anew, or
+    /// Osmium ends. Nothing waits long for what's still running then, so what
+    /// takes time should be given this.
+    /// </summary>
+    public CancellationToken Stopping { get; }
 
     /// <summary>Osmium's log. What's written to the console goes there too.</summary>
     public Log Log { get; }

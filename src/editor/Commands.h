@@ -31,7 +31,7 @@ bool isOwnCommand(std::string_view name);
 // open menu, and the file tree (or while a name is typed in it, "naming"),
 // the find box (or its second field, "replace"), and the Search panel (or
 // what it has found, "results"), the Problems panel, the
-// References panel, and the start screen.
+// References panel, the Plugins panel, and the start screen.
 constexpr std::string_view editorContext = "editor";
 constexpr std::string_view fieldContext = "field";
 constexpr std::string_view paletteContext = "palette";
@@ -44,6 +44,7 @@ constexpr std::string_view searchContext = "search";
 constexpr std::string_view resultsContext = "results";
 constexpr std::string_view problemsContext = "problems";
 constexpr std::string_view referencesContext = "references";
+constexpr std::string_view pluginsContext = "plugins";
 constexpr std::string_view startContext = "start"; // the start screen
 bool isKeyContext(std::string_view name);
 

@@ -77,7 +77,7 @@ struct Event
     EventType type;
     uint32_t window = 0; // the window it's for (Window::id()); 0 if it's for the whole app
     Key key = Key::Unknown;
-    Modifiers modifiers; // key, wheel and mouse button events
+    Modifiers modifiers; // key, wheel and mouse events
     bool repeat = false; // KeyDown sent again because the key is held
     // The pointer, in physical pixels from the window's top-left (the same
     // units as PixelSize and the renderer's coordinates).
@@ -99,6 +99,7 @@ enum class PointerShape
 {
     Arrow,
     Text,           // an I-beam, over editable text
+    Hand,           // over a link
     ResizeSideways, // arrows, over an upright divider
     ResizeUpDown,
 };

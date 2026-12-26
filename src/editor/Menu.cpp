@@ -15,15 +15,15 @@ constexpr std::string_view fileMenu[] = {
     "file.open", "project.open", "project.openRecent", "project.new", "", "files.newFile", "files.newFolder", "", "file.save", "file.saveAs", "file.encoding", "file.indentation", "", "settings.edit", "project.settings", "theme.edit", "language.edit", "", "file.close", "window.close",
 };
 constexpr std::string_view editMenu[] = {
-    "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all", "edit.comment", "", "find.show", "find.showReplace", "find.next", "find.previous",
+    "edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "", "select.all", "edit.comment", "", "code.suggestions", "code.documentation", "code.rename", "code.undoRename", "", "find.show", "find.showReplace", "find.next", "find.previous",
     "", "search.show", "search.showReplace", "search.undoReplace",
 };
 constexpr std::string_view viewMenu[] = {
-    "palette.show", "files.toggle", "search.toggle", "problems.toggle", "minimap.toggle", "", "zoom.in", "zoom.out", "zoom.textIn", "zoom.textOut", "zoom.reset", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
+    "palette.show", "files.toggle", "search.toggle", "problems.toggle", "references.toggle", "minimap.toggle", "", "zoom.in", "zoom.out", "zoom.textIn", "zoom.textOut", "zoom.reset", "", "pane.splitRight", "pane.splitDown", "", "tab.moveLeft", "tab.moveRight",
     "tab.moveUp", "tab.moveDown", "", "tab.toNewWindow", "tab.toNextWindow",
 };
 constexpr std::string_view goMenu[] = {
-    "file.quickOpen", "", "file.nextRecent", "file.previousRecent", "files.focus", "", "search.next", "search.previous", "problems.next", "problems.previous", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
+    "file.quickOpen", "go.definition", "go.references", "go.implementations", "go.back", "go.forward", "", "file.nextRecent", "file.previousRecent", "files.focus", "", "search.next", "search.previous", "problems.next", "problems.previous", "", "pane.focusLeft", "pane.focusRight", "pane.focusUp", "pane.focusDown",
     "", "cursor.bracket", "cursor.fileStart", "cursor.fileEnd",
 };
 constexpr std::string_view helpMenu[] = {

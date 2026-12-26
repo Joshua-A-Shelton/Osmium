@@ -15,6 +15,8 @@ add_library(osmium_document STATIC
     BuiltInLanguages.cpp
     Buffer.h
     Buffer.cpp
+    Completion.h
+    Completion.cpp
     Commands.h
     Commands.cpp
     DesktopTheme.h
@@ -23,6 +25,8 @@ add_library(osmium_document STATIC
     Document.cpp
     EncodingList.h
     EncodingList.cpp
+    FileChanges.h
+    FileChanges.cpp
     FileProblems.h
     FileProblems.cpp
     FileSession.h
@@ -37,6 +41,10 @@ add_library(osmium_document STATIC
     Highlighter.cpp
     Highlighting.h
     Highlighting.cpp
+    DefinitionList.h
+    DefinitionList.cpp
+    HoverText.h
+    HoverText.cpp
     Indentation.h
     Indentation.cpp
     IndentationList.h
@@ -55,6 +63,8 @@ add_library(osmium_document STATIC
     PaletteList.cpp
     Fonts.h
     Fonts.cpp
+    NameSearch.h
+    NameSearch.cpp
     Notices.h
     Notices.cpp
     Overview.h
@@ -69,6 +79,12 @@ add_library(osmium_document STATIC
     QuickOpen.cpp
     RecentFolders.h
     RecentFolders.cpp
+    ReferenceList.h
+    ReferenceList.cpp
+    Rename.h
+    Rename.cpp
+    ResultList.h
+    ResultList.cpp
     SavedSession.h
     SavedSession.cpp
     ServerText.h
@@ -77,10 +93,16 @@ add_library(osmium_document STATIC
     SessionStore.cpp
     Settings.h
     Settings.cpp
+    PlaceHistory.h
+    PlaceHistory.cpp
+    PlaceMarks.h
+    Suggestion.h
+    Suggestion.cpp
     Svg.h
     Svg.cpp
     TextDiff.h
     TextDiff.cpp
+    TextRanges.h
     TextState.h
     TextState.cpp
     Theme.h
@@ -122,6 +144,10 @@ add_library(osmium_editor STATIC
     Picker.cpp
     ProblemsView.h
     ProblemsView.cpp
+    ReferencesView.h
+    ReferencesView.cpp
+    ResultRows.h
+    ResultRows.cpp
     SearchView.h
     SearchView.cpp
     StartScreen.h
@@ -142,7 +168,9 @@ add_library(osmium_editor STATIC
     TitleBar.cpp
     TextView.h
     TextView.cpp
+    TextViewCode.cpp
     TextViewInput.cpp
     TextViewOverview.cpp
-    TextViewProblems.cpp)
+    TextViewProblems.cpp
+    TextViewRename.cpp)
 target_link_libraries(osmium_editor PUBLIC osmium_document osmium_project osmium_platform osmium_text osmium_render osmium_ui)

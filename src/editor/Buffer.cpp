@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <ranges>
 
 namespace osmium::editor {
 
@@ -261,6 +263,19 @@ TextRange Buffer::wordRangeAt(size_t offset) const
     return {start, end};
 }
 
+TextRange Buffer::nameRangeAt(size_t offset) const
+{
+    offset = std::min(offset, rope.size());
+    for (size_t at : {offset, previousBoundary(offset)})
+    {
+        if (classify(characterAt(at)) == CharClass::Word)
+        {
+            return wordRangeAt(at);
+        }
+    }
+    return {offset, offset};
+}
+
 TextRange Buffer::lineRangeAt(size_t offset) const
 {
     size_t line = rope.lineOf(std::min(offset, rope.size()));
@@ -379,6 +394,7 @@ size_t Buffer::snapToBoundary(size_t offset) const
 
 void Buffer::apply(TextState& by, std::vector<Edit> edits, EditKind kind)
 {
+    endTrying();
     // Overlapping ranges (two cursors deleting the same word) become one.
     std::vector<Edit> merged;
     for (Edit& edit : edits)
@@ -448,7 +464,7 @@ void Buffer::apply(TextState& by, std::vector<Edit> edits, EditKind kind)
     groupOwner = kind != EditKind::Other ? &by : nullptr;
 }
 
-std::vector<Buffer::Change> Buffer::replaceEach(std::vector<Replacement> replacements)
+std::vector<Buffer::Change> Buffer::replaceEach(std::vector<Replacement> replacements, const TextState* by)
 {
     std::vector<Change> applied;
     applied.reserve(replacements.size());
@@ -458,7 +474,7 @@ std::vector<Buffer::Change> Buffer::replaceEach(std::vector<Replacement> replace
         size_t start = static_cast<size_t>(static_cast<int64_t>(each.start) + shift);
         size_t length = each.end - each.start;
         std::string removed = rope.text(start, start + length);
-        replace(nullptr, start, length, each.text);
+        replace(by, start, length, each.text);
         shift += static_cast<int64_t>(each.text.size()) - static_cast<int64_t>(length);
         applied.push_back(Change{start, std::move(removed), std::move(each.text)});
     }
@@ -507,6 +523,7 @@ void Buffer::replaceAll(TextState& by, std::span<const TextRange> ranges,
     {
         return;
     }
+    endTrying();
     // Each replacement takes some time, however short it is. So if there are
     // many, those close together become one, with what's between them.
     size_t closest = ranges.size() > manyReplacements ? 1024 : 0;
@@ -543,6 +560,7 @@ bool Buffer::isAscending(std::span<const Change> changes)
 
 bool Buffer::undo(TextState& by)
 {
+    endTrying();
     if (historyPosition == 0)
     {
         return false;
@@ -578,6 +596,7 @@ bool Buffer::undo(TextState& by)
 
 bool Buffer::redo(TextState& by)
 {
+    endTrying();
     if (historyPosition == history.size())
     {
         return false;
@@ -610,6 +629,48 @@ bool Buffer::redo(TextState& by)
     return true;
 }
 
+// --- Trying something out ---------------------------------------------------------
+
+void Buffer::tryOut(TextState& by, std::vector<Replacement> replacements)
+{
+    if (!trial)
+    {
+        trial.emplace();
+        trial->text = rope;
+        trial->state = state;
+        for (TextState* textState : textStates)
+        {
+            trial->cursors.emplace_back(textState, textState->cursorState);
+        }
+    }
+    std::ranges::move(replaceEach(std::move(replacements), &by), std::back_inserter(trial->changes));
+    settleCursors();
+    groupOwner = nullptr;
+    state = nextState++;
+}
+
+void Buffer::endTrying()
+{
+    if (!trial)
+    {
+        return;
+    }
+    Trial ended = std::move(*std::exchange(trial, std::nullopt));
+    for (const Change& change : ended.changes | std::views::reverse)
+    {
+        replace(nullptr, change.offset, change.inserted.size(), change.removed);
+    }
+    for (const auto& [textState, cursors] : ended.cursors)
+    {
+        if (std::ranges::contains(textStates, textState)) // it may be gone
+        {
+            textState->cursorState = cursors;
+        }
+    }
+    settleCursors();
+    state = ended.state;
+}
+
 // --- Changes on disk -------------------------------------------------------------
 
 void Buffer::findLineEnding()
@@ -623,6 +684,7 @@ void Buffer::findLineEnding()
 
 void Buffer::edit(std::vector<Replacement> replacements)
 {
+    endTrying();
     std::vector<Change> applied = replaceEach(std::move(replacements));
     findLineEnding();
     settleCursors();
@@ -631,6 +693,7 @@ void Buffer::edit(std::vector<Replacement> replacements)
 
 void Buffer::reload(std::vector<Replacement> replacements, buffer::Encoding encoding)
 {
+    endTrying();
     if (!replacements.empty()) // else only the encoding is another one
     {
         edit(std::move(replacements));
@@ -645,6 +708,7 @@ void Buffer::reload(std::vector<Replacement> replacements, buffer::Encoding enco
 
 Buffer::SaveSnapshot Buffer::snapshotForSave(const std::filesystem::path& path)
 {
+    endTrying();
     groupOwner = nullptr;
     return SaveSnapshot{rope, path, state, fileEncoding};
 }

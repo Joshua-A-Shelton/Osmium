@@ -13,6 +13,7 @@
 #include "buffer/Rope.h"
 #include "buffer/TextSearch.h"
 #include "editor/FileSession.h"
+#include "editor/ResultList.h"
 #include "project/FileList.h"
 #include "project/FileSearch.h"
 
@@ -30,7 +31,7 @@
 
 namespace osmium::editor {
 
-class FolderSearch
+class FolderSearch : public ResultList
 {
 public:
     // A job runs on another thread and returns what to do with its result,
@@ -61,9 +62,7 @@ public:
     };
 
     FolderSearch(Host host, const FileSession& session);
-    ~FolderSearch();
-    FolderSearch(const FolderSearch&) = delete; // jobs refer back to it
-    FolderSearch& operator=(const FolderSearch&) = delete;
+    ~FolderSearch() override;
 
     void setFolder(const std::filesystem::path& folder);
     bool hasFolder() const
@@ -106,25 +105,6 @@ public:
         return !due && !current && shown.isDone && shown.query == wanted;
     }
 
-    // --- The results as rows: each file, and below it its lines ---
-    struct Row
-    {
-        const project::FileMatches* file;
-        std::optional<size_t> line; // among FileMatches::lines; none: the file itself
-    };
-    size_t rowCount() const;
-    Row row(size_t index) const;
-    size_t selected() const; // stays on the same line when others come or go
-    void select(size_t row);
-    void moveSelection(long rows);
-    bool isCollapsed(const project::FileMatches& file) const;
-    void toggle(size_t row); // shows or hides a file's lines
-    // Leaves out the selected line or file, so it isn't replaced either.
-    void removeSelected();
-    // Selects the next or previous line, going round at the end. False if
-    // there are none.
-    bool selectNextLine(bool forward);
-
 private:
     struct Run;
     void launch(const std::shared_ptr<Run>& run);
@@ -132,18 +112,21 @@ private:
     void stop();
     void add(project::FileMatches found);
     void searchAgain(const std::filesystem::path& path, std::optional<buffer::Rope> text);
-    void rowsChanged();
 
-    // A row, whatever the others are: which file in the list, and which of
-    // its lines.
-    struct Place
+    // As a ResultList. What's left out isn't replaced either.
+    const std::vector<project::FileMatches>& found() const override
     {
-        size_t file = 0;
-        std::optional<uint32_t> line;
-    };
-    Place placeOf(size_t row) const;
-    size_t rowOf(const Place& place) const;
-    const std::vector<size_t>& firstRows() const;
+        return shown.found;
+    }
+    const project::FileList& files() const override
+    {
+        return *shown.files;
+    }
+    void leaveOut(const Row& row) override;
+    void changed() override
+    {
+        host.changed();
+    }
 
     Host host;
     const FileSession& session;
@@ -162,10 +145,6 @@ private:
     };
     std::map<uint64_t, Searched> searched;
     bool searchingAgain = false; // one of them
-
-    std::vector<size_t> collapsed; // files, by their index in the list; sorted
-    Place selection;
-    mutable std::vector<size_t> rowStarts; // each file's row, and the number of all; empty: to be counted
 };
 
 } // namespace osmium::editor

@@ -495,6 +495,188 @@ notifications), which is built:
 - The color for warnings: `#E8B04A` in the dark theme, `#8A5200` in the light one.
 - The notifications' texts, as they are in `LanguageServers.cpp`.
 
+**Decided (2026-12-24)**, for the second step of M6 (completion, hover, go to
+definition; built together):
+
+- **Go to definition:** F12, or a click with Ctrl held, which underlines the name
+  under the pointer like a link. On the definition itself it goes to the
+  declaration. If there are several, a box lets the user pick one. The name with
+  Ctrl held is underlined and in the accent color; the pointer is a hand.
+- **Read-only tabs:** a file outside the project's folder that go to definition
+  opened. Not if no folder is open; and opening it in any usual way makes it an
+  ordinary one. The status line says "read-only".
+- **Back and forward:** Ctrl+Alt+Left and Ctrl+Alt+Right, over all larger jumps:
+  definitions, search results, problems, go to line, other files, and clicks or
+  Find Next more than 10 lines away. One list for all windows and panes, of the last 100 places,
+  not kept for the next start or when another folder is opened. With no place to
+  go to, nothing happens. It goes back to the same pane if that's still
+  there.
+- **Hover:** the declaration in syntax colors and its comment, in the message
+  box, below any problem there. When the pointer rests, or at the cursor with
+  Ctrl+K Ctrl+H. Between the two what the declaration doesn't say: a constant's
+  value, and the type if it has `auto`.
+- **Completion list:** opens while typing (from a word's first letter, after `.`,
+  `->` and `::`) and with Ctrl+Space. Not by itself in comments and strings, but
+  for the file names of `#include`. The first row is selected; if the word is
+  exactly that already, the list closes, so that Enter makes a new line.
+- **Accepting:** Enter inserts, Tab also replaces the rest of the word.
+  Punctuation is only typed. A function gets its parentheses, with the cursor
+  between them, or after them if it has no parameters.
+  A template gets its angle brackets in the same way. A missing `#include` is
+  added, and one undo takes back both; the list has the header's name at the
+  right of such suggestions.
+- **In the list:** Up and Down go around at the ends, PageUp and PageDown go by a
+  page. A click selects, a double click inserts. Escape closes it, and so does
+  moving the cursor away from the word.
+- **Its look:** at most 10 rows, each with the name in its syntax color, the
+  parameters and the type, which is muted and lined up at the right. The letters
+  that match aren't marked. Code in it and in the hover box has the editor's font
+  at its size, all else the interface font at 13. The list is as wide as its widest
+  visible row, 560 at most. The selected one's documentation is in a box beside
+  it, 400 wide and 14 lines at most. In the hover box, declaration and comment have
+  14 lines each at most.
+- **Several cursors:** suggestions are for the main one; what's accepted goes in at
+  each that has the same letters before it.
+
+**Details of these** (Decided 2026-12-25):
+
+- Hover and Ctrl+click are for names, not for operators such as `+`.
+- A type too long for its row follows the parameters and is cut off, instead of
+  being lined up at the right.
+- The list has fewer than 10 rows if neither side of the line has room for them.
+  The documentation box isn't shown if it fits on neither side of the list.
+- Accepting a folder in an `#include` doesn't open the list for what's in it;
+  typing the next letter does.
+- Deprecated suggestions look like all others.
+- In a read-only tab, saving, undo, replace and changing the encoding are refused
+  as well, with "This file is read-only". Save As makes an ordinary copy.
+- If the cursor moves or the text changes before a definition is found, nothing is
+  jumped to.
+
+**Decided (2026-12-25)**, for the third step of M6 (references, implementations,
+rename):
+
+- **Keys:** Shift+F12 Go to References (`go.references`), Ctrl+F12 Go to
+  Implementations (`go.implementations`), F2 Rename (`code.rename`), Ctrl+K Ctrl+Z
+  Undo Rename (`code.undoRename`), Alt+3 Show or Hide References
+  (`references.toggle`, works like Alt+6). While a name is typed, Alt+C is
+  "Rename: In Comments and Strings" (`rename.inComments`); in the panel, Escape is
+  "References: Back to Text" (`references.leave`).
+- **Menus:** the first two below Go to Definition in Go, the two for renaming below
+  Show Documentation in Edit, the panel below Problems in View.
+- **Implementations** work like definitions: one is gone to, several are in a box
+  to pick from.
+
+References:
+
+- **A panel of its own**, the first time beside Problems at the bottom. By file, in
+  the file tree's order, with their rows shown; a row has the line's number and the
+  line, with the name marked as in the Search panel, and the same keys, Delete too.
+  Shift+F12 opens it and gives it the keyboard, with the first row selected.
+- **What's listed:** places in the opened folder, with a note on how many others
+  there are; all of them if no folder is open. The declaration and definition too,
+  with a muted word at the right edge that says so.
+- **While clangd is indexing**, what it knows is listed, with a note. When it's
+  done, Osmium asks again by itself.
+- **After edits** the rows move along, and places that were deleted go. New uses
+  come with the next Shift+F12.
+- **At most 10,000**, with a "+" if there are more.
+- A new list replaces the one before, which stays until then, and also if nothing is
+  found; the panel isn't opened then. It's emptied when another folder is opened, and
+  not kept for the next start. With several cursors, the main one's name counts.
+- **F4 and Shift+F4** go through the list that was used last, this one or the search
+  results. They're called "Next Result" and "Previous Result" now.
+
+Rename:
+
+- **Typed in the text itself.** The old name is selected; its other places in the file
+  change along. The one that's typed in has a thin outline in the accent color, the
+  others have the `match` background. With several cursors only the main one stays.
+- **Keys stay within the name** as in a text field; Ctrl+Z only undoes typing in it.
+  Suggestions and hover boxes don't open. Enter renames. Escape, a click elsewhere or
+  another tab cancels: the old name is back. So does Enter with an unchanged or empty
+  name, and if clangd stops meanwhile.
+- **A small box below the name** has a button for comments and strings, and shows why
+  a name is refused (in clangd's words). The name stays editable then.
+- **It asks first if other files change**, with the number of places and files. Cancel
+  goes back to typing.
+- **While clangd is indexing it's refused**, as clangd would miss places without saying
+  so. Except for names that exist only within one function.
+- **Files outside the opened folder:** if one would change, nothing is renamed, and the
+  box names it.
+- **No limit** on the number of files (clangd's own is 50).
+- **Closed files are changed on disk**, open ones in their tab, where they're unsaved
+  and it's one step for undo. All are checked first: if a place hasn't the old name any
+  more, nothing is changed. A file that changes while they're written is left out, and a
+  message says so. It takes turns with saves, and Osmium doesn't quit meanwhile.
+- **Undo Rename** takes back the latest one, also within one file, except in files
+  edited since. It's independent of Undo Replace in Files.
+- **Comments and strings:** off at first; the setting `languages.renameInComments`
+  changes that. Whole words with the same case, in the project's C++ files that git
+  doesn't ignore; Osmium's highlighting tells what's a comment or a string. Those in
+  this file change along while typing, all are in the question's numbers.
+- **Macros:** clangd doesn't rename within their definitions. If the old name is in
+  some, a notification says so, and its button lists them in the references panel.
+
+Texts (with example names):
+
+- Panel: "References"; "grow: 11 references in 4 files (30 outside the folder)";
+  "Still indexing…"; "declaration", "definition".
+- "No references were found"; "No implementation was found".
+- "In comments and strings"; "This can't be renamed"; "clangd is still indexing the
+  project. Try again when it's done"; "Also used outside the folder, in l.h".
+- "Rename 'grow' to 'enlarge' in 11 places in 4 files? Files that aren't open are
+  changed on disk at once.", with Rename and Cancel.
+- "Renamed 11 places in 4 files"; "Nothing was renamed: b.cpp has changed meanwhile";
+  "Took back the rename in 4 files"; "There's no rename to undo".
+- "'size' is also in 2 macro definitions, where it wasn't renamed.", with Show.
+
+**Details of these** (Decided 2026-12-25). References and implementations:
+
+- Rows that were deleted while clangd indexes stay out when the full list arrives.
+  The selected row and folded files stay so. A row whose name is edited by hand
+  stays; it goes only if the name is deleted.
+- A row with a definition and a declaration says "definition". So does the
+  definition of an overriding function; those of base classes have no word.
+- Opening a row puts the cursor in front of the name, with nothing selected.
+- "Still indexing…" is on the same line as the numbers, after them.
+- Problems opens beside References if that was there first. The panel's place is
+  remembered, but it starts empty.
+- The list goes by the new name after it was renamed, and by the old one after Undo
+  Rename.
+- Texts: "No references"; "No references in the folder, 30 outside it"; "size: 2
+  places in macro definitions"; "Type to find an implementation"; "No matching
+  implementation".
+
+Rename, while the name is typed:
+
+- F2, Shift+F12 and Ctrl+F12 do nothing if the cursor moved or something was typed
+  before clangd answered. Neither does Enter if the name was typed on meanwhile.
+- A click in the name moves the cursor, dragging selects a part of it and a double
+  click all. PageUp, PageDown and the like do nothing.
+- The wheel, the scrollbar and the minimap only scroll. Any other command ends it,
+  zoom and the palette too.
+- The reason why a name is refused has a red bar at its left, as errors have.
+- `languages.renameInComments` is only the user's to set, not a project's: "Whether a
+  rename starts with comments and strings included. Alt+C switches it for one rename."
+
+Rename, once it's accepted:
+
+- After Enter the cursor stays where it was in the name.
+- If a file can't be written, nothing is renamed: "Nothing was renamed: b.cpp can't be
+  written". If writing fails later on, that file is left out and the message says why.
+- A name that exists only within one function: comments and strings change only in its
+  file, and macros aren't reported. The same without an open folder, but that macros
+  in the file are.
+- The names of files in `#include` lines aren't strings here: they stay as they are.
+- Files that can't be read, have more than 100 MB or aren't text are skipped without a
+  message.
+- The search results are searched again, as after Replace in Files. Show gives the
+  panel the keyboard.
+- "Renaming… 32 of 90 files"; "Undoing… 32 of 90 files"; "Still renaming. Try again when
+  it's done", for quitting and for the next F2 too; and after the numbers, ". 1 file was
+  left alone, changed meanwhile" and ". 1 file failed: (reason)".
+
 - Our own JSON parser/writer and a hand-written subset of LSP 3.17 types:
   only the messages we use, as plain structs with explicit parse/write
   functions. No code generation, so the code can be read and stepped

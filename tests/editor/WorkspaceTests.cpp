@@ -524,6 +524,27 @@ TEST_CASE("workspace: the Problems panel starts below, and keeps to itself")
     }
 }
 
+TEST_CASE("workspace: the Problems and References panels start beside each other")
+{
+    Fixture f;
+    Workspace& w = f.workspace;
+    f.load("a");
+    w.showPanel(PanelKind::Files);
+    auto first = PanelKind::Problems;
+    auto second = PanelKind::References;
+    SUBCASE("one way")
+    {
+    }
+    SUBCASE("or the other")
+    {
+        std::swap(first, second);
+    }
+    w.showPanel(first);
+    CHECK(show(w) == "# [a] #");
+    w.showPanel(second);
+    CHECK(show(w) == "# [a] ##");
+}
+
 TEST_CASE("workspace: the main window keeps a pane for files wherever panels go")
 {
     Fixture f;

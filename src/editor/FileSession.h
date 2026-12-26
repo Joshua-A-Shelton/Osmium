@@ -23,8 +23,10 @@
 #include "editor/Buffer.h"
 #include "editor/FileProblems.h"
 #include "editor/Highlighter.h"
+#include "editor/PlaceMarks.h"
 #include "editor/ServerText.h"
 #include "editor/TextDiff.h"
+#include "editor/TextRanges.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -84,6 +86,8 @@ public:
         Highlighter highlighter{buffer};
         FileProblems problems{buffer};
         ServerText serverText{buffer};
+        PlaceMarks places{buffer};
+        TextRanges references{buffer}; // the ReferenceList's
 
         // What's on disk, as far as it's known: the buffer's text without the
         // edits since.
@@ -135,10 +139,17 @@ public:
     void clearMessage(); // doesn't call Host::changed
 
     // --- Opening, saving, closing ---
+    enum class OpenAs
+    {
+        Usual,    // to be edited, even if it was read-only before
+        ReadOnly, // unless it's open already
+        AsItIs,   // the user goes to a place in it: if it's open, it stays what it is
+    };
     // Opens a file, and shows it once it's loaded, or at once if it's open
     // already. If several are loading, the last one asked for is shown. Once
     // it is, `shown` is called with its number.
-    void open(const std::filesystem::path& path, std::function<void(uint64_t number)> shown = {});
+    void open(const std::filesystem::path& path, std::function<void(uint64_t number)> shown = {},
+              OpenAs how = OpenAs::Usual);
 
     // Text that was never saved, from an Osmium that ended before it was.
     struct UnsavedText
@@ -151,6 +162,7 @@ public:
     {
         std::filesystem::path path;
         std::function<Result<UnsavedText>()> readUnsaved; // on a worker; empty if there's none
+        bool readOnly = false;
     };
     // Opens several files at once, without Host::opened or show. `done` gets
     // their numbers, in the same order, and has to see to it that each has a
@@ -266,7 +278,8 @@ private:
     static Loaded loadWithUnsaved(const ToOpen& file, size_t columns);
     uint64_t addLoaded(const std::filesystem::path& path, const Loaded& loaded, size_t columns);
     void loadFinished(const std::filesystem::path& path, uint64_t load, const Result<Document>& loaded,
-                      size_t columns, const std::function<void(uint64_t)>& shown);
+                      size_t columns, const std::function<void(uint64_t)>& shown, OpenAs how);
+    bool refuses(const File& file); // to change it, as it's read-only; says so
     void queueSave(File& file, const std::filesystem::path& path);
     void writeNextSave();
     static Result<SaveResult> write(const SaveRequest& request, const std::optional<File::OnDisk>& expected);

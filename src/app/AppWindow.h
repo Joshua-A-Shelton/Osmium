@@ -11,6 +11,7 @@
 
 #include "core/Error.h"
 #include "editor/ButtonImages.h"
+#include "editor/LanguageServers.h"
 #include "editor/Menu.h"
 #include "editor/MenuPopup.h"
 #include "editor/NoticeView.h"
@@ -19,6 +20,7 @@
 #include "editor/PanelWidgets.h"
 #include "editor/ProblemList.h"
 #include "editor/Picker.h"
+#include "editor/Rename.h"
 #include "editor/SavedSession.h"
 #include "editor/StartScreen.h"
 #include "editor/StatusLine.h"
@@ -71,6 +73,10 @@ public:
         const std::optional<bool>& minimap; // whether to show it, instead of what the setting says
         const editor::Notices& notices; // shown in the workspace's focused window
         const editor::ProblemList& problems; // for the status line
+        editor::LanguageServers& servers;
+        std::function<void()> goToDefinition; // of the name at the cursor
+        editor::Rename& rename;
+        std::function<void()> startRename; // of the same name
         std::function<void(uint64_t notice)> closeNotice;
         // The new window, by its number, that was made by dragging a tab
         // outside: it goes where the pointer is.
@@ -187,6 +193,7 @@ private:
 
     std::unique_ptr<ui::Widget> makeWidgets(); // and sets the pointers to them
     void handleKeyDown(const platform::Event& event);
+    void followCtrl(const platform::Modifiers& modifiers);
     void cancelSequence();
     void showPalette();
     void closePicker();
@@ -242,8 +249,10 @@ private:
     // Each file it shows, and which version of its text, colors and problems. An
     // edit in another window can change them.
     std::vector<std::array<uint64_t, 4>> shownVersions;
+    uint64_t shownRename = 0; // its changeCount()
     uint64_t shownNotices = 0; // their version; 0 for none
 
+    bool ctrlHeld = false;
     float zoomNotches = 0; // of the wheel, that aren't a whole step yet
 
     bool caretOn = true;

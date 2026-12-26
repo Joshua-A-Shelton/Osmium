@@ -93,6 +93,9 @@ public:
     // Routes an input event; false if no widget handled it (or it isn't
     // one: window events are the caller's).
     bool dispatch(const platform::Event& event);
+    // Ctrl, say, was pressed or released while the pointer stays: tells the
+    // widget under it, as a move to where it is.
+    void modifiersChanged(const platform::Modifiers& modifiers);
     // Tells the widget under the pointer that it has stayed where it is.
     void pointerRested();
     // The keyboard focus; null for none, and then keys go to the root.

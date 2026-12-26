@@ -13,6 +13,7 @@
 #include "editor/FileSession.h"
 #include "editor/Languages.h"
 #include "editor/Notices.h"
+#include "editor/Suggestion.h"
 #include "lsp/Client.h"
 #include "project/CompileCommands.h"
 
@@ -45,6 +46,7 @@ public:
         std::function<void(const std::string& message)> tell; // in the status line
         std::function<void(Notice)> notify;
         std::function<void(const std::string& about)> withdraw; // that notice isn't so any more
+        std::function<void()> indexed = {}; // a server knows the whole project now, or has ended; may be null
     };
     // Both must outlive it, and whatever its jobs return.
     LanguageServers(Host host, FileSession& session, Languages& languages);
@@ -64,6 +66,77 @@ public:
     void saved(const std::filesystem::path& file);
     // Ends all servers and starts them again, those that were given up too.
     void restart();
+
+    // --- Questions about a place in an open file ---
+    // Each returns a number for cancel(), or 0 if there's no server that could
+    // answer. The answer comes later; not at all if it's cancelled or the
+    // server ends. The text may have been edited until then.
+    using Question = uint64_t;
+    struct Definition
+    {
+        std::filesystem::path file; // which needn't be open
+        lsp::Position at;
+        lsp::PositionEncoding encoding;
+    };
+    // Where the name there is defined, or if that's there, declared.
+    Question findDefinition(const Buffer& buffer, size_t offset,
+                            std::function<void(std::vector<Definition> found)> answer);
+    // What overrides the function there, or is derived from the class.
+    Question findImplementations(const Buffer& buffer, size_t offset,
+                                 std::function<void(std::vector<Definition> found)> answer);
+    struct Reference
+    {
+        enum class Kind
+        {
+            Use,
+            Declaration,
+            Definition,
+            Overriding, // is declared or defined there: the server doesn't say which
+        };
+        std::filesystem::path file; // which needn't be open
+        lsp::Range range;
+        Kind kind = Kind::Use;
+    };
+    struct References
+    {
+        std::vector<Reference> found;
+        lsp::PositionEncoding encoding = lsp::PositionEncoding::Utf8;
+        bool isCut = false; // there are more
+    };
+    // Where the name there is used, declared and defined.
+    Question findReferences(const Buffer& buffer, size_t offset, std::function<void(References)> answer);
+    // Whether the file's server is still getting to know the project: until
+    // then, it only knows the uses in some files.
+    bool isIndexing(const Buffer& buffer);
+
+    struct Renaming
+    {
+        std::vector<lsp::FileEdits> files;
+        lsp::PositionEncoding encoding = lsp::PositionEncoding::Utf8;
+    };
+    // What would have to change for the name there to become another one. The
+    // error is why it can't. `offset` is in the text that the server has: see
+    // hold().
+    Question rename(const Buffer& buffer, size_t offset, const std::string& name,
+                    std::function<void(Result<Renaming>)> answer);
+    // Whether the name there only exists within one function.
+    Question findIfLocal(const Buffer& buffer, size_t offset, std::function<void(bool isLocal)> answer);
+    // Edits to this file aren't passed on until release(): they're not meant
+    // to last. One file at a time.
+    void hold(uint64_t file);
+    void release();
+    bool canRename(const Buffer& buffer); // whether its server is there, and could
+
+    struct Hover
+    {
+        std::string text; // Markdown
+        TextRange range;  // of the name, in the text as it was
+    };
+    Question hover(const Buffer& buffer, size_t offset, std::function<void(std::optional<Hover>)> answer);
+    Question suggest(const Buffer& buffer, size_t offset, std::function<void(std::vector<Suggestion>)> answer);
+    void cancel(Question question);
+    // After which characters, besides those of words, to ask for suggestions.
+    std::string suggestionStarters(const Buffer& buffer);
 
     std::vector<std::filesystem::path> foldersToWatch() const;
     void foldersChanged(std::span<const std::filesystem::path> folders);
@@ -85,6 +158,9 @@ private:
         Clock::time_point lastCrash;
         std::optional<Clock::time_point> startAt; // after a crash
         bool givenUp = false; // it crashes, or isn't there
+        bool wasReady = false; // this client
+        bool raisesLimits = true; // clangd's; a very old one doesn't know how
+        bool isIndexing = false;
     };
 
     void updateFile(FileSession::File& file);
@@ -95,6 +171,16 @@ private:
     void end(Server& server); // without waiting for it
     void received(uint64_t number, lsp::PublishedDiagnostics published);
     Server* find(uint64_t number); // null if it's gone
+    FileSession::File* fileOf(const Buffer& buffer);
+    // The one that has the file, with its text as it is now; or null.
+    Server* askable(FileSession::File* file);
+    // Asks, under this number. The answer gets null if something went wrong,
+    // unless it takes a Result.
+    void ask(Question question, Server& server, const FileSession::File& file, std::string_view method, size_t offset,
+             std::function<void(const Json& result)> answer, Json::Object more = {});
+    void askWithErrors(Question question, Server& server, const FileSession::File& file, std::string_view method,
+                       size_t offset, Json::Object more, std::function<void(const Result<Json>& result)> answer);
+    void indexingEnded(Server& server);
     void lookForFlags();
     void flagsFound(project::CompileCommands found);
     std::filesystem::path buildFolder() const; // to use now
@@ -121,6 +207,21 @@ private:
     };
     std::map<uint64_t, Given> given;
     std::set<uint64_t> tooLarge; // files, that this was said of
+    struct Held // see hold()
+    {
+        uint64_t file;
+        buffer::Rope text; // that the server has
+        uint64_t version;  // of that
+    };
+    std::optional<Held> held;
+
+    struct Asked
+    {
+        uint64_t server;
+        int64_t number; // the client's
+    };
+    std::map<Question, Asked> questions; // that weren't answered yet
+    Question lastQuestion = 0;
 
     // Clients that were told to end, and by when they have to.
     struct Leaving

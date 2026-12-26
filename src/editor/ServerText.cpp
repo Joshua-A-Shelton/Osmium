@@ -62,6 +62,17 @@ void ServerText::replaced(size_t offset, size_t removed, size_t inserted)
     known = buffer.text();
 }
 
+void ServerText::forgetChanges()
+{
+    if (serverNumber != 0)
+    {
+        known = buffer.text();
+        changes.clear();
+        changedBytes = 0;
+        isWhole = false;
+    }
+}
+
 std::vector<lsp::TextChange> ServerText::take(int64_t version)
 {
     std::vector<lsp::TextChange> taken = std::exchange(changes, {});

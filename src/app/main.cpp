@@ -17,6 +17,7 @@
 #include "core/Log.h"
 #include "core/WorkerPool.h"
 #include "editor/ButtonImages.h"
+#include "editor/DefinitionList.h"
 #include "editor/DesktopTheme.h"
 #include "editor/EncodingList.h"
 #include "editor/FileTreeView.h"
@@ -28,10 +29,14 @@
 #include "editor/LanguageServers.h"
 #include "editor/Notices.h"
 #include "editor/PanelWidgets.h"
+#include "editor/PlaceHistory.h"
 #include "editor/ProblemList.h"
 #include "editor/ProblemsView.h"
 #include "editor/QuickOpen.h"
+#include "editor/ReferenceList.h"
+#include "editor/ReferencesView.h"
 #include "editor/RecentFolders.h"
+#include "editor/Rename.h"
 #include "editor/SearchView.h"
 #include "editor/SessionStore.h"
 #include "editor/TextPainter.h"
@@ -56,6 +61,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <span>
 #include <memory>
 #include <optional>
@@ -207,7 +213,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     std::function<void()> openFilesChanged = [] {};
     std::function<void()> updateColors = [] {};
     std::function<void()> updateProblems = [] {};
+    std::function<void()> updateRename = [] {};
+    std::function<void()> cancelRename = [] {};
     auto refreshShown = [&] {
+        updateRename();
         updateColors();
         updateProblems();
         for (const std::unique_ptr<AppWindow>& window : windows)
@@ -257,6 +266,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             .activeChanged =
                 [&] {
                     stopNaming(); // it was in the panel that was active, if any
+                    cancelRename(); // the same with a text
                     fileInFront();
                     changed();
                 },
@@ -274,12 +284,33 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     editor::Notices notices;
     editor::ProblemList problemList(session);
     editor::ProblemsView* problemsView = nullptr;
+    // Where a name is used. The panel's rows move along with edits.
+    editor::ReferencesView* referencesView = nullptr;
+    editor::ReferenceList references(
+        {
+            .runInBackground = runInBackground,
+            .changed = [&] { referencesView->listChanged(); },
+        },
+        session);
+    std::function<void()> askReferencesAgain;
     updateProblems = [&] {
         problemList.update();
         if (problemsView && problemList.rowCount() > 0) // an edit moves them
         {
             problemsView->requestRedraw();
         }
+        if (references.update())
+        {
+            referencesView->listChanged();
+        }
+    };
+    auto notify = [&](editor::Notice notice) {
+        notices.add(std::move(notice), Clock::now());
+        refreshShown();
+    };
+    auto withdraw = [&](const std::string& about) {
+        notices.closeAbout(about);
+        refreshShown();
     };
     // Not in refreshShown(), as that's called by what a server has to say.
     editor::LanguageServers servers(
@@ -290,16 +321,9 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             .changed = refreshShown,
             .watch = [&] { watchFolders(); },
             .tell = [&](const std::string& message) { session.showMessage(message); },
-            .notify =
-                [&](editor::Notice notice) {
-                    notices.add(std::move(notice), Clock::now());
-                    refreshShown();
-                },
-            .withdraw =
-                [&](const std::string& about) {
-                    notices.closeAbout(about);
-                    refreshShown();
-                },
+            .notify = notify,
+            .withdraw = withdraw,
+            .indexed = [&] { platform::postToMainThread([&] { askReferencesAgain(); }); },
         },
         session, userFiles.languages());
     auto applyServerSettings = [&] {
@@ -316,6 +340,8 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         return found != windows.end() ? **found : *windows.front();
     };
 
+    editor::PlaceHistory places(workspace);
+
     // After a command that moved a cursor or edited: show the caret, and
     // bring everything around the text up to date.
     changed = [&] {
@@ -323,9 +349,32 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {
             session.clearMessage();
         }
+        places.update();
         refreshWindows();
         focusedWindow().restartBlink();
         focusedWindow().updateInputArea();
+    };
+
+    // Opens a file and goes to a place in it, which `select` does once it's
+    // there.
+    auto goTo = [&](const std::filesystem::path& file, editor::FileSession::OpenAs how,
+                    std::function<void(editor::TextState& state)> select) {
+        places.expect(file);
+        session.open(
+            file,
+            [&, select = std::move(select)](uint64_t number) {
+                editor::Tab* tab = workspace.activeTab();
+                if (!tab || !tab->view() || tab->view()->file.number != number)
+                {
+                    return;
+                }
+                editor::TextState& state = tab->view()->state;
+                select(state);
+                state.reveal = true;
+                state.jump = editor::Jump::Yes;
+                changed();
+            },
+            how);
     };
 
     editor::QuickOpen quickOpen({
@@ -346,6 +395,14 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         },
         session);
     searchOpenFiles = [&] { folderSearch.update(); };
+    // After Osmium has changed files, open and closed ones.
+    auto searchAgain = [&] {
+        folderSearch.listAgain();
+        folderSearch.start();
+    };
+    auto changedOnDisk = [&](const std::filesystem::path& file, const std::vector<editor::ReplacedText>& edits) {
+        references.changedOnDisk(file, edits);
+    };
     editor::FolderReplace folderReplace(
         {
             .ask =
@@ -355,11 +412,8 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                                focusedWindow().window(), "Replace in files",
                                question + " Files that aren't open are changed on disk at once.", buttons, 0, 1) == 0;
                 },
-            .done =
-                [&] {
-                    folderSearch.listAgain();
-                    folderSearch.start();
-                },
+            .done = searchAgain,
+            .changedOnDisk = changedOnDisk,
         },
         session);
 
@@ -527,11 +581,12 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     };
     std::function<void(const std::vector<std::string>&)> reportProblems; // these are set below
     std::function<void()> settingsChanged;
+    std::function<void(const std::filesystem::path&)> renameIn;
     bool starting = true; // what it starts with isn't there yet
     auto showsStart = [&] {
         return !starting && !project.tree() && session.files().empty() && !session.isLoading() && restoring == 0 &&
                !workspace.findPanel(PanelKind::Files) && !workspace.findPanel(PanelKind::Search) &&
-               !workspace.findPanel(PanelKind::Problems);
+               !workspace.findPanel(PanelKind::Problems) && !workspace.findPanel(PanelKind::References);
     };
     auto openFolder = [&](const std::filesystem::path& path) {
         std::filesystem::path folder = cleanPath(path);
@@ -570,6 +625,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             folderLock = std::move(*taken);
             store.opened(folder);
             backup.setProject(folder);
+            places.clear();
+            references.clear();
+            cancelRename();
+            renameIn(folder);
             servers.setFolder(folder); // before its settings apply
             std::vector<std::string> problems = userFiles.setProject(folder);
             settingsChanged();
@@ -627,31 +686,26 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         panels.add(PanelKind::Files, std::move(files));
     }
 
+    // Which list Next Result goes through: the one that was used last.
+    PanelKind resultsIn = PanelKind::Search;
+
     // Goes to the selected line of what was found. F3 goes on from there.
     auto openResult = [&] {
         editor::FolderSearch::Row row = folderSearch.row(folderSearch.selected());
         const editor::FolderSearch::Results& results = folderSearch.results();
         findSettings.query = results.query;
-        session.open(results.pathOf(*row.file), [&, number = size_t{row.file->lines[*row.line].number},
-                                                 query = results.query](uint64_t file) {
-            editor::Tab* tab = workspace.activeTab();
-            if (!tab || !tab->view() || tab->view()->file.number != file)
-            {
-                return;
-            }
-            // Its first match, if the line is still what it was.
-            editor::TextState& state = tab->view()->state;
-            const buffer::Rope& text = state.buffer().text();
-            size_t line = std::min(number, text.lineCount() - 1);
-            size_t start = text.lineStart(line);
-            const std::atomic<bool> never = false;
-            std::vector<buffer::TextRange> matches =
-                buffer::findAll(text, query, {start, text.lineEnd(line) + longestMatch}, never, 1).matches;
-            bool isThere = !matches.empty() && matches[0].start <= text.lineEnd(line);
-            !isThere ? state.setCursor(start, false) : state.setSelection(matches[0].start, matches[0].end);
-            state.reveal = true;
-            changed();
-        });
+        goTo(results.pathOf(*row.file), editor::FileSession::OpenAs::AsItIs,
+             [number = size_t{row.file->lines[*row.line].number}, query = results.query](editor::TextState& state) {
+                 // Its first match, if the line is still what it was.
+                 const buffer::Rope& text = state.buffer().text();
+                 size_t line = std::min(number, text.lineCount() - 1);
+                 size_t start = text.lineStart(line);
+                 const std::atomic<bool> never = false;
+                 std::vector<buffer::TextRange> matches =
+                     buffer::findAll(text, query, {start, text.lineEnd(line) + longestMatch}, never, 1).matches;
+                 bool isThere = !matches.empty() && matches[0].start <= text.lineEnd(line);
+                 !isThere ? state.setCursor(start, false) : state.setSelection(matches[0].start, matches[0].end);
+             });
     };
     {
         auto view = std::make_unique<editor::SearchView>(
@@ -659,6 +713,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             editor::SearchView::Host{
                 .focused =
                     [&] {
+                        resultsIn = PanelKind::Search;
                         if (const editor::Tab* tab = workspace.findPanel(PanelKind::Search))
                         {
                             workspace.activate(tab->number);
@@ -676,18 +731,307 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
     // Goes to a problem, and shows its message there.
     auto goToProblem = [&](editor::ProblemList::Place place) {
         const editor::FileSession::File* file = session.find(place.file);
-        session.open(file->buffer.path(), [&, place](uint64_t number) {
-            editor::Tab* tab = workspace.activeTab();
-            if (number != place.file || !tab || !tab->view() || tab->view()->file.number != number)
+        goTo(file->buffer.path(), editor::FileSession::OpenAs::AsItIs, [offset = place.offset](editor::TextState& state) {
+            state.setCursor(offset, false);
+            state.tellProblem = true;
+        });
+    };
+
+    // --- Definitions, and going back ---
+    using Definition = editor::LanguageServers::Definition;
+    auto openDefinition = [&](const Definition& definition) {
+        // Another project's or the system's isn't to be edited by accident.
+        bool isForeign = project.tree() && !isWithin(definition.file, project.tree()->folder());
+        goTo(definition.file, isForeign ? editor::FileSession::OpenAs::ReadOnly : editor::FileSession::OpenAs::AsItIs,
+             [definition](editor::TextState& state) {
+                 state.setCursor(lsp::offsetOf(state.buffer().text(), definition.at, definition.encoding), false);
+             });
+    };
+    // Lets the user pick one. What their lines are has to be read first.
+    using DefinitionsOf = editor::DefinitionList::Of;
+    uint64_t latestChoice = 0;
+    auto chooseDefinition = [&](std::vector<Definition> found, DefinitionsOf what) {
+        std::map<std::filesystem::path, buffer::Rope> texts; // of open files
+        for (const auto& file : session.files())
+        {
+            texts[file->buffer.path()] = file->buffer.text();
+        }
+        runInBackground([&, found = std::move(found), texts = std::move(texts), what, number = ++latestChoice,
+                         tabWidth = userFiles.settings().tabWidth]() mutable -> std::function<void()> {
+            std::vector<editor::DefinitionList::Entry> entries;
+            for (const Definition& definition : found)
+            {
+                if (!texts.contains(definition.file))
+                {
+                    Result<editor::Document> document = editor::loadDocument(definition.file, tabWidth);
+                    texts[definition.file] = document ? document->text : buffer::Rope();
+                }
+                const buffer::Rope& text = texts[definition.file];
+                size_t line = definition.at.line;
+                constexpr size_t longest = 500; // more can't be seen
+                bool isThere = line < text.lineCount();
+                size_t start = isThere ? text.lineStart(line) : 0;
+                entries.push_back({definition.file, line,
+                                   isThere ? text.text(start, std::min(text.lineEnd(line), start + longest)) : ""});
+            }
+            return [&, found = std::move(found), entries = std::move(entries), what, number] {
+                if (number != latestChoice)
+                {
+                    return;
+                }
+                focusedWindow().openPicker(std::make_shared<editor::DefinitionList>(entries, what),
+                                           what == DefinitionsOf::Definitions ? "go.definition" : "go.implementations",
+                                           [&, found](const std::string& choice) {
+                                               openDefinition(found[static_cast<size_t>(std::stoul(choice))]);
+                                           });
+            };
+        });
+    };
+    // A question about the name at the cursor, whose answer only counts if the
+    // user hasn't gone on meanwhile. One at a time.
+    editor::LanguageServers::Question nameQuestion = 0;
+    auto stillAt = [&](const editor::Tab& tab) {
+        const editor::FileView& view = *tab.view();
+        return [&, number = tab.number, offset = view.state.primaryCursor().head,
+                version = view.file.buffer.version()]() -> const editor::Tab* {
+            const editor::Tab* now = workspace.fileTab();
+            bool isSame = now && now->number == number && now->view()->state.primaryCursor().head == offset &&
+                          now->view()->file.buffer.version() == version;
+            return isSame ? now : nullptr;
+        };
+    };
+    auto goToDefinitions = [&](DefinitionsOf what) {
+        servers.cancel(std::exchange(nameQuestion, 0));
+        ++latestChoice;
+        const editor::Tab* tab = workspace.fileTab();
+        if (!tab)
+        {
+            return;
+        }
+        std::string_view none = what == DefinitionsOf::Definitions ? "No definition was found" : "No implementation was found";
+        const editor::FileView& view = *tab->view();
+        auto answer = [&, what, none, stillThere = stillAt(*tab)](std::vector<Definition> found) {
+            nameQuestion = 0;
+            if (!stillThere())
             {
                 return;
             }
-            editor::TextState& state = tab->view()->state;
-            state.setCursor(place.offset, false);
-            state.reveal = true;
-            state.tellProblem = true;
-            changed();
+            if (found.size() > 1)
+            {
+                chooseDefinition(std::move(found), what);
+                return;
+            }
+            found.empty() ? session.showMessage(std::string(none)) : openDefinition(found.front());
+        };
+        size_t offset = view.state.primaryCursor().head;
+        nameQuestion = what == DefinitionsOf::Definitions
+                           ? servers.findDefinition(view.file.buffer, offset, answer)
+                           : servers.findImplementations(view.file.buffer, offset, answer);
+        if (nameQuestion == 0)
+        {
+            session.showMessage(std::string(none));
+        }
+    };
+    auto goToDefinition = [&] { goToDefinitions(DefinitionsOf::Definitions); };
+
+    // --- References ---
+    // What the list is of, to ask again.
+    struct ReferencesOf
+    {
+        uint64_t file = 0;
+        editor::PlaceMark place;
+        std::string name;
+    };
+    ReferencesOf referencesOf;
+    editor::LanguageServers::Question againQuestion = 0;
+    auto referencesContent = [&](const std::string& name, editor::LanguageServers::References found, bool isPartial) {
+        return editor::ReferenceList::Content{
+            .name = name,
+            .folder = project.tree() ? project.tree()->folder() : std::filesystem::path(),
+            .references = std::move(found.found),
+            .encoding = found.encoding,
+            .isCut = found.isCut,
+            .isPartial = isPartial,
+        };
+    };
+    // A new list, which gets the keyboard.
+    auto showReferences = [&](editor::ReferenceList::Content content) {
+        servers.cancel(std::exchange(againQuestion, 0));
+        references.show(std::move(content), false, [&] {
+            referencesView->selectFirst();
+            workspace.focusPanel(PanelKind::References);
+            refreshWindows();
+            if (references.isPartial())
+            {
+                askReferencesAgain(); // the server may be done meanwhile
+            }
         });
+    };
+    auto goToReferences = [&] {
+        servers.cancel(std::exchange(nameQuestion, 0));
+        ++latestChoice;
+        const editor::Tab* tab = workspace.fileTab();
+        if (!tab)
+        {
+            return;
+        }
+        editor::FileSession::File& file = tab->view()->file;
+        size_t offset = tab->view()->state.primaryCursor().head;
+        nameQuestion = servers.findReferences(
+            file.buffer, offset,
+            [&, offset, isPartial = servers.isIndexing(file.buffer),
+             stillThere = stillAt(*tab)](editor::LanguageServers::References found) {
+                nameQuestion = 0;
+                const editor::Tab* now = stillThere();
+                if (!now)
+                {
+                    return;
+                }
+                editor::FileSession::File& asked = now->view()->file;
+                editor::TextRange name = asked.buffer.nameRangeAt(offset);
+                editor::ReferenceList::Content content =
+                    referencesContent(asked.buffer.text().text(name.start, name.end), std::move(found), isPartial);
+                editor::ReferenceList::Counts counts = editor::ReferenceList::count(content);
+                if (counts.inside == 0)
+                {
+                    session.showMessage(counts.outside == 0
+                                            ? "No references were found"
+                                            : std::format("No references in the folder, {} outside it", counts.outside));
+                    return;
+                }
+                referencesOf = {asked.number, asked.places.mark(offset), content.name};
+                showReferences(std::move(content));
+            });
+        if (nameQuestion == 0)
+        {
+            session.showMessage("No references were found");
+        }
+    };
+    // Once the server knows all files: for a list that was made before.
+    askReferencesAgain = [&] {
+        editor::FileSession::File* file = session.find(referencesOf.file);
+        if (!references.isPartial() || (file && servers.isIndexing(file->buffer)))
+        {
+            return;
+        }
+        servers.cancel(std::exchange(againQuestion, 0));
+        if (file)
+        {
+            againQuestion = servers.findReferences(
+                file->buffer, *referencesOf.place,
+                [&, number = file->number, version = file->buffer.version()](editor::LanguageServers::References found) {
+                    againQuestion = 0;
+                    const editor::FileSession::File* now = session.find(number);
+                    if (now && now->buffer.version() != version)
+                    {
+                        askReferencesAgain(); // the places may be others
+                        return;
+                    }
+                    bool isPartial = now && servers.isIndexing(now->buffer);
+                    editor::ReferenceList::Content content = referencesContent(referencesOf.name, std::move(found), isPartial);
+                    editor::ReferenceList::count(content).inside > 0 ? references.show(std::move(content), true, [] {})
+                                                                      : references.setWhole();
+                });
+        }
+        if (againQuestion == 0)
+        {
+            references.setWhole(); // nobody knows any more
+        }
+    };
+    {
+        auto view = std::make_unique<editor::ReferencesView>(
+            painter, userFiles.theme(), references,
+            editor::ReferencesView::Host{
+                .focused =
+                    [&] {
+                        resultsIn = PanelKind::References;
+                        if (const editor::Tab* tab = workspace.findPanel(PanelKind::References))
+                        {
+                            workspace.activate(tab->number);
+                        }
+                    },
+                .leave = [&] { workspace.focusFiles(); },
+                .openSelected =
+                    [&] {
+                        editor::ReferenceList::Target target = references.target(references.row(references.selected()));
+                        goTo(target.file, editor::FileSession::OpenAs::AsItIs, [target](editor::TextState& state) {
+                            // The place, if it's still what it was.
+                            const buffer::Rope& text = state.buffer().text();
+                            bool isThere = target.range.end <= text.size() &&
+                                           text.text(target.range.start, target.range.end).starts_with(target.text);
+                            state.setCursor(isThere ? target.range.start
+                                                    : text.lineStart(std::min(target.line, text.lineCount() - 1)),
+                                            false);
+                        });
+                    },
+            });
+        referencesView = view.get();
+        panels.add(PanelKind::References, std::move(view));
+    }
+
+    // --- Renaming ---
+    editor::Rename rename(
+        {
+            .ask =
+                [&](const std::string& question) {
+                    std::array<std::string, 2> buttons = {"Rename", "Cancel"};
+                    return platform::showMessageBox(focusedWindow().window(), "Rename", question, buttons, 0, 1) == 0;
+                },
+            .usuallyInComments = [&] { return userFiles.settings().renameInComments; },
+            .changed = changed,
+            .done = searchAgain,
+            .notify = notify,
+            .withdraw = withdraw,
+            .showPlaces = showReferences,
+            .renames =
+                [&](const std::string& from, const std::string& to,
+                    const std::vector<editor::ReferenceList::Places>& at) { references.rename(from, to, at); },
+            .undoes = [&] { references.undoRename(); },
+            .changedOnDisk = changedOnDisk,
+        },
+        {
+            .runInBackground = runInBackground,
+            .userIgnoreFile = platform::gitIgnoreFile(),
+            .workers = std::max<size_t>(pool.threadCount(), 2) - 1,
+        },
+        session, servers, userFiles.languages());
+    renameIn = [&](const std::filesystem::path& folder) { rename.setFolder(folder); };
+    updateRename = [&] { rename.update(); };
+    cancelRename = [&] { rename.cancel(); };
+    auto startRename = [&] {
+        const editor::Tab* tab = workspace.activeTab();
+        if (tab && tab->view())
+        {
+            rename.start(tab->view()->file.number, [&, number = tab->number]() -> editor::TextState* {
+                editor::Tab* now = workspace.activeTab(); // elsewhere it can't be typed
+                return now && now->number == number && now->view() ? &now->view()->state : nullptr;
+            });
+        }
+    };
+    auto nextResult = [&](bool forward) {
+        return [&, forward](AppWindow&) {
+            resultsIn == PanelKind::References ? referencesView->openNext(forward)
+                                               : void(searchView->runCommand(forward ? "search.next" : "search.previous"));
+        };
+    };
+    auto goBack = [&](bool forward) {
+        return [&, forward](AppWindow&) {
+            std::optional<editor::PlaceHistory::Place> place = places.go(forward);
+            if (!place)
+            {
+                return;
+            }
+            if (workspace.findPane(place->pane))
+            {
+                workspace.focusPane(place->pane);
+            }
+            const editor::FileSession::File* file = session.find(place->file);
+            goTo(file ? file->buffer.path() : place->path, // it may have another name now
+                 place->readOnly ? editor::FileSession::OpenAs::ReadOnly : editor::FileSession::OpenAs::AsItIs,
+                 [mark = place->offset](editor::TextState& state) {
+                     state.setCursor(std::min(*mark, state.buffer().text().size()), false);
+                 });
+        };
     };
     auto nextProblem = [&](bool forward) {
         return [&, forward](AppWindow&) {
@@ -904,6 +1248,12 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             session.showMessage("Still replacing in files. Try again when it's done", true);
             return;
         }
+        if (rename.isRunning())
+        {
+            session.showMessage("Still renaming. Try again when it's done", true);
+            return;
+        }
+        rename.cancel();
         session.whenAllHandled([&] {
             saveSession(true);
             saveZoom();
@@ -965,6 +1315,14 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             searchView->open(name == "search.showReplace", text);
         };
     };
+    // Gives a panel the keyboard, or hides it if it has that.
+    auto toggleFocused = [&](PanelKind panel) {
+        return [&, panel](AppWindow&) {
+            const editor::Tab* active = workspace.activeTab();
+            bool isIn = active && active->panel() && *active->panel() == panel;
+            isIn ? workspace.hidePanel(panel) : workspace.focusPanel(panel);
+        };
+    };
     using editor::Side;
     const AppCommand appCommands[] = {
         {"file.open", openDialog},
@@ -1004,13 +1362,15 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                  window->applySettings();
              }
          }},
+        {"code.undoRename", [&](AppWindow&) { rename.undo(); }},
+        {"go.definition", [&](AppWindow&) { goToDefinition(); }},
+        {"go.references", [&](AppWindow&) { goToReferences(); }},
+        {"go.implementations", [&](AppWindow&) { goToDefinitions(DefinitionsOf::Implementations); }},
+        {"go.back", goBack(false)},
+        {"go.forward", goBack(true)},
         {"files.focus", [&](AppWindow&) { workspace.focusPanel(PanelKind::Files); }},
-        {"problems.toggle",
-         [&](AppWindow&) {
-             const editor::Tab* active = workspace.activeTab();
-             bool isIn = active && active->panel() && *active->panel() == PanelKind::Problems;
-             isIn ? workspace.hidePanel(PanelKind::Problems) : workspace.focusPanel(PanelKind::Problems);
-         }},
+        {"problems.toggle", toggleFocused(PanelKind::Problems)},
+        {"references.toggle", toggleFocused(PanelKind::References)},
         {"problems.next", nextProblem(true)},
         {"problems.previous", nextProblem(false)},
         {"servers.restart", [&](AppWindow&) { servers.restart(); }},
@@ -1021,8 +1381,8 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {"search.show", inSearch("search.show")},
         {"search.showReplace", inSearch("search.showReplace")},
         {"search.toggle", [&](AppWindow&) { workspace.togglePanel(PanelKind::Search); }},
-        {"search.next", [&](AppWindow&) { searchView->runCommand("search.next"); }},
-        {"search.previous", [&](AppWindow&) { searchView->runCommand("search.previous"); }},
+        {"search.next", nextResult(true)},
+        {"search.previous", nextResult(false)},
         {"search.undoReplace",
          [&](AppWindow&) {
              folderReplace.canUndo() ? folderReplace.undo()
@@ -1135,6 +1495,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .minimap = minimap,
         .notices = notices,
         .problems = problemList,
+        .servers = servers,
+        .goToDefinition = goToDefinition,
+        .rename = rename,
+        .startRename = startRename,
         .closeNotice =
             [&](uint64_t notice) {
                 notices.close(notice);

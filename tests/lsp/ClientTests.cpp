@@ -122,6 +122,24 @@ TEST_CASE("lsp client: messages, and requests it doesn't know")
     CHECK(f.messages[0] == "not supported");
 }
 
+TEST_CASE("lsp client: questions, and one that's cancelled")
+{
+    Fixture f;
+    f.start();
+    REQUIRE(f.wait([&] { return f.ready; }));
+    f.client->opened(f.file, "toy", 1, "one\nwait");
+    std::string answers;
+    auto add = [&](const Result<Json>& answer) { answers += answer ? answer->write(false) : "error"; };
+    int64_t waiting = f.client->ask("textDocument/hover", f.file, {1, 0}, {}, add);
+    int64_t hasty = f.client->ask("textDocument/hover", f.file, {0, 0}, {}, add);
+    f.client->cancel(waiting);
+    f.client->cancel(hasty); // it's answered all the same, which nobody hears of
+    f.client->ask("textDocument/hover", f.file, {0, 2}, {}, add);
+    REQUIRE(f.wait([&] { return !answers.empty(); }));
+    CHECK(answers.contains("one"));
+    CHECK(answers.find("contents") == answers.rfind("contents"));
+}
+
 TEST_CASE("lsp client: stops")
 {
     Fixture f;

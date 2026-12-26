@@ -131,7 +131,7 @@ void UnsavedBackup::update(std::span<const std::unique_ptr<FileSession::File>> f
             continue;
         }
         Entry& entry = entries[file->number];
-        Version version = {buffer.version(), file->onDisk.version, buffer.path(), project, buffer.encoding()};
+        Version version = {buffer.versionToKeep(), file->onDisk.version, buffer.path(), project, buffer.encoding()};
         if (entry.wanted == version)
         {
             continue;
@@ -232,7 +232,7 @@ void UnsavedBackup::writeDue(std::span<const std::unique_ptr<FileSession::File>>
         {
             const FileSession::File& file =
                 **std::ranges::find_if(files, [&](const auto& f) { return f->number == number; });
-            task.text = file.buffer.text();
+            task.text = file.buffer.textToKeep();
             task.onDisk = file.onDisk.text;
         }
     }

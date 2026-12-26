@@ -16,7 +16,9 @@
 #include "core/Error.h"
 #include "editor/FindBox.h"
 #include "editor/Finder.h"
+#include "editor/LanguageServers.h"
 #include "editor/PanelWidgets.h"
+#include "editor/Rename.h"
 #include "editor/TabBar.h"
 #include "editor/TextPainter.h"
 #include "editor/TextView.h"
@@ -44,9 +46,18 @@ public:
         FindSettings& settings;
         std::function<void(Finder::Job)> runInBackground;
     };
+    // What files' views need of language servers.
+    struct Code
+    {
+        LanguageServers& servers;
+        std::function<void()> goToDefinition; // of the name at the cursor
+        Rename& rename;
+        std::function<std::string(std::string_view command)> keysOf; // see TextView::setRename
+        std::function<void()> startRename; // of the same name
+    };
     // `textPainter` is for files' text. `message` is shown while nothing is open.
     PaneArea(TextPainter& painter, TextPainter& textPainter, const Theme& theme, Workspace& workspace, PanelWidgets& panels, Finding finding,
-             uint64_t window, std::string message);
+             Code code, uint64_t window, std::string message);
     ~PaneArea() override;
 
     void sync();
@@ -115,6 +126,7 @@ private:
     Workspace& workspace;
     PanelWidgets& panels;
     Finding finding;
+    Code code;
     const uint64_t window; // which of the workspace's
     std::string message;
     TextViewStyle style;

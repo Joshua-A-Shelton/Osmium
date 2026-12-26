@@ -717,6 +717,7 @@ std::optional<Event> translateKind(const SDL_Event& event)
         Event result{EventType::MouseMoved};
         result.x = event.motion.x * density;
         result.y = event.motion.y * density;
+        result.modifiers = toModifiers(SDL_GetModState()); // with Ctrl, names are links
         return result;
     }
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
@@ -1030,6 +1031,7 @@ void setPointerShape(PointerShape shape)
     // System cursors are made once and kept for the life of the program.
     static SDL_Cursor* arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
     static SDL_Cursor* text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_TEXT);
+    static SDL_Cursor* hand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
     static SDL_Cursor* sideways = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
     static SDL_Cursor* upDown = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
     SDL_Cursor* cursor = arrow;
@@ -1037,6 +1039,7 @@ void setPointerShape(PointerShape shape)
     {
     case PointerShape::Arrow: break;
     case PointerShape::Text: cursor = text; break;
+    case PointerShape::Hand: cursor = hand; break;
     case PointerShape::ResizeSideways: cursor = sideways; break;
     case PointerShape::ResizeUpDown: cursor = upDown; break;
     }

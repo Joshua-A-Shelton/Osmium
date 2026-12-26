@@ -59,6 +59,7 @@ private:
         std::string label;
         std::string command; // empty: only closes it
         uint64_t notice;
+        std::function<void()> run = {}; // instead of a command
     };
     struct Box
     {

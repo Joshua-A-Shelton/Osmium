@@ -256,8 +256,14 @@ void Finder::run(Step step)
         }
         return;
     }
+    if (state->buffer().isReadOnly() && (step == Step::Replace || step == Step::ReplaceAll))
+    {
+        host.tell("This file is read-only");
+        return;
+    }
     std::optional<size_t> at = current();
     size_t start = state->primaryCursor().start();
+    state->jump = step == Step::Next || step == Step::Previous ? Jump::IfFar : state->jump;
     switch (step)
     {
     case Step::Nearest:

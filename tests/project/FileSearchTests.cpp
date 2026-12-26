@@ -66,6 +66,12 @@ struct Folder
     }
 };
 
+Result<std::optional<Replaced>> replaceInFile(const std::filesystem::path& path, const Replacing& what,
+                                              std::span<const buffer::TextRange> matches)
+{
+    return changeFile(path, [&](std::string_view text) { return replaceMatches(text, what, matches); });
+}
+
 } // namespace
 
 TEST_CASE("file search: the lines with matches")
@@ -189,4 +195,15 @@ TEST_CASE("file replace: with what the groups matched, and back")
     CHECK(restoreMatches(changed->text, changed->replaced) == text);
     matches[0].end = 3; // no whole match
     CHECK(!replaceMatches(text, what, matches));
+}
+
+TEST_CASE("file replace: a name, where it still is")
+{
+    const std::vector<buffer::TextRange> places = {{0, 3}, {5, 8}};
+    std::optional<NewText> changed = replaceName("one, one", "one", "three", places);
+    REQUIRE(changed);
+    CHECK(changed->text == "three, three");
+    CHECK(restoreMatches(changed->text, changed->replaced) == "one, one");
+    CHECK_FALSE(replaceName("one, two", "one", "three", places));
+    CHECK_FALSE(replaceName("one, o", "one", "three", places));
 }

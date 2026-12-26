@@ -26,6 +26,9 @@ LineCommandResult runLineCommand(std::string_view name, TextState& state,
                                  const std::function<std::string(std::string)>& pasted,
                                  const std::function<void(const Error&)>& onError);
 
+// For `pasted`: the text on one line, with spaces for line breaks and tabs.
+std::string onOneLine(std::string text);
+
 // Whether this text, from the clipboard, was a column selection, and was
 // copied by runLineCommand.
 bool isCopiedColumns(std::string_view text);

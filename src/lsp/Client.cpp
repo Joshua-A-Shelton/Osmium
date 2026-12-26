@@ -1,6 +1,8 @@
 #include "lsp/Client.h"
 
+#include <algorithm>
 #include <format>
+#include <iterator>
 #include <utility>
 
 namespace osmium::lsp {
@@ -160,6 +162,16 @@ void Client::receive(const Json& message)
                 host.message(static_cast<Severity>(static_cast<int>(*type->number())), *text->string());
             }
         }
+        else if (name == "$/progress" && parameters)
+        {
+            const Json* work = parameters->find("token");
+            const Json* value = parameters->find("value");
+            const Json* kind = value ? value->find("kind") : nullptr;
+            if (host.progress && work && work->string() && kind && kind->string() && *kind->string() != "report")
+            {
+                host.progress(*work->string(), *kind->string() == "end");
+            }
+        }
         else if (id && (name == "client/registerCapability" || name == "client/unregisterCapability" ||
                         name == "window/workDoneProgress/create"))
         {
@@ -259,6 +271,23 @@ void Client::saved(const std::filesystem::path& file)
 void Client::closed(const std::filesystem::path& file)
 {
     notify("textDocument/didClose", object({{"textDocument", document(file)}}));
+}
+
+int64_t Client::ask(std::string_view method, const std::filesystem::path& file, Position position, Json::Object more,
+                    Answer answer)
+{
+    Json::Object parameters = {{"textDocument", document(file)}, {"position", toJson(position)}};
+    std::ranges::move(more, std::back_inserter(parameters));
+    request(method, Json(std::move(parameters)), std::move(answer));
+    return lastRequest;
+}
+
+void Client::cancel(int64_t question)
+{
+    if (requests.erase(question) > 0 && state == State::Ready)
+    {
+        notify("$/cancelRequest", object({{"id", Json(static_cast<double>(question))}}));
+    }
 }
 
 void Client::stop()

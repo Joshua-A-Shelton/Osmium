@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace osmium::project {
@@ -34,6 +35,9 @@ struct Contents
     std::vector<Entry> entries;
     Ignores ignores; // that applied, for the folders in it
 };
+
+// For ordering names. Only A to Z: the rest of Unicode goes by its code.
+std::string lowerCase(std::string text);
 
 // What's in a folder, in the order it's shown: folders first, then files,
 // each by name without regard to case. Without ".git". Slow (it's the disk),

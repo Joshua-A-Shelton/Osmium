@@ -74,17 +74,78 @@ struct PublishedDiagnostics
 };
 std::optional<PublishedDiagnostics> readDiagnostics(const Json& parameters);
 
+// A place in a file, where something is defined, say.
+struct Location
+{
+    std::filesystem::path file;
+    Range range;
+    bool operator==(const Location&) const = default;
+};
+// The answer to textDocument/definition and the like: none, one or several.
+std::vector<Location> readLocations(const Json& result);
+
+// textDocument/hover: what's known about a name.
+struct Hover
+{
+    std::string text; // Markdown, or plain
+    std::optional<Range> range; // of the name
+};
+std::optional<Hover> readHover(const Json& result);
+
+struct TextEdit
+{
+    Range range;
+    std::string text;
+};
+
+// The answer to textDocument/rename: what's to change in each file.
+struct FileEdits
+{
+    std::filesystem::path file;
+    std::vector<TextEdit> edits; // in order
+};
+std::vector<FileEdits> readWorkspaceEdit(const Json& result);
+
+// textDocument/completion: one thing that could be typed.
+struct CompletionItem
+{
+    std::string label;  // to show; for a function with its parameters
+    std::string filter; // what's typed is a part of this
+    std::string type;   // what a function returns, say
+    std::string documentation;
+    int kind = 0; // a number the protocol has for functions, types and so on; 0 if it isn't said
+    std::string text; // to insert
+    bool isSnippet = false; // it has places in it to fill in: "f(${1:int a})"
+    std::optional<Range> range; // what it replaces; else the word before the cursor
+    std::vector<TextEdit> others; // to make elsewhere in the file: an #include, say
+};
+struct Completions
+{
+    std::vector<CompletionItem> items; // the best first
+    bool isWhole = true; // else there are more, for another text before the cursor
+};
+Completions readCompletions(const Json& result);
+
 // What a server says it can do, of what matters here.
 struct ServerCapabilities
 {
     PositionEncoding encoding = PositionEncoding::Utf16;
     bool takesChanges = false; // else it wants the whole text after each edit
+    bool findsDefinitions = false;
+    bool findsDeclarations = false;
+    bool findsReferences = false;
+    bool findsImplementations = false;
+    bool renames = false;
+    bool hovers = false;
+    bool completes = false;
+    std::string completionStarters; // what to ask after, besides the letters of a word
 };
 ServerCapabilities readCapabilities(const Json& initializeResult);
 
 // The parameters of "initialize". `root` is empty if no folder is open.
 Json initializeParameters(const std::filesystem::path& root);
 
+Json toJson(Position position);
 Json toJson(const Range& range);
 // Text as it can be sent: bytes that aren't valid UTF-8 become a '?' each, so
 // that all others stay where they are.

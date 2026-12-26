@@ -11,6 +11,7 @@
 #include "editor/FolderReplace.h"
 #include "editor/FolderSearch.h"
 #include "editor/PanelWidgets.h"
+#include "editor/ResultRows.h"
 #include "editor/TextButtons.h"
 #include "editor/TextField.h"
 #include "editor/TextPainter.h"
@@ -81,20 +82,11 @@ private:
         Rows,
     };
 
-    LineMetrics rowMetrics() const;
     LineMetrics fieldMetrics() const;
     void setFocus(Focus where);
     void fieldChanged();
     void setQuery(const buffer::SearchQuery& query);
-    bool runRowCommand(std::string_view name);
     std::string summary() const;
-    double visibleRows() const; // with a part of one, maybe
-    double scroll() const;      // as far as there are rows for
-    void revealSelected();
-    ui::Rect rowRect(size_t row) const;
-    std::optional<size_t> rowAt(float x, float y) const;
-    void setHover(std::optional<size_t> row);
-    Result<void> drawRow(render::DrawList& list, size_t row, uint16_t clip);
 
     TextPainter& painter;
     const Theme& theme;
@@ -102,15 +94,13 @@ private:
     FolderReplace& replace;
     Host host;
     SearchViewStyle style;
+    ResultRows rows;
     TextField* queryField;
     TextField* replacementField;
     TextButtons buttons;
     bool replaces = false; // the second field is there
     Focus focus = Focus::Query;
     ui::Rect summaryRect;
-    ui::Rect rowsRect;
-    double scrollRow = 0; // the one at the top
-    std::optional<size_t> hover;
     mutable buffer::QueryCheck check;
 };
 

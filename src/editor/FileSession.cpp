@@ -72,12 +72,13 @@ FileSession::File* FileSession::findByPath(const std::filesystem::path& path) co
 
 // --- Opening ------------------------------------------------------------------
 
-void FileSession::open(const std::filesystem::path& path, std::function<void(uint64_t number)> shown)
+void FileSession::open(const std::filesystem::path& path, std::function<void(uint64_t number)> shown, OpenAs how)
 {
     uint64_t load = ++latestLoad; // even if it's open: it's the one wanted last
     if (File* file = findByPath(path))
     {
         uint64_t number = file->number;
+        file->buffer.setReadOnly(file->buffer.isReadOnly() && how != OpenAs::Usual);
         host.show(number);
         if (shown)
         {
@@ -88,11 +89,11 @@ void FileSession::open(const std::filesystem::path& path, std::function<void(uin
     ++loading;
     showMessage(std::format("Loading {}…", pathText(path.filename())));
     saysLoading = true;
-    host.runInBackground([this, path, load, columns = tabWidth, shown = std::move(shown)]() -> std::function<void()> {
+    host.runInBackground([this, path, load, columns = tabWidth, shown = std::move(shown), how]() -> std::function<void()> {
         // On a worker: `this` is only passed along, not used.
         Result<Document> loaded = loadDocument(path, columns);
-        return [this, path, load, columns, shown, loaded = std::move(loaded)] {
-            loadFinished(path, load, loaded, columns, shown);
+        return [this, path, load, columns, shown, how, loaded = std::move(loaded)] {
+            loadFinished(path, load, loaded, columns, shown, how);
         };
     });
 }
@@ -116,7 +117,7 @@ void FileSession::setInsertSpaces(bool on)
 }
 
 void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load, const Result<Document>& loaded,
-                               size_t columns, const std::function<void(uint64_t)>& shown)
+                               size_t columns, const std::function<void(uint64_t)>& shown, OpenAs how)
 {
     --loading;
     if (!loaded)
@@ -136,10 +137,15 @@ void FileSession::loadFinished(const std::filesystem::path& path, uint64_t load,
         fileList.push_back(std::make_unique<File>(++lastNumber, *loaded, columns));
         fileList.back()->buffer.setTabWidth(tabWidth); // it may have changed meanwhile
         fileList.back()->buffer.setSpacesUsually(insertSpaces);
+        fileList.back()->buffer.setReadOnly(how == OpenAs::ReadOnly);
         file = fileList.back().get();
         host.opened(file->number);
         host.watch();
         check(*file); // from when it was read until now, nobody watched
+    }
+    else if (how == OpenAs::Usual)
+    {
+        file->buffer.setReadOnly(false);
     }
     if (load == latestLoad)
     {
@@ -186,7 +192,12 @@ void FileSession::openAll(std::vector<ToOpen> files, std::function<void(std::spa
                 std::vector<uint64_t> numbers;
                 for (size_t file = 0; file < opening->files.size(); ++file)
                 {
+                    bool isNew = !findByPath(opening->files[file].path);
                     numbers.push_back(addLoaded(opening->files[file].path, opening->loaded[file], columns));
+                    if (File* added = find(numbers.back()); added && isNew)
+                    {
+                        added->buffer.setReadOnly(opening->files[file].readOnly && !added->buffer.modified());
+                    }
                 }
                 opening->done(numbers);
                 host.watch();
@@ -253,6 +264,7 @@ uint64_t FileSession::addLoaded(const std::filesystem::path& path, const Loaded&
     }
     if (loaded.unsaved)
     {
+        file->buffer.endTrying();
         std::vector<Replacement> edits =
             isNew ? loaded.changes : differences(file->buffer.text().text(), loaded.unsaved->text);
         if (!edits.empty())
@@ -274,9 +286,18 @@ uint64_t FileSession::addLoaded(const std::filesystem::path& path, const Loaded&
 
 // --- Saving -------------------------------------------------------------------
 
+bool FileSession::refuses(const File& file)
+{
+    if (file.buffer.isReadOnly())
+    {
+        showMessage("This file is read-only", true);
+    }
+    return file.buffer.isReadOnly();
+}
+
 void FileSession::save(uint64_t number)
 {
-    if (File* file = find(number))
+    if (File* file = find(number); file && !refuses(*file))
     {
         // If a Save As hasn't finished, the file is already on its way to
         // the new path: the old one must be left alone.
@@ -392,6 +413,7 @@ void FileSession::saveFinished(const Result<SaveResult>& written)
         if (File* file = find(done.number))
         {
             file->buffer.markSaved(done.snapshot);
+            file->buffer.setReadOnly(false); // it's a copy, by Save As, if it was
             file->onDisk = {done.snapshot.text, written->stamp, written->realPath, file->onDisk.version + 1,
                             done.snapshot.encoding};
             host.watch();
@@ -669,7 +691,7 @@ void FileSession::renamed(const std::filesystem::path& from, const std::filesyst
 void FileSession::changeEncoding(uint64_t number, buffer::Encoding encoding)
 {
     File* file = find(number);
-    if (!file || file->buffer.encoding() == encoding)
+    if (!file || file->buffer.encoding() == encoding || refuses(*file))
     {
         return;
     }

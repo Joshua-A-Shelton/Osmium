@@ -6,8 +6,9 @@
 
 namespace osmium::editor {
 
-TextView::TextView(TextPainter& textPainter, TextPainter& interfacePainter, const Theme& colors, TextViewStyle viewStyle)
-    : painter(textPainter), messagePainter(interfacePainter), theme(colors), style(viewStyle)
+TextView::TextView(TextPainter& textPainter, TextPainter& interfacePainter, const Theme& colors,
+                   LanguageServers& languageServers, TextViewStyle viewStyle)
+    : painter(textPainter), messagePainter(interfacePainter), theme(colors), style(viewStyle), servers(languageServers)
 {
 }
 
@@ -37,6 +38,8 @@ void TextView::setTextState(TextState* newState, Highlighter* fileHighlighter, c
     }
     state = newState;
     shownMessage.reset();
+    cancelAbout();
+    removeLink();
     if (tellsProblem)
     {
         showMessageAt(state->primaryCursor().head, false);
@@ -282,6 +285,11 @@ Result<void> TextView::drawText(render::DrawList& list, std::string_view text, d
 
 Result<void> TextView::draw(render::DrawList& list)
 {
+    if (link && link->textVersion != state->buffer().version())
+    {
+        servers.cancel(link->question);
+        link.reset(); // the name may not be there any more
+    }
     Metrics m = metrics();
     float right = textRight();
     float bottom = bounds().y + bounds().height;
@@ -379,6 +387,18 @@ Result<void> TextView::draw(render::DrawList& list)
             list.addRect(x0, top, x1 - x0, m.lineHeight, theme.match, 0, textClip);
         }
 
+        // The other places of a name that's typed.
+        std::span<const TextRange> renamed = isRenaming() ? rename->places() : std::span<const TextRange>();
+        for (auto place = std::ranges::lower_bound(renamed, start, {}, &TextRange::start);
+             place != renamed.end() && place->start <= contentEnd; ++place)
+        {
+            if (*place != rename->typedPlace())
+            {
+                float x0 = columnX(place->start);
+                list.addRect(x0, top, std::max(columnX(place->end) - x0, thinnest), m.lineHeight, theme.match, 0, textClip);
+            }
+        }
+
         // The bracket at the cursor and its other one, or it alone in another
         // color if there's none.
         const BracketMatcher::Match* pair = brackets && brackets->match() ? &*brackets->match() : nullptr;
@@ -427,11 +447,20 @@ Result<void> TextView::draw(render::DrawList& list)
             lineColors.push_back({token.end, theme.of(token.kind)});
         }
         lineColors.push_back({lineText.size(), theme.text}); // what wasn't looked at
+        colorLink(start);
         if (Result<void> drawn = painter.drawLine(list, lineText, m, state->buffer().tabWidth(), textLeft - scrollX,
                                                   baseline, textLeft, right, lineColors, textClip);
             !drawn)
         {
             return drawn;
+        }
+
+        if (link && link->leadsSomewhere && link->word.start < contentEnd && link->word.end > start)
+        {
+            float x0 = columnX(std::max(link->word.start, start));
+            float x1 = columnX(std::min(link->word.end, contentEnd));
+            float thickness = std::max(1.0f, std::round(displayScale()));
+            list.addRect(x0, baseline + 2.0f * thickness, x1 - x0, thickness, theme.accent, 0, textClip);
         }
 
         for (const Problem* problem : visibleProblems)
@@ -455,6 +484,18 @@ Result<void> TextView::draw(render::DrawList& list)
             }
         }
 
+        // The one that is.
+        if (isRenaming() && rename->typedPlace().start >= start && rename->typedPlace().start <= contentEnd)
+        {
+            float edge = std::max(1.0f, std::round(displayScale()));
+            float x0 = std::round(columnX(rename->typedPlace().start)) - edge;
+            float x1 = std::round(columnX(rename->typedPlace().end)) + edge;
+            list.addRect(x0, top, x1 - x0, edge, theme.accent, 0, textClip);
+            list.addRect(x0, top + m.lineHeight - edge, x1 - x0, edge, theme.accent, 0, textClip);
+            list.addRect(x0, top, edge, m.lineHeight, theme.accent, 0, textClip);
+            list.addRect(x1 - edge, top, edge, m.lineHeight, theme.accent, 0, textClip);
+        }
+
         // Carets, on top.
         if (caretVisible && hasFocus())
         {
@@ -469,7 +510,12 @@ Result<void> TextView::draw(render::DrawList& list)
     }
     drawMinimap(list);
     drawScrollbar(list);
-    return drawMessage(list);
+    if (showsCompletion())
+    {
+        return drawCompletion(list);
+    }
+    completionBox = documentationBox = {};
+    return isRenaming() ? drawRenameBox(list) : drawMessage(list);
 }
 
 } // namespace osmium::editor

@@ -5,17 +5,24 @@
 // pixels. It shows a TextState, keeps its caret in sight, and turns
 // commands, typed text and the mouse into calls on it (TextViewInput.cpp).
 // On the right are the minimap and the scrollbar (TextViewOverview.cpp).
-// What language servers report is marked in it (TextViewProblems.cpp).
+// What language servers report is marked in it (TextViewProblems.cpp), and
+// what they know about its code is shown when it's asked for
+// (TextViewCode.cpp).
 // Only the visible lines are read from the rope and laid out, each
 // frame, so the cost of a frame doesn't depend on the file's size.
 
 #include "core/Error.h"
 #include "editor/Brackets.h"
 #include "editor/Commands.h"
+#include "editor/Completion.h"
 #include "editor/FileProblems.h"
 #include "editor/Finder.h"
 #include "editor/Highlighter.h"
+#include "editor/HoverText.h"
+#include "editor/LanguageServers.h"
 #include "editor/Overview.h"
+#include "editor/Rename.h"
+#include "editor/TextButtons.h"
 #include "editor/TextPainter.h"
 #include "editor/TextState.h"
 #include "editor/Theme.h"
@@ -44,7 +51,9 @@ class TextView : public ui::Widget
 {
 public:
     // `messagePainter` is for the message, which isn't a file's text.
-    TextView(TextPainter& painter, TextPainter& messagePainter, const Theme& theme, TextViewStyle style = {});
+    // `servers` must outlive it, or at least every event it gets.
+    TextView(TextPainter& painter, TextPainter& messagePainter, const Theme& theme, LanguageServers& servers,
+             TextViewStyle style = {});
 
     void setStyle(const TextViewStyle& style);
     // What to show (not owned; null for none), scrolled to where it was left.
@@ -60,6 +69,33 @@ public:
     void setBrackets(BracketMatcher* paneBrackets)
     {
         brackets = paneBrackets;
+    }
+    // The list of suggestions to draw, and to use (the same).
+    void setCompletion(Completion* paneCompletion)
+    {
+        completion = paneCompletion;
+    }
+    // What gives names other ones (the same), and the shortcut of a command, to
+    // show it.
+    void setRename(Rename* sharedRename, std::function<std::string(std::string_view command)> commandKeys)
+    {
+        rename = sharedRename;
+        keysOf = std::move(commandKeys);
+    }
+    // Called to rename the name at the cursor.
+    void setOnRename(std::function<void()> callback)
+    {
+        onRename = std::move(callback);
+    }
+    // Called to go to where the name at the cursor is defined.
+    void setOnGoToDefinition(std::function<void()> callback)
+    {
+        onGoToDefinition = std::move(callback);
+    }
+    // Called with something to tell the user.
+    void setOnTell(std::function<void(const std::string& message, bool isError)> callback)
+    {
+        onTell = std::move(callback);
     }
     // Called after a command, typed text or the mouse moved a cursor or edited
     // the text (not for scrolling).
@@ -188,11 +224,60 @@ private:
     render::Color colorOf(const Problem& problem) const;
     void findVisibleProblems(size_t start, size_t end);
     void underline(render::DrawList& list, const Problem& problem, float x0, float x1, float top, uint16_t clip);
-    std::optional<size_t> problemAt(float x, float y) const;
+    bool hasProblemAt(size_t offset) const;
     void showMessageAt(size_t offset, bool byPointer);
     void hideMessage();
     void pointerMoved(float x, float y);
     Result<void> drawMessage(render::DrawList& list);
+
+    // --- Boxes over the text ---
+    struct BoxLine
+    {
+        std::string text;
+        std::vector<TextPainter::ColorSpan> colors; // or none, for the usual one
+        bool isCode;
+    };
+    // A paragraph, perhaps with a mark of this color at its left.
+    struct BoxPart
+    {
+        std::vector<BoxLine> lines;
+        std::optional<render::Color> mark;
+    };
+    LineMetrics boxMetrics(bool isCode) const;
+    float boxTextWidth(std::string_view text, bool isCode) const;
+    float boxMarkWidth() const;
+    float boxTextOffset(const std::vector<BoxPart>& parts) const; // from the box's left
+    BoxPart boxPart(std::string_view text, float room, bool isCode) const;
+    std::vector<BoxPart> partsOf(const HoverText& about, float room) const;
+    ui::Size boxSize(const std::vector<BoxPart>& parts) const;
+    void drawBoxFrame(render::DrawList& list, const ui::Rect& box, uint16_t clip);
+    Result<void> drawBox(render::DrawList& list, const ui::Rect& box, const std::vector<BoxPart>& parts, uint16_t clip);
+    // Where one of that size goes: below the offset's line, or above it if
+    // there's more room.
+    ui::Rect boxPlace(const ui::Size& size, size_t offset, float indent) const;
+
+    // --- Code ---
+    std::optional<size_t> characterAt(float x, float y) const; // that the point is on
+    std::optional<size_t> nameAt(float x, float y) const;      // the same, if it's a name's
+    void askAbout(size_t offset, bool byPointer);
+    void cancelAbout();
+    void tellNothingKnown(bool byPointer);
+    void updateLink(const platform::Event& event);
+    void removeLink();
+    void colorLink(size_t lineStart); // in lineColors
+    bool showsCompletion() const;
+    bool runCompletionCommand(std::string_view name);
+    bool handleCompletionMouse(const platform::Event& event);
+    Result<void> drawCompletion(render::DrawList& list);
+    Result<void> drawDocumentation(render::DrawList& list, uint16_t clip);
+    bool refusesEdit() const; // as the file is read-only; says so
+
+    // --- Renaming ---
+    bool isRenaming() const; // the new name is typed in this view
+    void nameEdited();
+    bool runRenameCommand(std::string_view name);
+    bool handleRenameMouse(const platform::Event& event);
+    Result<void> drawRenameBox(render::DrawList& list);
 
     // --- Beside the text ---
     enum class OverviewPart
@@ -220,12 +305,20 @@ private:
     TextState* state = nullptr;
     Highlighter* highlighter = nullptr;
     const FileProblems* problems = nullptr;
+    LanguageServers& servers;
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true); // answers may come after it's gone
+    Completion* completion = nullptr;
+    Rename* rename = nullptr;
+    std::function<std::string(std::string_view)> keysOf;
     const Finder* finder = nullptr;
     BracketMatcher* brackets = nullptr;
     std::function<void()> onChanged;
     std::function<void()> onFocused;
     std::function<void(const Error&)> onError;
     std::function<void(float notches)> onZoom;
+    std::function<void()> onGoToDefinition;
+    std::function<void()> onRename;
+    std::function<void(const std::string&, bool)> onTell;
     DragUnit dragUnit = DragUnit::None;
     platform::MouseButton dragButton = platform::MouseButton::Left;
     TextRange dragOrigin; // the word or line the drag started on
@@ -236,16 +329,44 @@ private:
     float overviewGrabbedAt = 0; // from the top of its frame or thumb
     bool caretVisible = true;
     std::string message;
-    // The box with what's reported at one place.
+    // The box with what's reported at one place, and known about the name there.
     struct ShownMessage
     {
         size_t offset;
         bool byPointer;
         uint64_t problemsVersion;
         uint64_t textVersion;
-        ui::Rect box; // where it was drawn
+        ui::Rect box = {}; // where it was drawn
+        HoverText about = {};
+        TextRange name = {}; // that it's about
     };
     std::optional<ShownMessage> shownMessage;
+    // What was asked about a name, and isn't answered yet.
+    struct AskedAbout
+    {
+        LanguageServers::Question question;
+        TextRange word;
+        bool byPointer;
+    };
+    std::optional<AskedAbout> askedAbout;
+    // The name under the pointer, with Ctrl held.
+    struct Link
+    {
+        TextRange word;
+        uint64_t textVersion;
+        LanguageServers::Question question; // 0 once it's answered
+        bool leadsSomewhere = false;
+    };
+    std::optional<Link> link;
+    // The completion list, as it was drawn.
+    size_t completionTop = 0; // the first row in view
+    uint64_t completionShown = 0; // its changeCount() then
+    float completionWheel = 0; // fractions of a row
+    ui::Rect completionBox;
+    ui::Rect documentationBox;
+    // The one below a name that's typed, as it was drawn.
+    ui::Rect renameBox;
+    TextButtons renameButtons;
     // Reused for each visible line.
     std::string lineText;
     std::vector<Lexer::Token> tokens;

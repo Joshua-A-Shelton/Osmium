@@ -130,3 +130,111 @@ TEST_CASE("lsp text: only valid UTF-8 is sent")
     CHECK(validText("a\xFF\xC3") == "a??");
     CHECK(validText("é\xEF\xBF\xBD") == "é\xEF\xBF\xBD");
 }
+
+TEST_CASE("lsp locations")
+{
+    auto read = [](std::string_view text) { return readLocations(*Json::parse(text)); };
+    CHECK(read("null").empty());
+    CHECK(read("[]").empty());
+#if defined(_WIN32)
+    const std::string uri = "\"file:///C:/x/a%2B.h\"";
+    const std::filesystem::path file = "C:\\x\\a+.h";
+#else
+    const std::string uri = "\"file:///x/a%2B.h\"";
+    const std::filesystem::path file = "/x/a+.h";
+#endif
+    const std::string range = R"({ "start": { "line": 1, "character": 2 }, "end": { "line": 1, "character": 5 } })";
+    const std::string location = "{ \"uri\": " + uri + ", \"range\": " + range + " }";
+    Location expected = {file, {{1, 2}, {1, 5}}};
+    CHECK(read(location) == std::vector{expected});
+    CHECK(read("[" + location + "," + location + "]").size() == 1); // the same place
+    CHECK(read("[{ \"targetUri\": " + uri + ", \"targetRange\": {}, \"targetSelectionRange\": " + range + " }]") ==
+          std::vector{expected});
+    CHECK(read(R"([{ "uri": "other:x", "range": {} }, 3])").empty());
+}
+
+TEST_CASE("lsp hover")
+{
+    auto read = [](std::string_view text) { return readHover(*Json::parse(text)); };
+    CHECK_FALSE(read("null"));
+    CHECK_FALSE(read(R"({ "contents": [] })"));
+    std::optional<Hover> hover = read(R"({ "contents": { "kind": "markdown", "value": "*x*" },
+        "range": { "start": { "line": 1, "character": 2 }, "end": { "line": 1, "character": 5 } } })");
+    REQUIRE(hover);
+    CHECK(hover->text == "*x*");
+    CHECK(hover->range == Range{{1, 2}, {1, 5}});
+    CHECK(read(R"({ "contents": [{ "language": "cs", "value": "int x" }, "about it"] })")->text ==
+          "```cs\nint x\n```\n\nabout it");
+}
+
+TEST_CASE("lsp workspace edits")
+{
+    auto read = [](std::string_view text) { return readWorkspaceEdit(*Json::parse(text)); };
+    CHECK(read("null").empty());
+    std::string uri = uriOf(std::filesystem::temp_directory_path() / "a");
+    std::string late = R"({ "newText": "z", "range": { "start": { "line": 3, "character": 0 },
+                            "end": { "line": 3, "character": 1 } } })";
+    std::string early = R"({ "newText": "y", "range": { "start": { "line": 1, "character": 2 },
+                             "end": { "line": 1, "character": 5 } } })";
+    auto check = [&](const std::vector<FileEdits>& files) {
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].file == std::filesystem::temp_directory_path() / "a");
+        REQUIRE(files[0].edits.size() == 2);
+        CHECK(files[0].edits[0].text == "y");
+        CHECK(files[0].edits[0].range == Range{{1, 2}, {1, 5}});
+        CHECK(files[0].edits[1].text == "z");
+    };
+    check(read(R"({ "changes": { ")" + uri + "\": [" + late + "," + early + "] } }"));
+    check(read(R"({ "documentChanges": [{ "textDocument": { "uri": ")" + uri + "\" }, \"edits\": [" + late + "] }," +
+               R"({ "textDocument": { "uri": ")" + uri + "\" }, \"edits\": [" + early + "] }] }"));
+}
+
+TEST_CASE("lsp completions")
+{
+    Completions completions = readCompletions(*Json::parse(R"json({ "isIncomplete": true, "items": [
+        { "label": "b", "sortText": "2" },
+        { "label": " a()", "sortText": "1", "filterText": "a", "kind": 3, "detail": "int", "insertTextFormat": 2,
+          "documentation": { "kind": "plaintext", "value": "About a." }, "insertText": "no",
+          "textEdit": { "newText": "a($1)",
+                        "range": { "start": { "line": 1, "character": 2 }, "end": { "line": 1, "character": 5 } } },
+          "additionalTextEdits": [{ "newText": "#include <a>\n",
+                        "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } } }] },
+        { "kind": 3 }
+    ] })json"));
+    CHECK_FALSE(completions.isWhole);
+    REQUIRE(completions.items.size() == 2);
+    const CompletionItem& a = completions.items[0];
+    CHECK(a.label == " a()");
+    CHECK(a.filter == "a");
+    CHECK(a.type == "int");
+    CHECK(a.documentation == "About a.");
+    CHECK(a.kind == 3);
+    CHECK(a.text == "a($1)");
+    CHECK(a.isSnippet);
+    CHECK(a.range == Range{{1, 2}, {1, 5}});
+    REQUIRE(a.others.size() == 1);
+    CHECK(a.others[0].text == "#include <a>\n");
+    const CompletionItem& b = completions.items[1];
+    CHECK(b.text == "b");
+    CHECK(b.filter == "b");
+    CHECK_FALSE(b.isSnippet);
+    CHECK(readCompletions(*Json::parse(R"([{ "label": "x" }])")).items.size() == 1);
+    CHECK(readCompletions(*Json::parse("null")).items.empty());
+}
+
+TEST_CASE("lsp capabilities: questions")
+{
+    auto read = [](std::string_view text) { return readCapabilities(*Json::parse(text)); };
+    CHECK_FALSE(read(R"({"capabilities":{"hoverProvider":false}})").hovers);
+    ServerCapabilities all = read(R"({"capabilities":{"hoverProvider":{},"definitionProvider":true,
+        "declarationProvider":true,"completionProvider":{"triggerCharacters":[".",":"]}}})");
+    CHECK(all.hovers);
+    CHECK_FALSE(all.renames);
+    CHECK(read(R"({"capabilities":{"renameProvider":{"prepareProvider":true}}})").renames);
+    CHECK(read(R"({"capabilities":{"referencesProvider":true}})").findsReferences);
+    CHECK(read(R"({"capabilities":{"implementationProvider":true}})").findsImplementations);
+    CHECK(all.findsDefinitions);
+    CHECK(all.findsDeclarations);
+    CHECK(all.completes);
+    CHECK(all.completionStarters == ".:");
+}

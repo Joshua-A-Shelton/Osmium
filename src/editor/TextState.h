@@ -38,6 +38,14 @@ struct LineColumn
     bool operator==(const LineColumn&) const = default;
 };
 
+// Whether a move of the cursor is one that the user may want to go back from.
+enum class Jump
+{
+    No,
+    IfFar, // if it's by more than a few lines
+    Yes,
+};
+
 class TextState
 {
 public:
@@ -58,6 +66,8 @@ public:
     bool reveal = false;
     // And to show the message of the problem that's there.
     bool tellProblem = false;
+    // What the latest move was; PlaceHistory takes note, and resets it.
+    Jump jump = Jump::No;
 
     // --- Cursors ---
     // Sorted by position, never overlapping, and at least one.
@@ -123,6 +133,10 @@ public:
         std::optional<Cursor> cursor = {}; // else it's at the end
     };
     void editEach(Buffer::EditKind kind, const std::function<CursorEdit(const Cursor&)>& edit);
+    // The same, with replacements elsewhere in the text, which are in order and
+    // apart: all of it is one step for undo. They're made first, so `edit` sees
+    // the text with them.
+    void editWithOthers(std::span<const Replacement> others, const std::function<CursorEdit(const Cursor&)>& edit);
     // A group of its own. If there are several cursors and `text` has
     // exactly one line per cursor, each cursor gets its own line (pasting
     // what several cursors copied). Returns where the text is now.

@@ -115,6 +115,16 @@ LineCommandResult runLineCommand(std::string_view name, TextState& state,
     return LineCommandResult::Changed;
 }
 
+std::string onOneLine(std::string text)
+{
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
+    {
+        text.pop_back(); // copying a whole line takes its break along
+    }
+    std::ranges::replace_if(text, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }, ' ');
+    return text;
+}
+
 bool isCopiedColumns(std::string_view text)
 {
     return copiedColumns && copiedColumns == hashWithoutReturns(text);

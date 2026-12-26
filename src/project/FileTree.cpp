@@ -12,9 +12,6 @@
 
 namespace osmium::project {
 
-namespace {
-
-// For ordering names. Only A to Z: the rest of Unicode goes by its code.
 std::string lowerCase(std::string text)
 {
     for (char& c : text)
@@ -23,8 +20,6 @@ std::string lowerCase(std::string text)
     }
     return text;
 }
-
-} // namespace
 
 Result<Contents> readFolder(const std::filesystem::path& folder, Ignores ignores)
 {

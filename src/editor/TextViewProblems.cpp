@@ -4,10 +4,9 @@
 
 #include "editor/TextView.h"
 
-#include "editor/WrappedText.h"
-
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <string>
 
 namespace osmium::editor {
@@ -17,10 +16,7 @@ namespace {
 // In logical pixels.
 constexpr float boxWidth = 560.0f; // at most
 constexpr float boxPadding = 8.0f;
-constexpr float boxFontSize = 13.0f;
-constexpr float boxLineSpacing = 1.5f;
 
-constexpr size_t mostLines = 14;    // of a message
 constexpr size_t mostProblems = 5;  // in the box
 
 } // namespace
@@ -85,7 +81,7 @@ void TextView::underline(render::DrawList& list, const Problem& problem, float x
 
 void TextView::showMessageAt(size_t offset, bool byPointer)
 {
-    shownMessage = ShownMessage{offset, byPointer, problems->version(), state->buffer().version(), {}};
+    shownMessage = ShownMessage{offset, byPointer, problems->version(), state->buffer().version()};
     requestRedraw();
 }
 
@@ -97,61 +93,47 @@ void TextView::hideMessage()
     }
 }
 
-// The offset whose problems are under the pointer, if there are any.
-std::optional<size_t> TextView::problemAt(float x, float y) const
+bool TextView::hasProblemAt(size_t offset) const
 {
-    if (!state || !problems || problems->all().empty() || !isOverText(x, y))
-    {
-        return std::nullopt;
-    }
-    Metrics m = metrics();
-    double row = std::floor((y - bounds().y + scrollPixelsY(m)) / m.lineHeight);
-    if (row >= static_cast<double>(state->buffer().text().lineCount()))
-    {
-        return std::nullopt;
-    }
-    // Which character it's on, rather than between which two.
-    double column = (x - (bounds().x + textOffset(m)) + state->scroll.column * m.advance) / m.advance;
-    size_t line = static_cast<size_t>(row);
-    size_t end = state->buffer().lineContentEnd(line);
-    if (column < 0 || column > static_cast<double>(state->buffer().columnOf(end)) + 1.0)
-    {
-        return std::nullopt; // beside the text
-    }
-    size_t offset = state->buffer().offsetAtColumn(line, std::max(0.0, column - 0.5));
-    for (const Problem& problem : problems->all())
-    {
-        if (problem.touches(offset))
-        {
-            return offset;
-        }
-    }
-    return std::nullopt;
+    return problems && std::ranges::any_of(problems->all(), [&](const Problem& p) { return p.touches(offset); });
 }
 
 void TextView::pointerRested(float x, float y)
 {
-    if (dragUnit != DragUnit::None || overviewDrag || (shownMessage && !shownMessage->byPointer))
+    bool isOnBox = shownMessage && shownMessage->box.contains(x, y);
+    if (dragUnit != DragUnit::None || overviewDrag || (shownMessage && !shownMessage->byPointer) || isOnBox ||
+        showsCompletion() || isRenaming())
     {
         return;
     }
-    if (std::optional<size_t> offset = problemAt(x, y))
+    if (std::optional<size_t> offset = nameAt(x, y))
+    {
+        askAbout(*offset, true);
+    }
+    else if (offset = characterAt(x, y); offset && hasProblemAt(*offset))
     {
         showMessageAt(*offset, true);
     }
 }
 
-// One that the pointer brought up goes once it isn't on the problem any more,
-// nor on the box.
+// One that the pointer brought up goes once it isn't on the name or the problem
+// any more, nor on the box.
 void TextView::pointerMoved(float x, float y)
 {
+    std::optional<size_t> offset = characterAt(x, y);
+    if (askedAbout && askedAbout->byPointer &&
+        !(offset && *offset >= askedAbout->word.start && *offset < askedAbout->word.end))
+    {
+        cancelAbout();
+    }
     if (shownMessage && shownMessage->byPointer && !shownMessage->box.contains(x, y))
     {
-        std::optional<size_t> offset = problemAt(x, y);
-        bool isSame = offset && std::ranges::any_of(problems->all(), [&](const Problem& p) {
+        bool isSameProblem = offset && problems && std::ranges::any_of(problems->all(), [&](const Problem& p) {
             return p.touches(*offset) && p.touches(shownMessage->offset);
         });
-        if (!isSame)
+        bool isSameName = offset && !shownMessage->about.isEmpty() && *offset >= shownMessage->name.start &&
+                          *offset < shownMessage->name.end;
+        if (!isSameProblem && !isSameName)
         {
             hideMessage();
         }
@@ -164,9 +146,13 @@ Result<void> TextView::drawMessage(render::DrawList& list)
     {
         return {};
     }
-    if (shownMessage->problemsVersion != problems->version() || shownMessage->textVersion != state->buffer().version())
+    // It may not be so any more. (What's known about a name is, while the text
+    // is the same.)
+    bool hasAbout = !shownMessage->about.isEmpty();
+    if ((shownMessage->problemsVersion != problems->version() && !hasAbout) ||
+        shownMessage->textVersion != state->buffer().version())
     {
-        shownMessage.reset(); // it may not be so any more
+        shownMessage.reset();
         return {};
     }
     std::vector<const Problem*> about;
@@ -177,7 +163,7 @@ Result<void> TextView::drawMessage(render::DrawList& list)
             about.push_back(&problem);
         }
     }
-    if (about.empty())
+    if (about.empty() && !hasAbout)
     {
         shownMessage.reset();
         return {};
@@ -185,74 +171,26 @@ Result<void> TextView::drawMessage(render::DrawList& list)
     std::ranges::stable_sort(about, {}, &Problem::severity);
 
     float scale = displayScale();
-    LineMetrics m = messagePainter.metrics(boxFontSize * scale, boxLineSpacing);
     float padding = std::round(boxPadding * scale);
-    float mark = std::max(2.0f, std::round(3.0f * scale)); // the color at the left
-    float edge = std::max(1.0f, std::round(scale));
     float room = std::min(std::round(boxWidth * scale), textRight() - bounds().x - 2.0f * padding);
-    float textRoom = room - 3.0f * padding - mark;
-    if (textRoom < 4.0f * m.advance)
+    float textRoom = room - 3.0f * padding - boxMarkWidth();
+    if (textRoom < 4.0f * metrics().advance)
     {
         return {};
     }
-    std::vector<std::vector<std::string>> texts;
-    float width = 0;
-    size_t lines = 0;
+    std::vector<BoxPart> parts;
     for (const Problem* problem : about)
     {
-        texts.push_back(wrapped(problem->message, textRoom, mostLines,
-                                [&](std::string_view text) { return messagePainter.width(text, m); }));
-        for (const std::string& line : texts.back())
-        {
-            width = std::max(width, messagePainter.width(line, m));
-        }
-        lines += texts.back().size();
+        parts.push_back(boxPart(problem->message, textRoom, false));
+        parts.back().mark = colorOf(*problem);
     }
-    width = std::ceil(width) + 3.0f * padding + mark;
-    float height = static_cast<float>(lines) * m.lineHeight + static_cast<float>(about.size() + 1) * padding;
+    std::ranges::move(partsOf(shownMessage->about, textRoom), std::back_inserter(parts));
 
-    // Below the line, or above it if there's more room.
-    Metrics textMetrics = metrics();
-    size_t offset = std::max(about.front()->range.start, state->buffer().text().lineStart(
-                                                             state->buffer().text().lineOf(shownMessage->offset)));
-    double line = static_cast<double>(state->buffer().text().lineOf(offset));
-    float lineTop = bounds().y + static_cast<float>(line * textMetrics.lineHeight - scrollPixelsY(textMetrics));
-    float x = bounds().x + textOffset(textMetrics) +
-              static_cast<float>((static_cast<double>(state->buffer().columnOf(offset)) - state->scroll.column) *
-                                 textMetrics.advance);
-    x = std::round(std::clamp(x - padding, bounds().x + padding, std::max(bounds().x + padding, textRight() - padding - width)));
-    float bottom = bounds().y + bounds().height;
-    float y = lineTop + textMetrics.lineHeight + 2.0f * edge;
-    if (y + height > bottom && lineTop - bounds().y > bottom - y)
-    {
-        y = lineTop - height - 2.0f * edge;
-    }
-    y = std::round(y);
-    shownMessage->box = {x, y, width, height};
-
+    size_t offset = std::max(about.empty() ? shownMessage->name.start : about.front()->range.start,
+                             state->buffer().text().lineStart(state->buffer().text().lineOf(shownMessage->offset)));
+    shownMessage->box = boxPlace(boxSize(parts), offset, padding);
     uint16_t clip = list.addClip(bounds().x, bounds().y, bounds().width, bounds().height);
-    uint8_t radius = static_cast<uint8_t>(std::round(4.0f * scale));
-    list.addRect(x - edge, y - edge, width + 2.0f * edge, height + 2.0f * edge, theme.border,
-                 static_cast<uint8_t>(radius + edge), clip);
-    list.addRect(x, y, width, height, theme.popup, radius, clip);
-    y += padding;
-    for (size_t i = 0; i < about.size(); ++i)
-    {
-        float textHeight = static_cast<float>(texts[i].size()) * m.lineHeight;
-        list.addRect(x + padding, y, mark, textHeight, colorOf(*about[i]), 0, clip);
-        for (const std::string& text : texts[i])
-        {
-            if (Result<void> drawn = messagePainter.drawLine(list, text, m, 4, x + 2.0f * padding + mark,
-                                                             y + m.baseline, x, x + width, theme.text, clip);
-                !drawn)
-            {
-                return drawn;
-            }
-            y += m.lineHeight;
-        }
-        y += padding;
-    }
-    return {};
+    return drawBox(list, shownMessage->box, parts, clip);
 }
 
 } // namespace osmium::editor

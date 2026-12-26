@@ -20,6 +20,10 @@ bool TextView::handleEvent(const platform::Event& event)
     {
         return false;
     }
+    if (handleCompletionMouse(event) || handleRenameMouse(event))
+    {
+        return true;
+    }
     switch (event.type)
     {
     case EventType::TextInput:
@@ -28,6 +32,7 @@ bool TextView::handleEvent(const platform::Event& event)
         return handleMouseDown(event);
     case EventType::MouseMoved:
         pointerMoved(event.x, event.y);
+        isRenaming() ? removeLink() : updateLink(event);
         setOverviewHover(dragUnit == DragUnit::None ? overviewAt(event.x) : std::nullopt);
         if (overviewDrag)
         {
@@ -66,6 +71,10 @@ bool TextView::handleEvent(const platform::Event& event)
     {
         if (event.modifiers.ctrl && !event.modifiers.shift && !event.modifiers.alt && onZoom)
         {
+            if (isRenaming())
+            {
+                rename->cancel(); // as for every other command
+            }
             onZoom(event.wheelY);
             return true;
         }
@@ -77,6 +86,7 @@ bool TextView::handleEvent(const platform::Event& event)
             std::swap(x, y);
         }
         hideMessage();
+        cancelAbout();
         scrollByWheel(x, y);
         return true;
     }
@@ -87,6 +97,14 @@ bool TextView::handleEvent(const platform::Event& event)
 
 platform::PointerShape TextView::pointerShape(float x, float y) const
 {
+    if (link && link->leadsSomewhere)
+    {
+        return platform::PointerShape::Hand;
+    }
+    if (completionBox.contains(x, y) || documentationBox.contains(x, y) || (isRenaming() && renameBox.contains(x, y)))
+    {
+        return platform::PointerShape::Arrow;
+    }
     return isOverText(x, y) || dragUnit != DragUnit::None ? platform::PointerShape::Text
                                                           : platform::PointerShape::Arrow;
 }
@@ -94,6 +112,15 @@ platform::PointerShape TextView::pointerShape(float x, float y) const
 void TextView::pointerLeft()
 {
     setOverviewHover(std::nullopt);
+    if (renameButtons.pointerLeft())
+    {
+        requestRedraw();
+    }
+    removeLink();
+    if (askedAbout && askedAbout->byPointer)
+    {
+        cancelAbout();
+    }
     if (shownMessage && shownMessage->byPointer)
     {
         hideMessage();
@@ -102,6 +129,10 @@ void TextView::pointerLeft()
 
 void TextView::focusGained()
 {
+    if (completion)
+    {
+        completion->close(); // it was left open
+    }
     if (onFocused)
     {
         onFocused();
@@ -111,6 +142,11 @@ void TextView::focusGained()
 void TextView::changed()
 {
     hideMessage();
+    cancelAbout();
+    if (completion)
+    {
+        completion->update();
+    }
     revealCaret();
     if (onChanged)
     {
@@ -153,6 +189,22 @@ const TextView::Action TextView::actions[] = {
     // The view alone; the caret stays where it is.
     {"scroll.up", [](TextView& v) { v.scrollByLines(-1); }, false},
     {"scroll.down", [](TextView& v) { v.scrollByLines(1); }, false},
+
+    {"code.documentation", [](TextView& v) { v.askAbout(v.state->primaryCursor().head, false); }, false},
+    {"code.rename",
+     [](TextView& v) {
+         v.hideMessage();
+         v.cancelAbout();
+         v.completion ? v.completion->close() : void();
+         v.onRename ? v.onRename() : void();
+     },
+     false},
+    {"code.suggestions",
+     [](TextView& v) {
+         v.hideMessage();
+         v.completion && !v.refusesEdit() ? v.completion->request() : void();
+     },
+     false},
 };
 
 bool TextView::runCommand(std::string_view name)
@@ -162,9 +214,18 @@ bool TextView::runCommand(std::string_view name)
     {
         return false;
     }
+    if (runCompletionCommand(name) || runRenameCommand(name))
+    {
+        return true;
+    }
     if (name == "cursor.single")
     {
         hideMessage(); // Escape, that is
+        cancelAbout();
+    }
+    if (name.starts_with("edit.") && name != "edit.copy" && refusesEdit())
+    {
+        return true;
     }
     if (action == std::end(actions))
     {
@@ -189,7 +250,21 @@ bool TextView::handleText(const std::string& text)
     {
         return false;
     }
+    if (isRenaming())
+    {
+        rename->name().type(text);
+        nameEdited();
+        return true;
+    }
+    if (refusesEdit())
+    {
+        return true;
+    }
     typeText(*state, *highlighter, text, style.closePairs);
+    if (completion)
+    {
+        completion->typed();
+    }
     changed();
     return true;
 }
@@ -225,6 +300,19 @@ bool TextView::handleMouseDown(const platform::Event& event)
     }
     dragButton = event.button;
     size_t offset = offsetAt(event.x, event.y);
+    bool isLink = event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.shift;
+    if (std::optional<size_t> clicked = isLink ? nameAt(event.x, event.y) : std::nullopt)
+    {
+        state->jump = Jump::IfFar;
+        state->setCursor(*clicked, false);
+        removeLink();
+        changed();
+        if (onGoToDefinition)
+        {
+            onGoToDefinition();
+        }
+        return true;
+    }
     if (event.modifiers.alt)
     {
         state->addCursor(offset);
@@ -240,6 +328,7 @@ bool TextView::handleMouseDown(const platform::Event& event)
     }
     else
     {
+        state->jump = event.modifiers.shift ? Jump::No : Jump::IfFar;
         state->setCursor(offset, event.modifiers.shift);
         dragUnit = DragUnit::Character;
     }

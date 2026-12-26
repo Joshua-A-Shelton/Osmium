@@ -289,6 +289,19 @@ bool Tree::dispatch(const platform::Event& event)
     }
 }
 
+void Tree::modifiersChanged(const platform::Modifiers& modifiers)
+{
+    if (captured || shownDrag() || !Rect{0, 0, width, height}.contains(pointerX, pointerY))
+    {
+        return;
+    }
+    platform::Event event{platform::EventType::MouseMoved};
+    event.x = pointerX;
+    event.y = pointerY;
+    event.modifiers = modifiers;
+    dispatch(event);
+}
+
 void Tree::pointerRested()
 {
     updateLayout();

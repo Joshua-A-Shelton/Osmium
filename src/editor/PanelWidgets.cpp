@@ -14,6 +14,8 @@ std::string_view panelTitle(PanelKind panel)
         return "Search";
     case PanelKind::Problems:
         return "Problems";
+    case PanelKind::References:
+        return "References";
     }
     return {};
 }

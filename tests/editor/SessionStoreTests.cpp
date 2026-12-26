@@ -101,6 +101,26 @@ TEST_CASE("session: panes, tabs, windows and cursors come back")
     CHECK(f.buffer().modified());
 }
 
+TEST_CASE("session: read-only files stay that")
+{
+    SavedSession saved;
+    {
+        Fixture f;
+        f.load("a");
+        f.session.open(f.file("b"), {}, FileSession::OpenAs::ReadOnly);
+        f.runAll();
+        saved = reread(f.workspace.saved());
+    }
+    Fixture f;
+    f.workspace.restore(saved, {}, [] {});
+    f.runAll();
+    REQUIRE(f.session.files().size() == 2);
+    for (const auto& file : f.session.files())
+    {
+        CHECK(file->buffer.isReadOnly() == (file->buffer.path().filename() == "b"));
+    }
+}
+
 TEST_CASE("session: a hidden panel is shown again where it was")
 {
     SavedSession saved;

@@ -45,6 +45,9 @@ public:
         std::function<void()> ready;
         std::function<void(PublishedDiagnostics)> diagnostics;
         std::function<void(Severity, std::string)> message; // to show to the user
+        // Work that takes a while, which the server has this name for, has
+        // begun or is over. May be null.
+        std::function<void(const std::string& work, bool isOver)> progress = {};
         // It has ended: by itself, for this reason, or because of stop(), and
         // then it's empty. The client can be destroyed from here.
         std::function<void(std::string reason)> ended;
@@ -73,6 +76,15 @@ public:
     void saved(const std::filesystem::path& file);
     void closed(const std::filesystem::path& file);
 
+    // --- Questions about a place in a file; the same ---
+    using Answer = std::function<void(Result<Json>)>;
+    // Such as "textDocument/hover". `more` is added to the parameters. The
+    // answer isn't called if the server ends before it has one. Returns a
+    // number for cancel().
+    int64_t ask(std::string_view method, const std::filesystem::path& file, Position position, Json::Object more,
+                Answer answer);
+    void cancel(int64_t question); // its answer isn't called; it may have been already
+
     // Asks it to end, in the way the protocol has it. Host::ended follows.
     void stop();
     bool waitForEnd(std::chrono::milliseconds longest)
@@ -88,7 +100,6 @@ private:
         Stopping,
         Ended,
     };
-    using Answer = std::function<void(Result<Json>)>;
 
     // What the process's thread makes of the server's output.
     struct Message // anything that isn't one of these

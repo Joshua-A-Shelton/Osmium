@@ -15,6 +15,7 @@ constexpr std::pair<PanelKind, std::string_view> panelNames[] = {
     {PanelKind::Files, "files"},
     {PanelKind::Search, "search"},
     {PanelKind::Problems, "problems"},
+    {PanelKind::References, "references"},
 };
 
 std::string_view nameOf(PanelKind panel)
@@ -87,12 +88,17 @@ Json toJson(const SavedTab& tab)
     {
         return Json(Json::Object{{"panel", Json(nameOf(*tab.panel))}});
     }
-    return Json(Json::Object{
+    Json::Object json = {
         {"file", Json(pathText(tab.file))},
         {"caret", toJson(tab.caret)},
         {"anchor", toJson(tab.anchor)},
         {"scroll", Json(Json::Array{Json(tab.scroll.line), Json(tab.scroll.column)})},
-    });
+    };
+    if (tab.readOnly)
+    {
+        json.push_back({"readOnly", Json(true)});
+    }
+    return Json(std::move(json));
 }
 
 // --- Reading ------------------------------------------------------------------------
@@ -162,6 +168,7 @@ SavedTab readTab(const Json& json)
     {
         tab.file = pathFromText(*file->string());
     }
+    tab.readOnly = flag(json.find("readOnly"));
     tab.caret = readPlace(json.find("caret"));
     tab.anchor = readPlace(json.find("anchor"));
     auto [line, column] = pair(json.find("scroll"));

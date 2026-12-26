@@ -112,6 +112,14 @@ constexpr Setting settingList[] = {
          return v.boolean() != nullptr;
      },
      true},
+    {"languages.renameInComments", "false",
+     "Whether a rename starts with comments and strings included. Alt+C\n"
+     "switches it for one rename.",
+     "true or false",
+     [](const Json& v, Settings& s) {
+         s.renameInComments = v.boolean() ? *v.boolean() : s.renameInComments;
+         return v.boolean() != nullptr;
+     }},
     {"cpp.buildFolder", "\"\"",
      "The folder with the compile_commands.json that clangd goes by, seen from\n"
      "the project's. If it's empty, the one that was written last is used.",

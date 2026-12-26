@@ -172,6 +172,18 @@ std::unique_ptr<ui::Widget> AppWindow::makeWidgets()
     body = &column->add(std::make_unique<ui::Box>(ui::Direction::Column));
     panes = &body->add(
         std::make_unique<editor::PaneArea>(shared.painter, shared.textPainter, theme, shared.workspace, shared.panels, shared.finding,
+                                           editor::PaneArea::Code{
+                                               .servers = shared.servers,
+                                               .goToDefinition = shared.goToDefinition,
+                                               .rename = shared.rename,
+                                               .keysOf =
+                                                   [this](std::string_view command) {
+                                                       constexpr std::string_view contexts[] = {editor::editorContext};
+                                                       return ui::keysText(
+                                                           shared.userFiles.keymap().keysFor(command, contexts));
+                                                   },
+                                               .startRename = shared.startRename,
+                                           },
                                            ownNumber, std::string(openHint)));
     auto startScreen = std::make_unique<editor::StartScreen>(shared.painter, theme);
     start = startScreen.get();
@@ -225,7 +237,8 @@ void AppWindow::refresh()
                                 view->file.problems.version()});
         }
     }
-    if (versions != shownVersions)
+    bool isRenameOther = std::exchange(shownRename, shared.rename.changeCount()) != shared.rename.changeCount();
+    if (versions != shownVersions || isRenameOther)
     {
         shownVersions = std::move(versions);
         tree.requestRedraw();
@@ -278,6 +291,7 @@ void AppWindow::refresh()
     {
         detail += std::format("{} cursors   ", view->state.cursors().size());
     }
+    detail += buffer.isReadOnly() ? "read-only      " : "";
     detail += std::format("Ln {}, Col {}      {}      {}      {}", buffer.text().lineOf(caret.head) + 1, buffer.columnOf(caret.head) + 1,
                           editor::indentationName(buffer.indentation()), buffer.lineEnding() == editor::LineEnding::Crlf ? "CRLF" : "LF",
                           buffer::encodingName(buffer.encoding()));
@@ -701,6 +715,7 @@ void AppWindow::handleEvent(const platform::Event& event)
         closeMenu();
         cancelSequence();
         ignoreText = false;
+        followCtrl({});
         shared.workspace.finishSwitch(); // Ctrl's release will go to another window
         restartBlink();                  // a steady caret while away: no blinking, no wake-ups
         break;
@@ -710,10 +725,16 @@ void AppWindow::handleEvent(const platform::Event& event)
         shared.workspace.focusWindow(ownNumber);
         // No shortcuts during a drag: they could close what's dragged.
         tree.isDragging() ? void(tree.dispatch(event)) : handleKeyDown(event);
+        followCtrl(event.modifiers);
         break;
     case EventType::MouseDown:
         shared.workspace.focusWindow(ownNumber);
         cancelSequence();
+        // A click elsewhere ends typing a new name; the text knows by itself.
+        if (const editor::TextView* text = panes->focusedText(); !text || !text->bounds().contains(event.x, event.y))
+        {
+            shared.rename.cancel();
+        }
         [[fallthrough]];
     case EventType::MouseUp:
     case EventType::MouseMoved:
@@ -723,6 +744,7 @@ void AppWindow::handleEvent(const platform::Event& event)
     case EventType::KeyUp:
         ignoreText = false;
         tree.dispatch(event);
+        followCtrl(event.modifiers);
         if (!event.modifiers.ctrl)
         {
             shared.workspace.finishSwitch(); // Ctrl+Tab is over once Ctrl is released
@@ -750,6 +772,16 @@ void AppWindow::handleEvent(const platform::Event& event)
     if (tree.needsRedraw() && isUserInput(event.type))
     {
         drawOnUntil = Clock::now() + drawOnAfterInput;
+    }
+}
+
+// Names are links while it's held.
+void AppWindow::followCtrl(const platform::Modifiers& modifiers)
+{
+    if (std::exchange(ctrlHeld, modifiers.ctrl) != modifiers.ctrl && !closed)
+    {
+        tree.modifiersChanged(modifiers);
+        platform::setPointerShape(tree.pointerShape());
     }
 }
 

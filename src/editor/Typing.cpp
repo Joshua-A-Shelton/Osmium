@@ -517,18 +517,18 @@ void typeText(TextState& state, Highlighter& highlighter, std::string_view text,
     Reader reader(state, highlighter);
     const LanguagePair* opened = text.size() == 1 && closePairs ? reader.openedBy(text[0]) : nullptr;
     const LanguagePair* closed = text.size() == 1 ? reader.closedBy(text[0]) : nullptr;
-    if (!opened && !closed)
-    {
-        state.type(text);
-        return;
-    }
     auto isOver = [&](const Cursor& cursor) {
-        return closePairs && !cursor.hasSelection() && reader.at(cursor.head) == text[0] &&
+        return closePairs && text.size() == 1 && !cursor.hasSelection() && reader.at(cursor.head) == text[0] &&
                state.isAddedCloser(cursor.head) && reader.kindAt(cursor.head) != TextKind::Escape; // as in \"
     };
     if (std::ranges::all_of(state.cursors(), isOver))
     {
         state.stepOverClosers();
+        return;
+    }
+    if (!opened && !closed)
+    {
+        state.type(text);
         return;
     }
     if (opened && std::ranges::any_of(state.cursors(), &Cursor::hasSelection))

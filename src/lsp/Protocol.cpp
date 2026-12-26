@@ -209,6 +209,182 @@ std::optional<PublishedDiagnostics> readDiagnostics(const Json& parameters)
     return published;
 }
 
+std::vector<Location> readLocations(const Json& result)
+{
+    std::vector<Location> locations;
+    auto add = [&](const Json& item) {
+        // A Location or a LocationLink.
+        const Json* uri = item.find("uri") ? item.find("uri") : item.find("targetUri");
+        const Json* range = item.find("range") ? item.find("range") : item.find("targetSelectionRange");
+        std::filesystem::path file = pathOf(readText(uri));
+        std::optional<Range> where = readRange(range);
+        if (Location location = {file, where.value_or(Range())};
+            !file.empty() && where && !std::ranges::contains(locations, location))
+        {
+            locations.push_back(std::move(location));
+        }
+    };
+    if (result.array())
+    {
+        std::ranges::for_each(*result.array(), add);
+    }
+    else if (result.object())
+    {
+        add(result);
+    }
+    return locations;
+}
+
+std::optional<Hover> readHover(const Json& result)
+{
+    const Json* contents = result.object() ? result.find("contents") : nullptr;
+    if (!contents)
+    {
+        return std::nullopt;
+    }
+    Hover hover;
+    hover.range = readRange(result.find("range"));
+    // One text, or in the protocol's older form several; code may be given
+    // with its language.
+    auto add = [&](const Json& part) {
+        const Json* language = part.object() ? part.find("language") : nullptr;
+        std::string text = part.object() ? readText(part.find("value")) : readText(&part);
+        if (language)
+        {
+            text = std::format("```{}\n{}\n```", readText(language), text);
+        }
+        hover.text += hover.text.empty() || text.empty() ? "" : "\n\n";
+        hover.text += text;
+    };
+    contents->array() ? void(std::ranges::for_each(*contents->array(), add)) : add(*contents);
+    return hover.text.empty() ? std::nullopt : std::optional(std::move(hover));
+}
+
+namespace {
+
+std::optional<TextEdit> readEdit(const Json* value)
+{
+    if (!value || !value->object())
+    {
+        return std::nullopt;
+    }
+    // An InsertReplaceEdit has two ranges; the smaller one is as for the others.
+    const Json* range = value->find("range") ? value->find("range") : value->find("insert");
+    std::optional<Range> where = readRange(range);
+    return where ? std::optional(TextEdit{*where, readText(value->find("newText"))}) : std::nullopt;
+}
+
+} // namespace
+
+std::vector<FileEdits> readWorkspaceEdit(const Json& result)
+{
+    std::vector<FileEdits> files;
+    auto add = [&](std::string_view uri, const Json* edits) {
+        std::filesystem::path path = pathOf(uri);
+        if (path.empty() || !edits || !edits->array())
+        {
+            return;
+        }
+        auto file = std::ranges::find(files, path, &FileEdits::file);
+        if (file == files.end())
+        {
+            files.push_back({std::move(path), {}});
+            file = files.end() - 1;
+        }
+        for (const Json& each : *edits->array())
+        {
+            if (std::optional<TextEdit> edit = readEdit(&each))
+            {
+                file->edits.push_back(std::move(*edit));
+            }
+        }
+    };
+    // In one of two forms. The newer one comes first, if there are both.
+    if (const Json* changes = result.object() ? result.find("documentChanges") : nullptr; changes && changes->array())
+    {
+        for (const Json& change : *changes->array())
+        {
+            const Json* document = change.find("textDocument");
+            add(readText(document ? document->find("uri") : nullptr), change.find("edits"));
+        }
+    }
+    else if (changes = result.object() ? result.find("changes") : nullptr; changes && changes->object())
+    {
+        for (const auto& [uri, edits] : *changes->object())
+        {
+            add(uri, &edits);
+        }
+    }
+    for (FileEdits& file : files)
+    {
+        std::ranges::sort(file.edits, {}, [](const TextEdit& edit) { return edit.range.start; });
+    }
+    return files;
+}
+
+Completions readCompletions(const Json& result)
+{
+    Completions completions;
+    const Json* list = result.object() ? result.find("items") : &result;
+    if (const Json* isIncomplete = result.object() ? result.find("isIncomplete") : nullptr)
+    {
+        completions.isWhole = !(isIncomplete->boolean() && *isIncomplete->boolean());
+    }
+    if (!list || !list->array())
+    {
+        return completions;
+    }
+    struct Sorted
+    {
+        std::string by;
+        CompletionItem item;
+    };
+    std::vector<Sorted> items;
+    constexpr size_t snippet = 2; // the protocol's number for it
+    for (const Json& from : *list->array())
+    {
+        CompletionItem item;
+        item.label = readText(from.find("label"));
+        if (item.label.empty())
+        {
+            continue;
+        }
+        auto otherwise = [&](std::string_view name) {
+            std::string text = readText(from.find(name));
+            return text.empty() ? item.label : text;
+        };
+        item.filter = otherwise("filterText");
+        item.type = readText(from.find("detail"));
+        const Json* documentation = from.find("documentation");
+        item.documentation = readText(documentation && documentation->object() ? documentation->find("value") : documentation);
+        item.kind = static_cast<int>(std::min<size_t>(readCount(from.find("kind")), 1000));
+        item.text = otherwise("insertText");
+        item.isSnippet = readCount(from.find("insertTextFormat")) == snippet;
+        if (std::optional<TextEdit> edit = readEdit(from.find("textEdit")))
+        {
+            item.text = std::move(edit->text);
+            item.range = edit->range;
+        }
+        if (const Json* others = from.find("additionalTextEdits"); others && others->array())
+        {
+            for (const Json& other : *others->array())
+            {
+                if (std::optional<TextEdit> edit = readEdit(&other))
+                {
+                    item.others.push_back(std::move(*edit));
+                }
+            }
+        }
+        items.push_back({otherwise("sortText"), std::move(item)});
+    }
+    std::ranges::stable_sort(items, {}, &Sorted::by);
+    for (Sorted& sorted : items)
+    {
+        completions.items.push_back(std::move(sorted.item));
+    }
+    return completions;
+}
+
 ServerCapabilities readCapabilities(const Json& initializeResult)
 {
     ServerCapabilities capabilities;
@@ -224,6 +400,26 @@ ServerCapabilities readCapabilities(const Json& initializeResult)
     const Json* sync = given->find("textDocumentSync");
     const Json* change = sync && sync->object() ? sync->find("change") : sync;
     capabilities.takesChanges = readCount(change) == 2;
+    // Each is a boolean, or an object with more about it.
+    auto has = [&](std::string_view name) {
+        const Json* provider = given->find(name);
+        return provider && (provider->object() || (provider->boolean() && *provider->boolean()));
+    };
+    capabilities.findsDefinitions = has("definitionProvider");
+    capabilities.findsDeclarations = has("declarationProvider");
+    capabilities.findsReferences = has("referencesProvider");
+    capabilities.findsImplementations = has("implementationProvider");
+    capabilities.renames = has("renameProvider");
+    capabilities.hovers = has("hoverProvider");
+    capabilities.completes = has("completionProvider");
+    const Json* starters = capabilities.completes ? given->find("completionProvider")->find("triggerCharacters") : nullptr;
+    if (starters && starters->array())
+    {
+        for (const Json& starter : *starters->array())
+        {
+            capabilities.completionStarters += readText(&starter);
+        }
+    }
     return capabilities;
 }
 
@@ -238,6 +434,15 @@ Json initializeParameters(const std::filesystem::path& root)
     Json textDocument = object({
         {"synchronization", object({{"didSave", Json(true)}})},
         {"publishDiagnostics", object({{"versionSupport", Json(true)}})},
+        {"definition", object({{"linkSupport", Json(true)}})},
+        {"declaration", object({{"linkSupport", Json(true)}})},
+        {"implementation", object({{"linkSupport", Json(true)}})},
+        {"references", object({})},
+        {"rename", object({})},
+        {"hover", object({{"contentFormat", Json(Array{Json("markdown"), Json("plaintext")})}})},
+        {"completion",
+         object({{"completionItem", object({{"snippetSupport", Json(true)},
+                                            {"documentationFormat", Json(Array{Json("plaintext")})}})}})},
     });
     return object({
         {"processId", Json()},
@@ -249,17 +454,20 @@ Json initializeParameters(const std::filesystem::path& root)
              {"general", object({{"positionEncodings", Json(Array{Json("utf-8"), Json("utf-16")})}})},
              {"textDocument", textDocument},
              {"workspace", object({{"workspaceFolders", Json(true)}})},
+             {"window", object({{"workDoneProgress", Json(true)}})},
          })},
     });
 }
 
+Json toJson(Position position)
+{
+    return object({{"line", Json(static_cast<double>(position.line))},
+                   {"character", Json(static_cast<double>(position.character))}});
+}
+
 Json toJson(const Range& range)
 {
-    auto position = [](Position p) {
-        return object({{"line", Json(static_cast<double>(p.line))},
-                       {"character", Json(static_cast<double>(p.character))}});
-    };
-    return object({{"start", position(range.start)}, {"end", position(range.end)}});
+    return object({{"start", toJson(range.start)}, {"end", toJson(range.end)}});
 }
 
 std::string validText(std::string text)

@@ -6,6 +6,8 @@
 
 #include "TextHelpers.h"
 
+#include "editor/TextRanges.h"
+
 #include <algorithm>
 #include <chrono>
 #include <random>
@@ -457,4 +459,56 @@ TEST_CASE("buffer: another tab width")
     state.setCursor(0, false);
     state.insertTab();
     CHECK(textOf(buffer).starts_with("  \t"));
+}
+
+TEST_CASE("buffer: trying something out")
+{
+    Buffer buffer(Document{.path = {}, .text = osmium::buffer::Rope("one two one"), .stamp = {}, .realPath = {}});
+    TextState state(buffer);
+    TextState other(buffer);
+    TextRanges ranges(buffer);
+    state.setCursor(11, false);
+    state.type("!");
+    buffer.markSaved(buffer.snapshotForSave("a"));
+    uint64_t version = buffer.version();
+    other.setCursor(9, false);
+    ranges.set({{4, 7}});
+    buffer.tryOut(state, {{0, 3, "three"}, {8, 11, "three"}});
+    CHECK(buffer.text().text() == "three two three!");
+    CHECK(buffer.isTrying());
+    CHECK(buffer.version() != version);
+    CHECK_FALSE(buffer.modified());
+    CHECK(ranges.all()[0] == TextRange{6, 9});
+    buffer.tryOut(state, {{0, 5, ""}, {10, 15, ""}});
+    CHECK(buffer.text().text() == " two !");
+    buffer.endTrying();
+    buffer.endTrying(); // does no harm
+    CHECK(buffer.text().text() == "one two one!");
+    CHECK(buffer.version() == version);
+    CHECK(state.primaryCursor().head == 12);
+    CHECK(other.primaryCursor().head == 9);
+    CHECK(ranges.all()[0] == TextRange{4, 7});
+
+    // An edit ends it, also undo.
+    buffer.tryOut(state, {{0, 3, "x"}});
+    state.undo();
+    CHECK(buffer.text().text() == "one two one");
+    buffer.tryOut(state, {{0, 3, "x"}});
+    state.setCursor(0, false);
+    state.type("y");
+    CHECK(buffer.text().text() == "yone two one");
+}
+
+TEST_CASE("text ranges: after an edit")
+{
+    TextRange range = {5, 8};
+    CHECK(rangeAfter(range, 1, 2, 3) == TextRange{6, 9});
+    CHECK(rangeAfter(range, 5, 0, 2) == TextRange{7, 10});
+    CHECK(rangeAfter(range, 8, 0, 2) == range);
+    CHECK(rangeAfter(range, 6, 1, 3) == TextRange{5, 10});
+    CHECK(rangeAfter(range, 5, 3, 4) == TextRange{5, 9});
+    CHECK(rangeAfter(range, 5, 3, 0) == TextRange{5, 5});
+    CHECK(rangeAfter(range, 4, 5, 9) == TextRange{4, 4});
+    CHECK(rangeAfter(range, 3, 4, 1) == TextRange{4, 5});
+    CHECK(rangeAfter(range, 7, 4, 1) == TextRange{5, 7});
 }

@@ -12,17 +12,6 @@ namespace {
 
 constexpr float padding = 1.0f; // columns, on both sides
 
-// Pasted text on one line: line breaks and tabs become spaces.
-std::string onOneLine(std::string text)
-{
-    while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
-    {
-        text.pop_back(); // copying a whole line takes its break along
-    }
-    std::ranges::replace_if(text, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; }, ' ');
-    return text;
-}
-
 } // namespace
 
 TextField::TextField(TextPainter& textPainter, const Theme& colors, std::string hintText, TextFieldStyle fieldStyle,

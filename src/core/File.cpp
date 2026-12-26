@@ -397,6 +397,11 @@ Result<void> writeFile(const std::filesystem::path& path, std::span<const std::s
     return writeInPlace(target, pieces);
 }
 
+bool mayWrite(const std::filesystem::path& path)
+{
+    return isWritable(path); // which follows a link
+}
+
 // --- Creating, renaming, deleting -----------------------------------------------
 
 namespace {

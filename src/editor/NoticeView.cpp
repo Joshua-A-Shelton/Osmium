@@ -105,7 +105,7 @@ void NoticeView::layout()
             float buttonWidth = TextButtons::widthOf(button->label, painter, m);
             right -= buttonWidth;
             buttons.push_back({{right, box.y + box.height - padding - m.lineHeight, buttonWidth, m.lineHeight},
-                               button->label, button->command, notice->number});
+                               button->label, button->command, notice->number, button->run});
             right -= padding;
         }
     }
@@ -132,7 +132,11 @@ bool NoticeView::handleEvent(const platform::Event& event)
         {
             Button used = buttons[*button]; // it's gone once the notice is closed
             host.close(used.notice);
-            if (!used.command.empty())
+            if (used.run)
+            {
+                used.run();
+            }
+            else if (!used.command.empty())
             {
                 host.run(used.command);
             }
@@ -195,7 +199,7 @@ Result<void> NoticeView::draw(render::DrawList& list)
     {
         const Button& button = buttons[i];
         const ui::Rect& r = button.rect;
-        bool isClose = button.command.empty();
+        bool isClose = button.label.empty();
         if (!isClose || hovered == i)
         {
             list.addRect(r.x, r.y, r.width, r.height, hovered == i ? theme.selection : theme.hover,

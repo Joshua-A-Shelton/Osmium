@@ -8,3 +8,4 @@ CMakeUserPresets.json
 # IDE folders
 /.idea/
 /.vscode/
+.cache/

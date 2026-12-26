@@ -108,6 +108,35 @@ std::string listedPath(const std::filesystem::path& path, const std::filesystem:
     return {text.begin(), text.end()};
 }
 
+bool isListedBefore(std::string_view a, std::string_view b)
+{
+    while (true)
+    {
+        size_t endOfA = a.find('/');
+        size_t endOfB = b.find('/');
+        bool isFolderA = endOfA != std::string_view::npos;
+        bool isFolderB = endOfB != std::string_view::npos;
+        std::string_view nameA = a.substr(0, endOfA);
+        std::string_view nameB = b.substr(0, endOfB);
+        if (isFolderA != isFolderB)
+        {
+            return isFolderA;
+        }
+        if (nameA != nameB)
+        {
+            std::string keyA = lowerCase(std::string(nameA));
+            std::string keyB = lowerCase(std::string(nameB));
+            return keyA != keyB ? keyA < keyB : nameA < nameB;
+        }
+        if (!isFolderA)
+        {
+            return false;
+        }
+        a.remove_prefix(endOfA + 1);
+        b.remove_prefix(endOfB + 1);
+    }
+}
+
 std::vector<FoundFile> findFiles(const FileList& files, const std::filesystem::path& folder,
                                  std::span<const std::string> recent, std::string_view query, size_t most)
 {

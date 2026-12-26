@@ -448,6 +448,22 @@ void TextState::editEach(Buffer::EditKind kind, const std::function<CursorEdit(c
     target.apply(*this, std::move(edits), kind);
 }
 
+void TextState::editWithOthers(std::span<const Replacement> others, const std::function<CursorEdit(const Cursor&)>& edit)
+{
+    std::vector<TextRange> ranges;
+    for (const Replacement& other : others)
+    {
+        ranges.push_back({other.start, other.end});
+    }
+    replaceAll(ranges, [&](size_t index) { return target.normalizeLineBreaks(others[index].text); });
+    uint64_t before = target.version();
+    editEach(Buffer::EditKind::Other, edit);
+    if (!others.empty() && target.version() != before)
+    {
+        target.finishPaste(*this, true);
+    }
+}
+
 void TextState::newline()
 {
     target.endGroup(*this);

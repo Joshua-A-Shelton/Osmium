@@ -146,6 +146,8 @@ public:
     // whole line, with its line break. For double and triple clicks.
     TextRange wordRangeAt(size_t offset) const;
     TextRange lineRangeAt(size_t offset) const;
+    // The name (letters, digits and _) that's there or ends there. Empty if there's none.
+    TextRange nameRangeAt(size_t offset) const;
     // Where Ctrl+Left and Ctrl+Right go.
     size_t wordLeft(size_t offset) const;
     size_t wordRight(size_t offset) const;
@@ -173,7 +175,7 @@ public:
     // written.
     bool hasEdits() const
     {
-        return state != savedState || fileEncoding != savedEncoding;
+        return (trial ? trial->state : state) != savedState || fileEncoding != savedEncoding;
     }
     // What the file is written in. Changing it isn't part of the undo history.
     buffer::Encoding encoding() const
@@ -197,6 +199,27 @@ public:
     // The same for text that hasn't been saved: an edit, but nobody's cursor
     // made it.
     void edit(std::vector<Replacement> changes);
+
+    // --- Trying something out ---
+    // Edits that aren't part of the undo history, nor to be saved: they're there
+    // only until endTrying(), or until the text is really edited, by anybody.
+    // The cursors of `by` stay at their offsets.
+    void tryOut(TextState& by, std::vector<Replacement> replacements);
+    // The text and all cursors are what they were before.
+    void endTrying();
+    const buffer::Rope& textToKeep() const // without it
+    {
+        return trial ? trial->text : rope;
+    }
+    uint64_t versionToKeep() const
+    {
+        return trial ? trial->state : version();
+    }
+    bool isTrying() const
+    {
+        return trial.has_value();
+    }
+
     // The watcher must be taken off before this goes.
     void watch(TextWatcher& watcher)
     {
@@ -205,6 +228,15 @@ public:
     void unwatch(TextWatcher& watcher)
     {
         std::erase(watchers, &watcher);
+    }
+    // Views and the like don't edit it then. (What the disk has is still taken over.)
+    bool isReadOnly() const
+    {
+        return readOnly;
+    }
+    void setReadOnly(bool on)
+    {
+        readOnly = on;
     }
     // Names the current text: changes with every edit, and undo brings the
     // old one back.
@@ -294,7 +326,8 @@ private:
     void replaceAll(TextState& by, std::span<const TextRange> ranges,
                     const std::function<std::string(size_t index)>& textFor);
     // Makes replacements (ascending) that aren't any cursor's.
-    std::vector<Change> replaceEach(std::vector<Replacement> replacements);
+    // `by` as in replace().
+    std::vector<Change> replaceEach(std::vector<Replacement> replacements, const TextState* by = nullptr);
     // Adds an edit that was made to the history, as a group of its own. Its
     // states, kind and time are filled in here.
     void addGroup(Group group);
@@ -339,6 +372,15 @@ private:
     std::vector<TextState*> textStates; // every one on this buffer
     std::vector<TextWatcher*> watchers;
 
+    struct Trial
+    {
+        std::vector<Change> changes;
+        buffer::Rope text; // before it
+        uint64_t state = 0; // the same
+        std::vector<std::pair<TextState*, CursorState>> cursors;
+    };
+    std::optional<Trial> trial;
+
     std::vector<Group> history;
     size_t historyPosition = 0; // groups [0, historyPosition) are applied
     // Whose typing may still join the last group; null for no one's.
@@ -347,6 +389,7 @@ private:
     uint64_t nextState = 1;
     uint64_t savedState = 0;
     bool diskMatches = true;
+    bool readOnly = false;
 };
 
 } // namespace osmium::editor

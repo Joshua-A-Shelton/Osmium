@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -17,12 +18,13 @@ struct Notice
     std::string about; // takes the place of an earlier one about the same thing
     std::string text;
     bool isError = false;
-    // Something can be done about it: a button for each command. It then
-    // stays until it's closed.
+    // Something can be done about it: a button for each command, or for
+    // something else to do. It then stays until it's closed.
     struct Button
     {
         std::string label;
         std::string command;
+        std::function<void()> run = {}; // instead of a command
     };
     std::vector<Button> buttons = {};
     bool stays = false; // even without a button

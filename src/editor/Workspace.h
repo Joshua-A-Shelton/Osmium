@@ -264,7 +264,7 @@ private:
     std::vector<std::unique_ptr<DocumentArea>> windowList;
     uint64_t toldActive = 0; // the active tab, as the host knows it
     uint64_t lastFileTab = 0; // the active one, unless that's a panel
-    PanelPlace placeBesidePanels() const;
+    PanelPlace placeBesidePanels(PanelKind panel) const;
     std::map<PanelKind, PanelPlace> panelPlaces; // of the hidden ones that have been shown
 };
 

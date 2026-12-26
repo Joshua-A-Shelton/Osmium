@@ -56,6 +56,9 @@ FileList listFiles(const std::filesystem::path& folder, const std::filesystem::p
 // `folder` may be empty.
 std::string listedPath(const std::filesystem::path& path, const std::filesystem::path& folder);
 
+// Whether the file tree has the first of two listed paths before the other.
+bool isListedBefore(std::string_view a, std::string_view b);
+
 struct FoundFile
 {
     std::string path;              // as listed

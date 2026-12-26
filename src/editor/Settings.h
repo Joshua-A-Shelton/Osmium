@@ -24,6 +24,7 @@ struct Settings
     bool closePairs = true;   // adds the closing bracket or quote
     bool minimap = true;      // beside files' text
     bool languageServers = true; // whether any are started
+    bool renameInComments = false; // and strings; how each rename starts
     std::string buildFolder; // with compile_commands.json, in the project; empty for the latest
     bool caretBlink = true;
     bool ownTitleBar = true; // drawn by Osmium, not by the system

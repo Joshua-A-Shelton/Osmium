@@ -25,17 +25,19 @@ class PaneArea::PaneView : public ui::Box
 {
 public:
     PaneView(uint64_t paneNumber, TextPainter& painter, TextPainter& textPainter, const Theme& theme, const TextViewStyle& style,
-             FindSettings& findSettings, Finder::Host finderHost, BracketMatcher::Host bracketHost)
+             FindSettings& findSettings, Finder::Host finderHost, BracketMatcher::Host bracketHost,
+             LanguageServers& servers, Completion::Host completionHost)
         : Box(ui::Direction::Column), number(paneNumber), tabBar(add(std::make_unique<TabBar>(painter, theme))),
           finder(std::make_shared<Finder>(findSettings, std::move(finderHost))),
-          brackets(std::make_shared<BracketMatcher>(std::move(bracketHost))),
+          brackets(std::make_shared<BracketMatcher>(std::move(bracketHost))), completion(std::move(completionHost)),
           findBox(add(std::make_unique<FindBox>(painter, theme, findSettings, *finder))),
-          view(add(std::make_unique<TextView>(textPainter, painter, theme, style)))
+          view(add(std::make_unique<TextView>(textPainter, painter, theme, servers, style)))
     {
         tabBar.setLength(ui::Length::natural());
         findBox.setLength(ui::Length::natural());
         view.setFinder(finder.get());
         view.setBrackets(brackets.get());
+        view.setCompletion(&completion);
     }
 
     void showText(FileView* file, PanelWidgets& panels) // or its message, for null
@@ -49,6 +51,7 @@ public:
         findBox.sync();
         finder->update();
         brackets->update(file ? &file->state : nullptr, file ? &file->file.highlighter : nullptr);
+        completion.update();
     }
     void showPanel(PanelKind kind, PanelWidgets& panels)
     {
@@ -87,6 +90,7 @@ public:
     TabBar& tabBar;
     const std::shared_ptr<Finder> finder;
     const std::shared_ptr<BracketMatcher> brackets;
+    Completion completion;
     FindBox& findBox;
     TextView& view;
 
@@ -100,6 +104,7 @@ private:
         }
         view.setTextState(state, file ? &file->file.highlighter : nullptr, file ? &file->file.problems : nullptr);
         finder->setTextState(state);
+        completion.setText(state, file ? &file->file.highlighter : nullptr);
         if (!state)
         {
             brackets->update(nullptr, nullptr);
@@ -212,9 +217,9 @@ private:
 };
 
 PaneArea::PaneArea(TextPainter& interfacePainter, TextPainter& filePainter, const Theme& colors, Workspace& shownWorkspace,
-                   PanelWidgets& panelWidgets, Finding findingNeeds, uint64_t shownWindow, std::string emptyMessage)
+                   PanelWidgets& panelWidgets, Finding findingNeeds, Code codeNeeds, uint64_t shownWindow, std::string emptyMessage)
     : painter(interfacePainter), textPainter(filePainter), theme(colors), workspace(shownWorkspace), panels(panelWidgets),
-      finding(std::move(findingNeeds)), window(shownWindow),
+      finding(std::move(findingNeeds)), code(std::move(codeNeeds)), window(shownWindow),
       message(std::move(emptyMessage))
 {
     sync();
@@ -261,8 +266,20 @@ void PaneArea::sync()
             .changed = [this, pane = place.pane] { textChanged(pane, false); },
             .moved = [this, pane = place.pane] { textChanged(pane, true); },
         };
+        LanguageServers& servers = code.servers;
+        Completion::Host completionHost = {
+            .ask = [&servers](const Buffer& buffer, size_t offset,
+                              std::function<void(std::vector<Suggestion>)> answer) {
+                return servers.suggest(buffer, offset, std::move(answer));
+            },
+            .cancel = [&servers](uint64_t question) { servers.cancel(question); },
+            .starters = [&servers](const Buffer& buffer) { return servers.suggestionStarters(buffer); },
+            .changed = [this, pane = place.pane] { textChanged(pane, false); },
+            .tell = [this](const std::string& text) { workspace.files().showMessage(text); },
+        };
         PaneView& added = add(std::make_unique<PaneView>(place.pane, painter, textPainter, theme, style, finding.settings,
-                                                         std::move(finderHost), std::move(bracketHost)));
+                                                         std::move(finderHost), std::move(bracketHost), servers,
+                                                         std::move(completionHost)));
         reportTabClicks(added.tabBar);
         added.findBox.setOnFocused([this, pane = place.pane] { workspace.focusPane(pane); });
         added.findBox.setOnChanged([this] {
@@ -289,6 +306,11 @@ void PaneArea::sync()
                 onChanged();
             }
         });
+        added.view.setOnGoToDefinition([this] { code.goToDefinition(); });
+        added.view.setRename(&code.rename, code.keysOf);
+        added.view.setOnRename([this] { code.startRename(); });
+        added.view.setOnTell(
+            [this](const std::string& text, bool isError) { workspace.files().showMessage(text, isError); });
         added.view.setOnZoom([this](float notches) {
             if (onZoom)
             {

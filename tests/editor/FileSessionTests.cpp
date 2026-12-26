@@ -749,3 +749,36 @@ TEST_CASE("session: a file that has loaded doesn't take away another message")
     REQUIRE(f.session.message());
     CHECK(f.session.message()->text == "Something's wrong");
 }
+
+TEST_CASE("session: read-only files")
+{
+    Fixture f;
+    using OpenAs = FileSession::OpenAs;
+    f.session.open(f.file("a"), {}, OpenAs::ReadOnly);
+    f.runAll();
+    CHECK(f.buffer().isReadOnly());
+    uint64_t number = f.workspace.activeTab()->view()->file.number;
+    f.session.save(number);
+    CHECK(f.jobs.empty());
+    REQUIRE(f.session.message());
+    CHECK(f.session.message()->text == "This file is read-only");
+    osmium::buffer::Encoding before = f.buffer().encoding();
+    f.session.changeEncoding(number, osmium::buffer::Encoding::Utf16Le);
+    CHECK(f.buffer().encoding() == before);
+
+    // Going to a place in it keeps it so; opening it as usual doesn't.
+    f.session.open(f.file("a"), {}, OpenAs::AsItIs);
+    CHECK(f.buffer().isReadOnly());
+    f.session.open(f.file("a"));
+    CHECK_FALSE(f.buffer().isReadOnly());
+    f.session.open(f.file("a"), {}, OpenAs::ReadOnly); // it's being edited
+    CHECK_FALSE(f.buffer().isReadOnly());
+
+    // A copy of one is the user's own.
+    f.session.open(f.file("b"), {}, OpenAs::ReadOnly);
+    f.runAll();
+    f.session.saveAs(f.workspace.activeTab()->view()->file.number, f.file("copy"));
+    f.runAll();
+    CHECK(f.onDisk("copy") == "B");
+    CHECK_FALSE(f.buffer().isReadOnly());
+}

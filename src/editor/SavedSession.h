@@ -23,6 +23,7 @@ enum class PanelKind : uint8_t
     Files,  // the opened folder's tree
     Search, // for a text, in all its files
     Problems, // that language servers have reported
+    References, // to a name
 };
 
 // Where a hidden panel was: in this pane, at that place among its tabs. If
@@ -49,6 +50,7 @@ struct SavedTab
     TextPlace caret; // only that of the primary cursor
     TextPlace anchor;
     ScrollPosition scroll;
+    bool readOnly = false;
 };
 
 struct SavedPane

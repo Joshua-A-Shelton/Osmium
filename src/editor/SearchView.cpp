@@ -15,8 +15,6 @@ namespace {
 constexpr size_t tabWidth = 4;
 // In columns.
 constexpr float leftPadding = 1.0f;
-constexpr float arrowWidth = 2.0f; // with the gap after it
-constexpr float lineIndent = 3.0f;
 
 constexpr std::string_view noFolder = "Ctrl+K Ctrl+O to open a folder";
 
@@ -25,7 +23,9 @@ constexpr std::string_view noFolder = "Ctrl+K Ctrl+O to open a folder";
 SearchView::SearchView(TextPainter& textPainter, const Theme& colors, FolderSearch& folderSearch,
                        FolderReplace& folderReplace, Host viewHost, SearchViewStyle viewStyle)
     : painter(textPainter), theme(colors), search(folderSearch), replace(folderReplace), host(std::move(viewHost)),
-      style(viewStyle)
+      style(viewStyle),
+      rows(painter, theme, search, {.openSelected = host.openSelected, .redraw = [this] { requestRedraw(); }},
+           {.fontSize = style.fontSize, .lineSpacing = style.lineSpacing})
 {
     TextFieldStyle fieldStyle = {.fontSize = style.fontSize, .lineSpacing = style.fieldSpacing};
     queryField = &add(std::make_unique<TextField>(painter, theme, "Find in files", fieldStyle));
@@ -83,7 +83,7 @@ void SearchView::open(bool withReplacement, const std::optional<std::string>& te
 
 void SearchView::searchChanged()
 {
-    setHover(std::nullopt); // another row may be under the pointer now
+    rows.pointerLeft(); // another row may be under the pointer now
     requestLayout();
 }
 
@@ -91,7 +91,7 @@ void SearchView::setQuery(const buffer::SearchQuery& query)
 {
     if (query != search.query())
     {
-        scrollRow = 0;
+        rows.scrollToTop();
         search.setQuery(query);
         requestLayout();
     }
@@ -111,7 +111,12 @@ bool SearchView::runCommand(std::string_view name)
 {
     if (name.starts_with("results."))
     {
-        return runRowCommand(name);
+        if (name == "results.up" && search.rowCount() > 0 && search.selected() == 0)
+        {
+            setFocus(replaces ? Focus::Replacement : Focus::Query);
+            return true;
+        }
+        return rows.runCommand(name);
     }
     if (name == "search.run")
     {
@@ -141,7 +146,7 @@ bool SearchView::runCommand(std::string_view name)
         if (search.rowCount() > 0)
         {
             setFocus(Focus::Rows);
-            revealSelected();
+            rows.revealSelected();
         }
     }
     else if (name == "search.leave")
@@ -168,7 +173,7 @@ bool SearchView::runCommand(std::string_view name)
     {
         if (search.selectNextLine(name == "search.next"))
         {
-            revealSelected();
+            rows.revealSelected();
             host.openSelected();
         }
     }
@@ -179,70 +184,7 @@ bool SearchView::runCommand(std::string_view name)
     return true;
 }
 
-bool SearchView::runRowCommand(std::string_view name)
-{
-    if (search.rowCount() == 0)
-    {
-        return true;
-    }
-    size_t selected = search.selected();
-    FolderSearch::Row row = search.row(selected);
-    long page = std::max(1L, static_cast<long>(visibleRows()) - 1);
-    long all = static_cast<long>(search.rowCount());
-    if (name == "results.up" && selected == 0)
-    {
-        setFocus(replaces ? Focus::Replacement : Focus::Query);
-        return true;
-    }
-    if (name == "results.open")
-    {
-        row.line ? host.openSelected() : search.toggle(selected);
-    }
-    else if (name == "results.up" || name == "results.down")
-    {
-        search.moveSelection(name == "results.up" ? -1 : 1);
-    }
-    else if (name == "results.pageUp" || name == "results.pageDown")
-    {
-        search.moveSelection(name == "results.pageUp" ? -page : page);
-    }
-    else if (name == "results.first" || name == "results.last")
-    {
-        search.moveSelection(name == "results.first" ? -all : all);
-    }
-    else if (name == "results.expand")
-    {
-        search.isCollapsed(*row.file) ? search.toggle(selected) : search.moveSelection(row.line ? 0 : 1);
-    }
-    else if (name == "results.collapse")
-    {
-        if (row.line)
-        {
-            search.moveSelection(-static_cast<long>(*row.line) - 1); // to its file
-        }
-        else if (!search.isCollapsed(*row.file))
-        {
-            search.toggle(selected);
-        }
-    }
-    else if (name == "results.remove")
-    {
-        search.removeSelected();
-    }
-    else
-    {
-        return false;
-    }
-    revealSelected();
-    return true;
-}
-
 // --- Layout -----------------------------------------------------------------------
-
-LineMetrics SearchView::rowMetrics() const
-{
-    return painter.metrics(style.fontSize * displayScale(), style.lineSpacing);
-}
 
 LineMetrics SearchView::fieldMetrics() const
 {
@@ -251,7 +193,7 @@ LineMetrics SearchView::fieldMetrics() const
 
 void SearchView::displayScaleChanged()
 {
-    painter.preloadAscii(rowMetrics().pixelSize);
+    painter.preloadAscii(fieldMetrics().pixelSize);
 }
 
 void SearchView::layout()
@@ -307,58 +249,14 @@ void SearchView::layout()
     }
     summaryRect = {area.x, y, std::max(0.0f, summaryRight - area.x), m.lineHeight};
     y += m.lineHeight;
-    rowsRect = {area.x, y, area.width, std::max(0.0f, area.y + area.height - y)};
-}
-
-double SearchView::visibleRows() const
-{
-    return static_cast<double>(rowsRect.height / rowMetrics().lineHeight);
-}
-
-double SearchView::scroll() const
-{
-    return std::clamp(scrollRow, 0.0, std::max(0.0, static_cast<double>(search.rowCount()) - visibleRows()));
-}
-
-void SearchView::revealSelected()
-{
-    double selected = static_cast<double>(search.selected());
-    double lowest = std::max(0.0, selected + 1.0 - visibleRows());
-    scrollRow = std::max(lowest, std::min(scroll(), selected));
-    requestRedraw();
-}
-
-ui::Rect SearchView::rowRect(size_t row) const
-{
-    float height = rowMetrics().lineHeight;
-    double top = std::round((static_cast<double>(row) - scroll()) * static_cast<double>(height));
-    return {rowsRect.x, rowsRect.y + static_cast<float>(top), rowsRect.width, height};
-}
-
-std::optional<size_t> SearchView::rowAt(float x, float y) const
-{
-    if (!rowsRect.contains(x, y))
-    {
-        return std::nullopt;
-    }
-    size_t row = static_cast<size_t>(static_cast<double>((y - rowsRect.y) / rowMetrics().lineHeight) + scroll());
-    return row < search.rowCount() ? std::optional(row) : std::nullopt;
+    rows.place({area.x, y, area.width, std::max(0.0f, area.y + area.height - y)}, displayScale());
 }
 
 // --- Input ------------------------------------------------------------------------
 
-void SearchView::setHover(std::optional<size_t> row)
-{
-    if (row != hover)
-    {
-        hover = row;
-        requestRedraw();
-    }
-}
-
 void SearchView::pointerLeft()
 {
-    setHover(std::nullopt);
+    rows.pointerLeft();
     if (buttons.pointerLeft())
     {
         requestRedraw();
@@ -372,11 +270,7 @@ bool SearchView::handleEvent(const platform::Event& event)
     {
     case EventType::MouseDown:
         buttons.press(event);
-        if (std::optional<size_t> row = rowAt(event.x, event.y); row && event.button == platform::MouseButton::Left)
-        {
-            search.select(*row);
-            search.row(*row).line ? host.openSelected() : search.toggle(*row);
-        }
+        rows.press(event);
         return true;
     case EventType::MouseUp:
         if (std::string_view command = buttons.release(event); !command.empty())
@@ -385,23 +279,20 @@ bool SearchView::handleEvent(const platform::Event& event)
         }
         // The press gave the rows the keyboard. They only keep it if it was
         // on them.
-        if (focus == Focus::Rows && !rowsRect.contains(event.x, event.y))
+        if (focus == Focus::Rows && !rows.bounds().contains(event.x, event.y))
         {
             setFocus(Focus::Query);
         }
         return true;
     case EventType::MouseMoved:
-        setHover(rowAt(event.x, event.y));
+        rows.pointerAt(event.x, event.y);
         if (buttons.pointerAt(event.x, event.y))
         {
             requestRedraw();
         }
         return true;
     case EventType::Wheel:
-        scrollRow = scroll() + static_cast<double>(event.wheelY) * 3.0; // rows a notch
-        scrollRow = scroll();
-        setHover(std::nullopt);
-        requestRedraw();
+        rows.wheel(event);
         return true;
     default:
         return false;
@@ -444,86 +335,6 @@ std::string SearchView::summary() const
     return text;
 }
 
-Result<void> SearchView::drawRow(render::DrawList& list, size_t index, uint16_t clip)
-{
-    LineMetrics m = rowMetrics();
-    FolderSearch::Row row = search.row(index);
-    ui::Rect area = rowRect(index);
-    bool selected = index == search.selected();
-    if (selected || hover == index)
-    {
-        // Without the focus, the selected row is marked less.
-        list.addRect(area.x, area.y, area.width, area.height, selected && hasFocus() ? theme.selection : theme.hover, 0,
-                     clip);
-    }
-    float right = area.x + area.width;
-    float baseline = area.y + m.baseline;
-    float x = std::round(area.x + leftPadding * m.advance);
-    // Returns where it ends.
-    auto drawText = [&](std::string_view text, float left, render::Color color) -> Result<float> {
-        Result<void> drawn = painter.drawLine(list, text, m, tabWidth, left, baseline, area.x, right, color, clip);
-        float end = left + painter.width(text, m);
-        return drawn ? Result<float>(end) : std::unexpected(drawn.error());
-    };
-    auto finish = [](const Result<float>& drawn) {
-        return drawn ? Result<void>() : std::unexpected(drawn.error());
-    };
-    if (!row.line)
-    {
-        std::string_view path = (*search.results().files)[row.file->index];
-        size_t name = path.rfind('/') + 1; // 0 if there's none
-        Result<float> end = drawText(search.isCollapsed(*row.file) ? "▸" : "▾", x, theme.mutedText);
-        if (end)
-        {
-            end = drawText(path.substr(name), x + arrowWidth * m.advance, theme.text);
-        }
-        if (end)
-        {
-            end = drawText(std::to_string(row.file->matches.size()), *end + m.advance, theme.accent);
-        }
-        if (end && name > 0)
-        {
-            end = drawText(path.substr(0, name - 1), *end + m.advance, theme.mutedText);
-        }
-        return finish(end);
-    }
-
-    const project::FoundLine& line = row.file->lines[*row.line];
-    std::string_view text = row.file->textOf(*row.line);
-    Result<float> end = drawText(std::to_string(line.number + 1), x + lineIndent * m.advance, theme.faintText);
-    if (!end)
-    {
-        return finish(end);
-    }
-    x = *end + m.advance;
-    if (line.isCut)
-    {
-        if (end = drawText("…", x, theme.faintText); !end)
-        {
-            return finish(end);
-        }
-        x = *end;
-    }
-    for (const TextRange& match : row.file->matchesOf(*row.line))
-    {
-        size_t start = match.start - line.offset;
-        size_t matchEnd = std::min(match.end - line.offset, text.size()); // it may go on in the next line
-        if (start > text.size())
-        {
-            break; // in the part that isn't shown
-        }
-        float x0 = x + painter.width(text.substr(0, start), m);
-        float x1 = x + painter.width(text.substr(0, matchEnd), m);
-        if (x0 >= right)
-        {
-            break;
-        }
-        x1 = std::max(x1, x0 + std::round(2.0f * displayScale())); // it may be empty
-        list.addRect(x0, area.y, x1 - x0, area.height, theme.match, 0, clip);
-    }
-    return finish(drawText(text, x, theme.text));
-}
-
 Result<void> SearchView::draw(render::DrawList& list)
 {
     const ui::Rect& area = bounds();
@@ -541,17 +352,7 @@ Result<void> SearchView::draw(render::DrawList& list)
     {
         return drawn;
     }
-    uint16_t rowsClip = list.addClip(rowsRect.x, rowsRect.y, rowsRect.width, rowsRect.height);
-    double top = scroll();
-    size_t end = std::min(static_cast<size_t>(std::ceil(top + visibleRows())), search.rowCount());
-    for (size_t row = static_cast<size_t>(top); row < end; ++row)
-    {
-        if (drawn = drawRow(list, row, rowsClip); !drawn)
-        {
-            return drawn;
-        }
-    }
-    return {};
+    return rows.draw(list, hasFocus());
 }
 
 } // namespace osmium::editor

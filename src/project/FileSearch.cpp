@@ -39,6 +39,33 @@ std::span<const buffer::TextRange> FileMatches::matchesOf(size_t line) const
     return std::span(matches).subspan(start, end - start);
 }
 
+void addLine(FileMatches& found, std::string_view text, size_t lineStart, uint32_t number, size_t firstMatch)
+{
+    size_t match = firstMatch - lineStart;
+    size_t start = std::min(text.find_first_not_of(" \t"), match);
+    bool isCut = match - start > mostBefore;
+    if (isCut)
+    {
+        start = match - keptBefore;
+        while (isInsideCharacter(text, start))
+        {
+            ++start;
+        }
+    }
+    size_t end = text.size() > start && text.back() == '\r' ? text.size() - 1 : text.size();
+    if (end - start > longestText)
+    {
+        end = start + longestText;
+        while (isInsideCharacter(text, end))
+        {
+            --end;
+        }
+    }
+    found.lines.push_back({lineStart + start, number, static_cast<uint32_t>(found.text.size()),
+                           static_cast<uint32_t>(found.matches.size()), isCut});
+    found.text += text.substr(start, end - start);
+}
+
 FileMatches findInText(std::string_view text, buffer::Searcher& searcher, const std::atomic<bool>& cancelled,
                      size_t most)
 {
@@ -57,28 +84,7 @@ FileMatches findInText(std::string_view text, buffer::Searcher& searcher, const 
             }
             lineEnd = std::min(text.find('\n', match.start), text.size());
 
-            size_t start = std::min(text.find_first_not_of(" \t", lineStart), match.start);
-            bool isCut = match.start - start > mostBefore;
-            if (isCut)
-            {
-                start = match.start - keptBefore;
-                while (isInsideCharacter(text, start))
-                {
-                    ++start;
-                }
-            }
-            size_t end = lineEnd > start && text[lineEnd - 1] == '\r' ? lineEnd - 1 : lineEnd;
-            if (end - start > longestText)
-            {
-                end = start + longestText;
-                while (isInsideCharacter(text, end))
-                {
-                    --end;
-                }
-            }
-            found.lines.push_back({start, number, static_cast<uint32_t>(found.text.size()),
-                                   static_cast<uint32_t>(found.matches.size()), isCut});
-            found.text += text.substr(start, end - start);
+            addLine(found, text.substr(lineStart, lineEnd - lineStart), lineStart, number, match.start);
         }
         found.matches.push_back(match);
     }
@@ -86,6 +92,24 @@ FileMatches findInText(std::string_view text, buffer::Searcher& searcher, const 
     found.matches.shrink_to_fit();
     found.text.shrink_to_fit();
     return found;
+}
+
+std::optional<std::string> textToSearch(const std::filesystem::path& path)
+{
+    std::optional<FileStamp> stamp = fileStamp(path); // nothing if it's a pipe, say
+    if (!stamp || !stamp->exists || stamp->size > largestSearched)
+    {
+        return std::nullopt;
+    }
+    Result<std::vector<std::byte>> bytes = readFile(path);
+    if (!bytes)
+    {
+        return std::nullopt;
+    }
+    std::string_view raw(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    std::string converted;
+    std::string_view text = buffer::decode(raw, buffer::encodingOf(raw), converted);
+    return text.substr(0, binaryCheck).contains('\0') ? std::nullopt : std::optional(std::string(text));
 }
 
 SearchedFile searchFile(const std::filesystem::path& path, buffer::Searcher& searcher,

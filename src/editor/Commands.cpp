@@ -44,10 +44,21 @@ constexpr Command commandList[] = {
     {"files.toggle", "Show or Hide Files"},
     {"minimap.toggle", "Show or Hide Minimap"},
     {"files.focus", "Go to Files"},
+    {"go.definition", "Go to Definition"},
+    {"go.references", "Go to References"},
+    {"go.implementations", "Go to Implementations"},
+    {"go.back", "Go Back", repeats},
+    {"go.forward", "Go Forward", repeats},
+    {"code.documentation", "Show Documentation"},
+    {"code.suggestions", "Show Suggestions"},
+    {"code.rename", "Rename"},
+    {"code.undoRename", "Undo Rename"},
     {"problems.toggle", "Show or Hide Problems"},
     {"problems.next", "Next Problem", repeats},
     {"problems.previous", "Previous Problem", repeats},
     {"problems.leave", "Problems: Back to Text"},
+    {"references.toggle", "Show or Hide References"},
+    {"references.leave", "References: Back to Text"},
     {"servers.restart", "Restart Language Servers"},
     {"files.newFile", "New File"},
     {"files.newFolder", "New Folder"},
@@ -106,8 +117,8 @@ constexpr Command commandList[] = {
     {"search.show", "Find in Files"},
     {"search.showReplace", "Replace in Files"},
     {"search.toggle", "Show or Hide Search"},
-    {"search.next", "Next Search Result", repeats},
-    {"search.previous", "Previous Search Result", repeats},
+    {"search.next", "Next Result", repeats},
+    {"search.previous", "Previous Result", repeats},
     {"search.undoReplace", "Undo Replace in Files"},
     {"search.run", "Search: Search Again"},
     {"search.matchCase", "Search: Match Case"},
@@ -129,6 +140,7 @@ constexpr Command commandList[] = {
     {"results.collapse", "Hide the File's Lines", repeats},
     {"results.open", "Open Selected"},
     {"results.remove", "Leave Out", repeats},
+    {"rename.inComments", "Rename: In Comments and Strings"},
     {"start.up", "Up", repeats},
     {"start.down", "Down", repeats},
     {"start.open", "Open Selected"},
@@ -229,6 +241,13 @@ constexpr DefaultKey keysEverywhere[] = {
     {"Ctrl+K Ctrl+M", "minimap.toggle"},
     {"Ctrl+Shift+E", "files.focus"},
     {"Alt+6", "problems.toggle"},
+    {"Alt+3", "references.toggle"},
+    {"F12", "go.definition"},
+    {"Shift+F12", "go.references"},
+    {"Ctrl+F12", "go.implementations"},
+    {"Ctrl+K Ctrl+Z", "code.undoRename"},
+    {"Ctrl+Alt+Left", "go.back"},
+    {"Ctrl+Alt+Right", "go.forward"},
     {"F8", "problems.next"},
     {"Shift+F8", "problems.previous"},
     {"Ctrl+K Ctrl+Shift+L", "servers.restart"},
@@ -296,6 +315,10 @@ constexpr DefaultKey keysInEditor[] = {
     {"Tab", "edit.tab"},
     {"Shift+Tab", "edit.outdent"},
     {"Ctrl+/", "edit.comment"},
+    {"Ctrl+Space", "code.suggestions"},
+    {"Ctrl+K Ctrl+H", "code.documentation"},
+    {"F2", "code.rename"},
+    {"Alt+C", "rename.inComments"},
     {"Ctrl+Shift+\\", "cursor.bracket"},
     {"Up", "cursor.up"},
     {"Down", "cursor.down"},
@@ -418,6 +441,19 @@ constexpr DefaultKey keysInProblems[] = {
     {"Enter", "results.open"},
     {"Escape", "problems.leave"},
 };
+constexpr DefaultKey keysInReferences[] = {
+    {"Up", "results.up"},
+    {"Down", "results.down"},
+    {"PageUp", "results.pageUp"},
+    {"PageDown", "results.pageDown"},
+    {"Home", "results.first"},
+    {"End", "results.last"},
+    {"Right", "results.expand"},
+    {"Left", "results.collapse"},
+    {"Enter", "results.open"},
+    {"Delete", "results.remove"},
+    {"Escape", "references.leave"},
+};
 constexpr DefaultKey keysInSearchPanel[] = {
     {"Escape", "search.leave"},
     {"Tab", "search.otherField"},
@@ -444,7 +480,8 @@ bool isKeyContext(std::string_view name)
 {
     return name == editorContext || name == fieldContext || name == paletteContext || name == menuContext ||
            name == treeContext || name == namingContext || name == findContext || name == replaceContext ||
-           name == searchContext || name == resultsContext || name == problemsContext || name == startContext;
+           name == searchContext || name == resultsContext || name == problemsContext || name == referencesContext ||
+           name == startContext;
 }
 
 ui::Keymap defaultKeymap()
@@ -474,6 +511,7 @@ ui::Keymap defaultKeymap()
     addAll(keysInSearch, searchContext);
     addAll(keysInResults, resultsContext);
     addAll(keysInProblems, problemsContext);
+    addAll(keysInReferences, referencesContext);
     addAll(keysInStart, startContext);
     addAll(keysInSearchPanel, searchContext);
     addAll(keysInSearchPanel, resultsContext);
@@ -491,7 +529,7 @@ std::string newKeyFile()
 // open menu), "tree" (the file tree), "naming" (while a name is typed
 // there), "find" (the find box), "replace" (its second field), "search" (the
 // Search panel), "results" (what it has found), "problems" (the Problems
-// panel) or "start" (the list of recent folders). null as the command removes
+// panel), "references" (the References panel) or "start" (the list of recent folders). null as the command removes
 // a built-in shortcut.
 [
     // { "keys": "Ctrl+D", "command": "edit.deleteRight", "context": "editor" },
@@ -521,6 +559,8 @@ std::string newKeyFile()
     add(keysInFindBox, " (find, replace)");
     add(keysInSearch, " (search)");
     add(keysInResults, " (results)");
+    add(keysInProblems, " (problems)");
+    add(keysInReferences, " (references)");
     add(keysInStart, " (start)");
     add(keysInSearchPanel, " (search, results)");
     return text;

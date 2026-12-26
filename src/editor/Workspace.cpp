@@ -628,23 +628,25 @@ Tab* Workspace::findPanel(PanelKind panel) const
     return nullptr;
 }
 
-// The Problems panel starts across the bottom, the others at the left.
+// The Problems and the References panel start across the bottom, the others at the left.
 static bool startsAtLeft(PanelKind panel)
 {
-    return panel != PanelKind::Problems;
+    return panel != PanelKind::Problems && panel != PanelKind::References;
 }
 
-// After the tab of another panel, or where one was that's hidden now.
-PanelPlace Workspace::placeBesidePanels() const
+// After the tab of another panel that starts on the same side, or where one was
+// that's hidden now.
+PanelPlace Workspace::placeBesidePanels(PanelKind panel) const
 {
+    auto isBeside = [&](PanelKind other) { return startsAtLeft(other) == startsAtLeft(panel); };
     for (const std::unique_ptr<Pane>& pane : paneList)
     {
-        if (std::ranges::any_of(pane->tabs, [](const auto& tab) { return tab->panel() && startsAtLeft(*tab->panel()); }))
+        if (std::ranges::any_of(pane->tabs, [&](const auto& tab) { return tab->panel() && isBeside(*tab->panel()); }))
         {
             return {pane->number, pane->tabs.size()};
         }
     }
-    auto hidden = std::ranges::find_if(panelPlaces, [](const auto& item) { return startsAtLeft(item.first); });
+    auto hidden = std::ranges::find_if(panelPlaces, [&](const auto& item) { return isBeside(item.first); });
     return hidden != panelPlaces.end() ? PanelPlace{hidden->second.pane, SIZE_MAX} : PanelPlace{};
 }
 
@@ -660,7 +662,7 @@ void Workspace::showPanel(PanelKind panel)
     }
     if (!panelPlaces.contains(panel))
     {
-        panelPlaces[panel] = startsAtLeft(panel) ? placeBesidePanels() : PanelPlace{};
+        panelPlaces[panel] = placeBesidePanels(panel);
     }
     PanelPlace place = panelPlaces[panel];
     Pane* pane = findPane(place.pane);
@@ -742,6 +744,7 @@ SavedTab savedTab(const Tab& tab)
     saved.caret = placeOf(view->state.primaryCursor().head);
     saved.anchor = placeOf(view->state.primaryCursor().anchor);
     saved.scroll = view->state.scroll;
+    saved.readOnly = buffer.isReadOnly();
     return saved;
 }
 
@@ -818,7 +821,7 @@ void Workspace::restore(std::optional<SavedSession> saved, std::vector<Unsaved> 
         {
             if (!tab.panel && !tab.file.empty())
             {
-                add(tab.file);
+                add(tab.file).readOnly = tab.readOnly;
             }
         }
     }

@@ -18,7 +18,8 @@ std::vector<PaletteEntry> paletteEntries(std::span<const std::string> recent, co
     {
         if (!command.name.starts_with("palette.") && !command.name.starts_with("menu.") &&
             !command.name.starts_with("tree.") && !command.name.starts_with("naming.") &&
-            !command.name.starts_with("results.") && !command.name.starts_with("start."))
+            !command.name.starts_with("results.") && !command.name.starts_with("start.") &&
+            !command.name.starts_with("rename."))
         {
             entries.push_back({std::string(command.name), std::string(command.title),
                                ui::keysText(keymap.keysFor(command.name, contexts))});

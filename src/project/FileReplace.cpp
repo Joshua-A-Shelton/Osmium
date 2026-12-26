@@ -40,6 +40,25 @@ Result<bool> rewrite(const std::filesystem::path& path,
     return true;
 }
 
+NewText withReplaced(std::string_view text, std::span<const buffer::TextRange> places,
+                     const std::function<std::string(const buffer::TextRange& place)>& textFor)
+{
+    NewText result;
+    size_t copied = 0;
+    for (const buffer::TextRange& place : places)
+    {
+        std::string replacement = textFor(place);
+        result.text += text.substr(copied, place.start - copied);
+        result.replaced.places.push_back({result.text.size(), replacement.size(), place.end - place.start});
+        result.replaced.originals += text.substr(place.start, place.end - place.start);
+        result.text += replacement;
+        copied = place.end;
+    }
+    result.text += text.substr(copied);
+    result.replaced.newText = std::hash<std::string_view>()(result.text);
+    return result;
+}
+
 } // namespace
 
 std::optional<NewText> replaceMatches(std::string_view text, const Replacing& what,
@@ -58,20 +77,21 @@ std::optional<NewText> replaceMatches(std::string_view text, const Replacing& wh
     size_t lineFeed = text.find('\n');
     bool hasCarriageReturns = lineFeed != std::string_view::npos && lineFeed > 0 && text[lineFeed - 1] == '\r';
     buffer::Replacer replacer(what.query, what.replacement, hasCarriageReturns ? "\r\n" : "\n");
-    NewText result;
-    size_t copied = 0;
-    for (const buffer::TextRange& match : matches)
+    return withReplaced(text, matches, [&](const buffer::TextRange& match) { return replacer.textFor(text, match); });
+}
+
+std::optional<NewText> replaceName(std::string_view text, std::string_view oldName, std::string_view newName,
+                                   std::span<const buffer::TextRange> places)
+{
+    bool areThere = std::ranges::all_of(places, [&](const buffer::TextRange& place) {
+        return place.end <= text.size() && place.start <= place.end &&
+               text.substr(place.start, place.end - place.start) == oldName;
+    });
+    if (!areThere)
     {
-        std::string replacement = replacer.textFor(text, match);
-        result.text += text.substr(copied, match.start - copied);
-        result.replaced.places.push_back({result.text.size(), replacement.size(), match.end - match.start});
-        result.replaced.originals += text.substr(match.start, match.end - match.start);
-        result.text += replacement;
-        copied = match.end;
+        return std::nullopt;
     }
-    result.text += text.substr(copied);
-    result.replaced.newText = std::hash<std::string_view>()(result.text);
-    return result;
+    return withReplaced(text, places, [&](const buffer::TextRange&) { return std::string(newName); });
 }
 
 std::optional<std::string> restoreMatches(std::string_view text, const Replaced& replaced)
@@ -94,12 +114,12 @@ std::optional<std::string> restoreMatches(std::string_view text, const Replaced&
     return result;
 }
 
-Result<std::optional<Replaced>> replaceInFile(const std::filesystem::path& path, const Replacing& what,
-                                              std::span<const buffer::TextRange> matches)
+Result<std::optional<Replaced>> changeFile(const std::filesystem::path& path,
+                                           const std::function<std::optional<NewText>(std::string_view text)>& change)
 {
     Replaced replaced;
     Result<bool> done = rewrite(path, [&](std::string_view text) -> std::optional<std::string> {
-        std::optional<NewText> changed = replaceMatches(text, what, matches);
+        std::optional<NewText> changed = change(text);
         if (!changed)
         {
             return std::nullopt;
@@ -112,6 +132,18 @@ Result<std::optional<Replaced>> replaceInFile(const std::filesystem::path& path,
         return std::unexpected(done.error());
     }
     return *done ? std::optional(std::move(replaced)) : std::nullopt;
+}
+
+Result<bool> canChange(const std::filesystem::path& path, const std::function<bool(std::string_view text)>& isRight)
+{
+    Result<std::vector<std::byte>> bytes = readFile(path);
+    if (!bytes)
+    {
+        return std::unexpected(bytes.error());
+    }
+    std::string_view raw(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    std::string converted;
+    return isRight(buffer::decode(raw, buffer::encodingOf(raw), converted));
 }
 
 Result<bool> restoreFile(const std::filesystem::path& path, const Replaced& replaced)

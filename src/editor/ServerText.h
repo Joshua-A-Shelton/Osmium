@@ -40,6 +40,8 @@ public:
     {
         return isWhole || !changes.empty();
     }
+    // The text is what the server has again.
+    void forgetChanges();
     // All of them; the server has the version with this number then.
     std::vector<lsp::TextChange> take(int64_t version);
 

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -37,10 +38,18 @@ struct FileMatches
     std::span<const buffer::TextRange> matchesOf(size_t line) const;
 };
 
+// Adds a line, whose matches are to be added after it. `text` is all of it, and
+// `lineStart` and `firstMatch` are places in the file's.
+void addLine(FileMatches& found, std::string_view text, size_t lineStart, uint32_t number, size_t firstMatch);
+
 // The lines with matches. The text of a very long line is only a part of it,
 // with the first match.
 FileMatches findInText(std::string_view text, buffer::Searcher& searcher, const std::atomic<bool>& cancelled,
                      size_t most = buffer::mostMatches);
+
+// A file's text. Nothing if it can't be read, is too large to look at, or isn't
+// text.
+std::optional<std::string> textToSearch(const std::filesystem::path& path);
 
 struct SearchedFile
 {

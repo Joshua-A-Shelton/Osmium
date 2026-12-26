@@ -20,6 +20,7 @@
 #include "core/Error.h"
 #include "core/Json.h"
 #include "editor/Languages.h"
+#include "editor/PluginDescription.h"
 #include "editor/Settings.h"
 #include "editor/Theme.h"
 #include "ui/Keymap.h"
@@ -65,6 +66,9 @@ public:
     }
 
     std::vector<std::string> loadKeys();
+    // What plugins add. A key that's taken stays what it is: by one of
+    // Osmium's commands, or an earlier one in the list. Loads the keys again.
+    std::vector<std::string> setPluginCommands(std::vector<PluginCommand> commands);
     std::vector<std::string> loadLanguages()
     {
         return knownLanguages.load(languagesFolder());
@@ -110,6 +114,7 @@ private:
     // One that has no file: a built-in one, or the desktop's.
     std::optional<Theme> knownTheme(std::string_view name) const;
     std::vector<std::string> loadTheme();
+    ui::Keymap builtInKeys() const; // and the plugins'
     std::filesystem::path projectSettingsPath() const;
     std::filesystem::path languagesFolder() const;
     Result<std::filesystem::path> makeOwn(std::filesystem::path path, const std::string& contents) const;
@@ -122,6 +127,7 @@ private:
     Theme currentTheme;
     std::string loadedTheme; // currentTheme's name
     ui::Keymap currentKeymap;
+    std::vector<PluginCommand> pluginCommands;
     Languages knownLanguages;
     bool systemDark = true;
     std::optional<Theme> desktopTheme;

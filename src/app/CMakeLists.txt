@@ -10,6 +10,12 @@ target_link_libraries(osmium PRIVATE osmium_core osmium_platform osmium_project 
 # assets next to the executable.
 target_compile_definitions(osmium PRIVATE "OSMIUM_ASSETS_DIR=\"${PROJECT_SOURCE_DIR}/assets\"")
 
+# So is the program that runs plugins, in the build folder.
+target_compile_definitions(osmium PRIVATE "OSMIUM_PLUGIN_HOST=\"${OSMIUM_PLUGIN_HOST}\"")
+if(TARGET osmium_plugin_host)
+    add_dependencies(osmium osmium_plugin_host)
+endif()
+
 # Slag's header for the D3D12 Agility SDK exports, which must live in the
 # executable itself. Only Windows uses it.
 target_link_libraries(osmium PRIVATE slag::slag)

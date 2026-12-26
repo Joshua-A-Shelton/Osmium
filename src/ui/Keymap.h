@@ -63,6 +63,11 @@ public:
     // around the focus (nearest first), or null. If its keys are longer
     // than `pressed`, it's waiting for the rest.
     const KeyBinding* find(std::span<const KeyStroke> pressed, std::span<const std::string_view> contexts) const;
+    // One that these keys would get in the way of, or that would be in the way
+    // of them: the same keys, or the first of them, where both may apply. Null
+    // if there's none. Contexts can be inside of others (a text field in a
+    // panel), so only two that never are count as apart.
+    const KeyBinding* conflict(std::span<const KeyStroke> keys, std::string_view context) const;
     // The shortcut that runs a command, given the contexts: to show beside
     // it. One of the user's if there is one. Empty if no keys lead to it.
     std::span<const KeyStroke> keysFor(std::string_view command, std::span<const std::string_view> contexts) const;

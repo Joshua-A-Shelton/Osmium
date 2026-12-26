@@ -1156,6 +1156,21 @@ std::filesystem::path stateFolder()
     return base.empty() ? base : base / "osmium";
 }
 
+std::filesystem::path dataFolder()
+{
+#if defined(_WIN32)
+    std::filesystem::path base = pathVariable("LOCALAPPDATA");
+#else
+    std::filesystem::path base = pathVariable("XDG_DATA_HOME");
+    if (!base.is_absolute()) // as above
+    {
+        base = pathVariable("HOME");
+        base = base.empty() ? base : base / ".local" / "share";
+    }
+#endif
+    return base.empty() ? base : base / "osmium";
+}
+
 std::filesystem::path kdeConfigFolder()
 {
 #if defined(_WIN32)
@@ -1175,6 +1190,15 @@ std::filesystem::path kdeConfigFolder()
     }
     return {};
 #endif
+}
+
+Result<void> openPage(const std::string& address)
+{
+    if (!SDL_OpenURL(address.c_str()))
+    {
+        return fail(ErrorCode::Platform, std::format("couldn't open {}: {}", address, SDL_GetError()));
+    }
+    return {};
 }
 
 Result<void> setClipboardText(const std::string& text)

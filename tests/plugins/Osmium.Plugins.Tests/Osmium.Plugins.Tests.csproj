@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests of the C# code (spec §9.5). A program that runs them all, which
+       ctest starts. xUnit in the form without Microsoft's testing platform,
+       and so without its telemetry. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.4" />
+    <ProjectReference Include="../../../src/plugins/osmium-plugin-host/osmium-plugin-host.csproj" />
+    <!-- Only built: the tests load it as the host does. -->
+    <ProjectReference Include="../hello/hello.csproj" ReferenceOutputAssembly="false"
+                      Private="false" OutputItemType="HelloPlugin" />
+  </ItemGroup>
+
+  <Target Name="CopyHello" AfterTargets="Build">
+    <Copy SourceFiles="@(HelloPlugin);@(HelloPlugin->'%(RootDir)%(Directory)%(Filename).pdb')" DestinationFolder="$(OutDir)hello" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

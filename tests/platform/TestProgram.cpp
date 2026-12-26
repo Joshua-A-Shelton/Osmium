@@ -364,6 +364,13 @@ int run(const std::vector<std::filesystem::path>& arguments)
         }
         return 0;
     }
+    if (what.empty()) // takes everything, and says nothing
+    {
+        char buffer[4096];
+        while (readInput(buffer, sizeof(buffer)))
+        {
+        }
+    }
     if (what == "sleep")
     {
         std::this_thread::sleep_for(std::chrono::seconds(60));

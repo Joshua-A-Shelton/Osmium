@@ -1,0 +1,20 @@
+<Project>
+  <!-- Settings shared by every C# project (spec §9): the plugin library, the
+       plugin host, the plugins that come with Osmium, and their tests. -->
+
+  <PropertyGroup>
+    <!-- .NET 10 if it's installed, else a newer one rather than none. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!-- CMake passes the version, and a path under its build folder; these
+         are for building from an IDE. -->
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)build/dotnet</ArtifactsPath>
+  </PropertyGroup>
+</Project>

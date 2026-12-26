@@ -3,8 +3,10 @@
 #include "buffer/Encoding.h"
 #include "core/File.h"
 #include "core/Json.h"
+#include "core/Log.h"
 #include "editor/Commands.h"
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <iterator>
@@ -76,23 +78,56 @@ UserFiles::UserFiles(std::filesystem::path configFolder)
 {
 }
 
+std::vector<std::string> UserFiles::setPluginCommands(std::vector<PluginCommand> commands)
+{
+    pluginCommands = std::move(commands);
+    return loadKeys();
+}
+
+ui::Keymap UserFiles::builtInKeys() const
+{
+    ui::Keymap keymap = defaultKeymap();
+    for (const PluginCommand& command : pluginCommands)
+    {
+        if (command.keys.empty())
+        {
+            continue;
+        }
+        if (const ui::KeyBinding* taken = keymap.conflict(command.keys, command.context))
+        {
+            logWarning("{} doesn't get {}, which is the key of {}", command.name, ui::keysText(command.keys), taken->command);
+            continue;
+        }
+        keymap.add({command.keys, command.context, command.name});
+    }
+    return keymap;
+}
+
 std::vector<std::string> UserFiles::loadKeys()
 {
     std::vector<std::string> problems;
     std::filesystem::path path = folder / "keys.json";
     if (folder.empty() || !isThere(path))
     {
-        currentKeymap = defaultKeymap();
+        currentKeymap = builtInKeys();
         return problems;
     }
     if (std::optional<Json> json = readUserFile(path, problems))
     {
-        currentKeymap = defaultKeymap();
-        addProblems(path,
-                    ui::readKeyFile(
-                        *json, currentKeymap, [](std::string_view name) { return findCommand(name) != nullptr; },
-                        isKeyContext),
-                    problems);
+        currentKeymap = builtInKeys();
+        // One that isn't Osmium's may be of a plugin that's off, or gone.
+        auto isCommand = [](std::string_view name) {
+            return findCommand(name) || (name.contains('.') && !isOwnCommand(name));
+        };
+        addProblems(path, ui::readKeyFile(*json, currentKeymap, isCommand, isKeyContext), problems);
+        for (const ui::KeyBinding& binding : currentKeymap.bindings())
+        {
+            if (!findCommand(binding.command) &&
+                !std::ranges::contains(pluginCommands, binding.command, &PluginCommand::name))
+            {
+                logInfo("keys.json has a key for {}, which no plugin that's on has", binding.command);
+            }
+        }
     }
     return problems;
 }

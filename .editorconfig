@@ -1,0 +1,52 @@
+# How C# and the project files around it are written: as in Crucible (spec §9.5).
+# The C++ code goes by .clang-format.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{json,xml,csproj,props,targets,slnx,yml}]
+indent_style = space
+indent_size = 2
+
+# C#: standard .NET conventions, checked by `dotnet format`.
+[*.cs]
+indent_style = space
+indent_size = 4
+
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_new_line_before_open_brace = all
+dotnet_sort_system_directives_first = true
+csharp_style_var_for_built_in_types = false:suggestion
+
+# PascalCase for types, methods, properties, events, and constants.
+dotnet_naming_symbols.pascal_symbols.applicable_kinds = class, struct, interface, enum, delegate, method, property, event
+dotnet_naming_style.pascal_case.capitalization = pascal_case
+dotnet_naming_rule.pascal_symbols_are_pascal_case.symbols = pascal_symbols
+dotnet_naming_rule.pascal_symbols_are_pascal_case.style = pascal_case
+dotnet_naming_rule.pascal_symbols_are_pascal_case.severity = warning
+
+dotnet_naming_symbols.constants.applicable_kinds = field
+dotnet_naming_symbols.constants.required_modifiers = const
+dotnet_naming_rule.constants_are_pascal_case.symbols = constants
+dotnet_naming_rule.constants_are_pascal_case.style = pascal_case
+dotnet_naming_rule.constants_are_pascal_case.severity = warning
+
+# _camelCase for private fields.
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+dotnet_naming_rule.private_fields_are_underscore_camel_case.symbols = private_fields
+dotnet_naming_rule.private_fields_are_underscore_camel_case.style = underscore_camel_case
+dotnet_naming_rule.private_fields_are_underscore_camel_case.severity = warning
+
+# camelCase for parameters and locals.
+dotnet_naming_symbols.locals_and_parameters.applicable_kinds = parameter, local
+dotnet_naming_style.camel_case.capitalization = camel_case
+dotnet_naming_rule.locals_and_parameters_are_camel_case.symbols = locals_and_parameters
+dotnet_naming_rule.locals_and_parameters_are_camel_case.style = camel_case
+dotnet_naming_rule.locals_and_parameters_are_camel_case.severity = warning

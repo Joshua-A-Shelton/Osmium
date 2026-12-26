@@ -22,6 +22,9 @@ struct Command
 
 std::span<const Command> commands();
 const Command* findCommand(std::string_view name); // null if there's none
+// Whether it begins like one of these, up to the ".": then it can't be a
+// plugin's (Plugins.h).
+bool isOwnCommand(std::string_view name);
 
 // The key contexts: a file's text, any one-line text field, the command
 // palette and quick open (the list; what's typed goes to the field in it), an

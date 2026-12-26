@@ -191,6 +191,9 @@ std::vector<std::string> interfaceFonts();
 // The folder for what Osmium remembers by itself (which files were open,
 // unsaved text), such as ~/.local/state/osmium. The same goes for it.
 std::filesystem::path stateFolder();
+// The folder for what the user adds to Osmium besides that (plugins), such as
+// ~/.local/share/osmium. The same goes for it.
+std::filesystem::path dataFolder();
 // The folder in which KDE keeps the desktop's settings, such as the colors.
 // Empty if this isn't KDE.
 std::filesystem::path kdeConfigFolder();
@@ -201,6 +204,9 @@ std::filesystem::path gitIgnoreFile();
 // The system clipboard, as UTF-8 text.
 Result<void> setClipboardText(const std::string& text);
 std::string clipboardText(); // empty if there's no text on it
+
+// Opens a web page in the user's browser.
+Result<void> openPage(const std::string& address);
 
 // Queues `task` to run on the main thread, and wakes it with a
 // TasksPosted event. Callable from any thread: this is how workers hand

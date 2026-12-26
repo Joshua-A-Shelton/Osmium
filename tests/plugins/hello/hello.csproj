@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A small plugin for tests, and to try things with (spec §9.5): what's
+       built is a folder that can be copied to the plugins folder. -->
+
+  <PropertyGroup>
+    <AssemblyName>Hello</AssemblyName>
+    <RootNamespace>Hello</RootNamespace>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The host brings this one. -->
+    <ProjectReference Include="../../../src/plugins/Osmium.Plugins/Osmium.Plugins.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

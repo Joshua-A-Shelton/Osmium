@@ -18,6 +18,7 @@
 #include "editor/Notices.h"
 #include "editor/PaneArea.h"
 #include "editor/PanelWidgets.h"
+#include "editor/Plugins.h"
 #include "editor/ProblemList.h"
 #include "editor/Picker.h"
 #include "editor/Rename.h"
@@ -74,6 +75,7 @@ public:
         const editor::Notices& notices; // shown in the workspace's focused window
         const editor::ProblemList& problems; // for the status line
         editor::LanguageServers& servers;
+        const editor::Plugins& plugins; // for the palette
         std::function<void()> goToDefinition; // of the name at the cursor
         editor::Rename& rename;
         std::function<void()> startRename; // of the same name

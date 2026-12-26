@@ -60,6 +60,7 @@ constexpr Command commandList[] = {
     {"references.toggle", "Show or Hide References"},
     {"references.leave", "References: Back to Text"},
     {"servers.restart", "Restart Language Servers"},
+    {"plugins.restart", "Restart Plugins"},
     {"files.newFile", "New File"},
     {"files.newFolder", "New Folder"},
     {"files.rename", "Rename"},
@@ -251,6 +252,7 @@ constexpr DefaultKey keysEverywhere[] = {
     {"F8", "problems.next"},
     {"Shift+F8", "problems.previous"},
     {"Ctrl+K Ctrl+Shift+L", "servers.restart"},
+    {"Ctrl+K Ctrl+Shift+X", "plugins.restart"},
     {"Ctrl+K Ctrl+S", "keys.edit"},
     {"Ctrl+,", "settings.edit"},
     {"Ctrl+K Ctrl+,", "project.settings"},
@@ -474,6 +476,14 @@ const Command* findCommand(std::string_view name)
 {
     auto found = std::ranges::find(commandList, name, &Command::name);
     return found != std::end(commandList) ? found : nullptr;
+}
+
+bool isOwnCommand(std::string_view name)
+{
+    std::string_view group = name.substr(0, name.find('.'));
+    return std::ranges::any_of(commandList, [&](const Command& command) {
+        return command.name.substr(0, command.name.find('.')) == group;
+    });
 }
 
 bool isKeyContext(std::string_view name)

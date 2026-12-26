@@ -483,7 +483,8 @@ void AppWindow::showPalette()
 {
     closePicker();
     auto commands = std::make_shared<editor::PaletteList>(
-        editor::paletteEntries(shared.recentCommands, shared.userFiles.keymap(), tree.keyContexts()));
+        editor::paletteEntries(shared.recentCommands, shared.userFiles.keymap(), tree.keyContexts(),
+                               shared.plugins.commands()));
     openPicker(std::move(commands), "palette.show", [this](const std::string& command) {
         std::erase(shared.recentCommands, command);
         shared.recentCommands.insert(shared.recentCommands.begin(), command);
@@ -634,6 +635,10 @@ void AppWindow::handleKeyDown(const platform::Event& event)
             command && (command->repeats || !event.repeat))
         {
             runCommand(command->name);
+        }
+        else if (!command && !event.repeat) // a plugin's
+        {
+            runCommand(outcome.command);
         }
         break;
     }

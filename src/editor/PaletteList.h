@@ -4,6 +4,7 @@
 // their titles, each with its shortcut.
 
 #include "editor/PickerList.h"
+#include "editor/PluginDescription.h"
 
 #include <span>
 #include <string>
@@ -25,9 +26,10 @@ struct PaletteEntry
 
 // Every command that makes sense in the palette: the `recent` ones first
 // (the latest first), then the others by title. `contexts` are those around
-// the focus: they decide which shortcuts apply.
+// the focus: they decide which shortcuts apply. `more` are plugins' commands.
 std::vector<PaletteEntry> paletteEntries(std::span<const std::string> recent, const ui::Keymap& keymap,
-                                         std::span<const std::string_view> contexts);
+                                         std::span<const std::string_view> contexts,
+                                         std::span<const PluginCommand> more = {});
 
 class PaletteList : public PickerList
 {

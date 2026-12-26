@@ -9,7 +9,8 @@ Licensed under zlib (`LICENSE`).
 
 Needs CMake 3.25+, Ninja, a C++23 compiler (GCC 14+, Clang 18+, or current
 MSVC), and a GPU that meets Slag's baseline (on Linux: Vulkan 1.4 with
-`VK_EXT_descriptor_heap`, e.g. Mesa 26.2+).
+`VK_EXT_descriptor_heap`, e.g. Mesa 26.2+). The .NET SDK (10 or newer)
+is needed for plugins; without it, Osmium is built without them.
 
 ```bash
 cmake --preset debug && cmake --build --preset debug

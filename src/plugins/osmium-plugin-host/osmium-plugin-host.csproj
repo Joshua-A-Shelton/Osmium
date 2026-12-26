@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The program that runs plugins (spec §9.2). Osmium starts it, and talks
+       to it over its standard input and output. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Osmium.PluginHost</RootNamespace>
+    <!-- Small and quick to start, rather than ready for many requests. -->
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Osmium.Plugins.Tests" />
+    <ProjectReference Include="../Osmium.Plugins/Osmium.Plugins.csproj" />
+  </ItemGroup>
+
+</Project>

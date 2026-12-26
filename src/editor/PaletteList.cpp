@@ -11,7 +11,8 @@
 namespace osmium::editor {
 
 std::vector<PaletteEntry> paletteEntries(std::span<const std::string> recent, const ui::Keymap& keymap,
-                                         std::span<const std::string_view> contexts)
+                                         std::span<const std::string_view> contexts,
+                                         std::span<const PluginCommand> more)
 {
     std::vector<PaletteEntry> entries;
     for (const Command& command : commands())
@@ -24,6 +25,10 @@ std::vector<PaletteEntry> paletteEntries(std::span<const std::string> recent, co
             entries.push_back({std::string(command.name), std::string(command.title),
                                ui::keysText(keymap.keysFor(command.name, contexts))});
         }
+    }
+    for (const PluginCommand& command : more)
+    {
+        entries.push_back({command.name, command.title, ui::keysText(keymap.keysFor(command.name, contexts))});
     }
     auto place = [&](const PaletteEntry& entry) { return std::ranges::find(recent, entry.name) - recent.begin(); };
     std::ranges::sort(entries, [&](const PaletteEntry& a, const PaletteEntry& b) {

@@ -30,6 +30,7 @@
 #include "editor/Notices.h"
 #include "editor/PanelWidgets.h"
 #include "editor/PlaceHistory.h"
+#include "editor/Plugins.h"
 #include "editor/ProblemList.h"
 #include "editor/ProblemsView.h"
 #include "editor/QuickOpen.h"
@@ -114,6 +115,12 @@ std::filesystem::path cleanPath(const std::filesystem::path& path)
     std::filesystem::path absolute = std::filesystem::absolute(path, error);
     std::filesystem::path clean = (error ? path : absolute).lexically_normal();
     return !clean.has_filename() && clean.has_relative_path() ? clean.parent_path() : clean;
+}
+
+// A file or folder in one that may be empty, as the system doesn't give it.
+std::filesystem::path inside(const std::filesystem::path& folder, std::string_view name)
+{
+    return folder.empty() ? folder : folder / name;
 }
 
 // `toOpen`: files, and a folder, to start with.
@@ -326,6 +333,36 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             .indexed = [&] { platform::postToMainThread([&] { askReferencesAgain(); }); },
         },
         session, userFiles.languages());
+    std::function<void(const std::vector<std::string>&)> reportProblems; // set below
+    editor::Plugins plugins(
+        {
+            .toMainThread = [](std::function<void()> task) { platform::postToMainThread(std::move(task)); },
+            .now = [] { return Clock::now(); },
+            .notify = notify,
+            .withdraw = withdraw,
+            .commandsChanged = [&] { reportProblems(userFiles.setPluginCommands(plugins.commands())); },
+            .watch = [&] { platform::postToMainThread([&] { watchFolders(); }); },
+            .copy =
+                [&](const std::string& text) {
+                    if (Result<void> copied = platform::setClipboardText(text); !copied)
+                    {
+                        session.showMessage(sentence(copied.error().message), true);
+                    }
+                },
+            .openPage =
+                [&](const std::string& page) {
+                    if (Result<void> opened = platform::openPage(page); !opened)
+                    {
+                        session.showMessage(sentence(opened.error().message), true);
+                    }
+                },
+        },
+        {
+            .program = pathFromText(OSMIUM_PLUGIN_HOST),
+            .folder = inside(platform::dataFolder(), "plugins"),
+            .memory = inside(platform::stateFolder(), "plugins.json"),
+        },
+        editor::dotNetAdvice());
     auto applyServerSettings = [&] {
         servers.setEnabled(userFiles.settings().languageServers);
         servers.setBuildFolder(pathFromText(userFiles.settings().buildFolder));
@@ -480,6 +517,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                 }
                 session.foldersChanged(folders);
                 servers.foldersChanged(folders);
+                plugins.foldersChanged(folders);
                 if (!kdeFolder.empty() &&
                     std::ranges::any_of(folders, [&](const auto& folder) { return isWithin(folder, kdeFolder); }))
                 {
@@ -497,6 +535,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             std::vector<std::filesystem::path> folders = project.foldersToWatch();
             std::ranges::move(session.foldersToWatch(), std::back_inserter(folders));
             std::ranges::move(servers.foldersToWatch(), std::back_inserter(folders));
+            std::ranges::move(plugins.foldersToWatch(), std::back_inserter(folders));
             if (!kdeFolder.empty())
             {
                 folders.insert(folders.end(),
@@ -579,8 +618,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             focusedWindow().updateInputArea();
         });
     };
-    std::function<void(const std::vector<std::string>&)> reportProblems; // these are set below
-    std::function<void()> settingsChanged;
+    std::function<void()> settingsChanged; // these are set below
     std::function<void(const std::filesystem::path&)> renameIn;
     bool starting = true; // what it starts with isn't there yet
     auto showsStart = [&] {
@@ -1374,6 +1412,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {"problems.next", nextProblem(true)},
         {"problems.previous", nextProblem(false)},
         {"servers.restart", [&](AppWindow&) { servers.restart(); }},
+        {"plugins.restart", [&](AppWindow&) { plugins.restart(); }},
         {"files.newFile", inFileTree("files.newFile")},
         {"files.newFolder", inFileTree("files.newFolder")},
         {"files.rename", inFileTree("files.rename")},
@@ -1496,6 +1535,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         .notices = notices,
         .problems = problemList,
         .servers = servers,
+        .plugins = plugins,
         .goToDefinition = goToDefinition,
         .rename = rename,
         .startRename = startRename,
@@ -1516,6 +1556,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
                 if (command != std::end(appCommands))
                 {
                     command->run(from);
+                }
+                else
+                {
+                    plugins.run(name);
                 }
             },
         .changed = changed,
@@ -1598,6 +1642,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
             session.showMessage(std::format("There are unsaved changes in {}: open it to restore them",
                                             otherFolder));
         }
+        plugins.load();
         report(startProblems);
         refreshWindows();
     };
@@ -1744,6 +1789,10 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         {
             servers.runDue();
         }
+        if (std::optional<Clock::time_point> due = plugins.dueAt(); due && *due <= now)
+        {
+            plugins.runDue();
+        }
         if (std::optional<Clock::time_point> due = notices.dueAt(); due && *due <= now)
         {
             notices.removeOld(now);
@@ -1755,7 +1804,7 @@ int run(render::BlendSpace blendSpace, std::span<const std::filesystem::path> to
         }
         std::optional<Clock::time_point> workDue;
         for (std::optional<Clock::time_point> due : {folderSearch.startsAt(), backup.dueAt(), sessionDue, zoomDue, servers.dueAt(),
-                                                       notices.dueAt()})
+                                                       plugins.dueAt(), notices.dueAt()})
         {
             workDue = due && (!workDue || *due < *workDue) ? due : workDue;
         }

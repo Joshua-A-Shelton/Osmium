@@ -93,6 +93,14 @@ add_library(osmium_document STATIC
     SessionStore.cpp
     Settings.h
     Settings.cpp
+    DotNetAdvice.h
+    DotNetAdvice.cpp
+    PluginDescription.h
+    PluginDescription.cpp
+    PluginHost.h
+    PluginHost.cpp
+    Plugins.h
+    Plugins.cpp
     PlaceHistory.h
     PlaceHistory.cpp
     PlaceMarks.h

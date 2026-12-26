@@ -114,6 +114,7 @@ it ourselves when it's a contained problem that's also worth learning
 | msdfgen (core only) | MIT | Multi-channel signed distance field generation | Not used: we write our own MSDF generator (§10.4, decided 2026-12-19) |
 | .NET runtime and SDK | MIT | Runs the plugin host (§9.3); the SDK builds it. Not linked into the editor | **Approved (2026-12-19)** |
 | doctest | MIT | Tests only, never shipped | **Approved (2026-12-19)** |
+| xUnit (`xunit.v3.mtp-off` 4.0.4, the form without Microsoft's telemetry packages, and the packages it needs) | Apache-2.0; Microsoft's packages MIT or the .NET library license | Tests of the C# code only, never shipped | **Approved (2026-12-26)** |
 | Slang | Apache-2.0 with LLVM exception | Build-time shader compiler (as in Slag), never shipped | **Approved (2026-12-19)** |
 | libwayland-client, its headers and `wayland-scanner`; the `xdg-toplevel-drag-v1` protocol file (in `third_party/wayland/`) | MIT | Dragging tabs between windows on Wayland (§10.5). Linux only. The library is loaded at run time; the rest is for building, and without it Osmium builds without this | **Approved (2026-12-22)** |
 | JetBrains Mono | SIL OFL | The bundled default editor font, in `assets/fonts/` with its license | **Approved (2026-12-19)** |
@@ -878,26 +879,35 @@ Two separate questions follow from that: **where** plugin code runs
 
 ### 9.2 Isolation: plugins run in a separate host process
 
-Whatever the language, plugins are loaded by **`osmium-plugin-host`**
-(placeholder), a separate process, not by the editor:
+Whatever the language, plugins are loaded by **`osmium-plugin-host`**,
+a separate process, not by the editor:
 
-- If a plugin crashes, it takes down the host, not the editor. The editor
-  notices, tells the user which plugin was running, restarts the host,
-  and disables a plugin that keeps crashing.
-- The editor **never waits** on a plugin. Every plugin request has a
-  deadline; a late answer is dropped (with a warning that names the
-  plugin), never a frozen UI.
-- To keep process crossings rare, the host keeps its **own copy of every
-  open document**, kept in sync with incremental edits (the same edit
-  stream LSP uses). A plugin reading the document is a local call, not a
-  round trip.
+- If a plugin crashes, it takes down the host, not the editor.
+- **After a crash** (Decided 2026-12-26) the host is restarted as a language server
+  is (§8.1): after 1, 2, then 4 seconds, and ten good minutes start the count again;
+  the plugins get their open files again. If it keeps crashing, only the plugin that
+  was running at the crash is turned off, with a notification that names it and has a
+  button to turn it on again. If it can't be told which it was, the host stays off,
+  with a Restart button.
+- The editor **never waits** on a plugin, so a slow one never freezes the UI.
+  **There's no time limit for an answer** (Decided 2026-12-26; before, every request
+  was to have one): it may take as long as it needs, and is dropped once the user has
+  moved on. Instead the editor asks the host now and then whether it's alive; no reply
+  for 10 seconds counts as a crash.
+- **The host has no copy of a file's text unless a plugin subscribes to it**
+  (Decided 2026-12-25; before, it was to have one of every open file). Other
+  plugins ask for the part they need. When a file is opened, its text only
+  passes through a language's plugin to the server, and after that only the
+  edits do. The editor gives positions in the form a server wants, as that
+  needs the text.
 - Plugin code runs at the full speed of its language inside the host. The
   only isolation cost is latency per message (tens of microseconds over a
   pipe or shared memory), which is fine for everything plugins do in v1.
 - **Decided (2026-12-19):** one shared host for all plugins by default
   (the .NET runtime is loaded once); a plugin marked `isolated`
   (placeholder) gets a host of its own, so its crashes affect only
-  itself.
+  itself. The C++ plugin, and later the C# one, run in the shared host
+  (Decided 2026-12-26).
 
 This is the model VS Code uses with its extension host. Because the
 editor talks to the host only through a message protocol, the host
@@ -944,20 +954,27 @@ process, as here), Rider/ReSharper, and the JVM-based IDEs.
   by the editor as a child process and connected over a pipe (§9.4). The
   editor never hosts the .NET runtime itself, so the editor stays pure
   C++ and the host is plain C#, debuggable with normal .NET tools.
-- The host starts **lazily, in the background**, and only if plugins are
-  installed. It is not on the editor's startup path, and with no plugins
-  it costs no memory at all. Its memory (roughly 20–60 MB) is counted
-  against the host process, not the editor's budget in §1.
+- **A plugin is started when it's needed** (Decided 2026-12-26): when a file of its
+  language is opened, one of its commands is run, or an event it asked for happens.
+  Until then the host doesn't run and takes no memory. Its memory (roughly 20–60 MB)
+  is counted against the host process, not the editor's budget in §1.
 - Each plugin is loaded into its own **collectible
   `AssemblyLoadContext`**, so it can be unloaded and reloaded (hot reload
   during plugin development) without restarting the host.
 - The host runs on the JIT, not NativeAOT: NativeAOT can't load plugin
   assemblies at run time.
-- Plugin authors reference a small API assembly (`Osmium.Plugins`,
-  placeholder) that wraps the IPC protocol in ordinary C# types and
-  events.
-- Target: the current .NET LTS release at the time M10 starts **[confirm
-  then]**.
+- Plugin authors reference a small API assembly, **`Osmium.Plugins`**, that wraps the
+  messages in ordinary C# types and events. Both names are decided (2026-12-26).
+- **Made for .NET 10** (LTS, supported until November 2028), and may run on a newer
+  version if 10 isn't there (Decided 2026-12-25). Tried on Linux: a program built for
+  10 ran on 11.
+- **If .NET is missing or too old** (Decided 2026-12-26), a notification says so when a
+  plugin is first needed, and what doesn't work without it; the Plugins panel says it
+  too. On Linux it shows the system's own command, such as
+  `sudo pacman -S dotnet-runtime`, with a button that copies it. The package is
+  `dotnet-runtime` on Arch, `dotnet-runtime-10.0` on Ubuntu, Debian and Red Hat's
+  systems; elsewhere it only says what's needed from the package manager. On Windows a
+  button opens Microsoft's download page. For macOS it's asked when that comes.
 
 **Native tier (later).** The editor-side protocol doesn't care what
 language the host is written in. A native host loading C-ABI shared
@@ -968,10 +985,11 @@ through LLVM and so can't run on .NET directly.
 
 ### 9.4 IPC
 
-A binary message protocol over a pipe, with a shared-memory ring buffer
-added later if pipe throughput turns out to matter. Messages are
-versioned; the editor and the host check the protocol version on
-connect.
+**Decided (2026-12-26): JSON-RPC for everything**, framed as in LSP, over the host's
+standard input and output. (Proposed before: a binary format.) It's the format languages
+use anyway, and can be read in a log. Measured with a small .NET program on Linux: 0.02 ms
+there and back for a usual message, 1 ms for 1,000 suggestions (59 KB). Messages are
+versioned; the editor and the host check the version when they connect.
 
 ### 9.5 What plugins can do in v1
 
@@ -985,6 +1003,138 @@ connect.
 
 Plugins can't draw arbitrary UI in v1. Plugin panels (with a declarative
 widget description sent over IPC) come later.
+
+**Language support goes entirely into plugins** (Decided 2026-12-25). It's in the
+editor so far (§8.1); this replaces that:
+
+- The connection to a language server, and everything that's special to one server
+  or language, is a plugin's: for C++ and C# too. A plugin can also support a
+  language without a server.
+- What's drawn and how it's used stays in the editor: lists, boxes, panels, typing a
+  new name.
+- What servers have in common is a library, so that a language with an ordinary server
+  still needs only its file (§8.4).
+- That the .NET runtime is needed for it is accepted.
+- **To the editor, a language plugin looks like a language server**: they talk in LSP,
+  with messages of our own where LSP has none (whether a name is local, for example).
+  The plugin passes messages on, changes them, or answers itself.
+- **All of M10 is built before the rest of M6**, not only what languages need.
+- **C++ moves once its plugin does all the editor does today**: until then the built-in
+  way stays, then its code is deleted. The rest of the C++ features follow (§5.1, and
+  marking the uses of a name, dimming inactive code, switching between header and
+  source, call and type hierarchy), built in one step.
+
+**Details of these** (Decided 2026-12-26):
+
+- **Where they are:** each is a folder in `~/.local/share/osmium/plugins`, on Windows
+  `%LOCALAPPDATA%\osmium\plugins`. Those that come with Osmium lie next to the program.
+  A project can't bring any.
+- **`plugin.json`** in that folder says what a plugin adds: its commands, keys, languages
+  and settings. Osmium reads it without starting .NET.
+- **Permission:** plugins can do whatever a program can, as .NET can't fence them in. So
+  one that's new in the folder stays off until it's allowed in a notification, once.
+  Those that come with Osmium don't ask.
+- **The Plugins panel** (Ctrl+Shift+X, the View menu, the palette) is a list with a row
+  for each plugin: name, version, state. The selected row unfolds: description, author,
+  folder, last error, and buttons to turn it on or off, reload it and open its folder.
+- **Hot reload:** "Add folder..." in the panel adds a plugin's build folder as one under
+  development. That one is reloaded whenever a build changes it, others by a command.
+- **Keys:** a plugin gives way. Osmium's keys and the user's count first, then those of the
+  plugin that was allowed first. The panel says which key a plugin didn't get, and what
+  has it.
+- **Settings** are in `settings.json` under the plugin's name, checked like the others;
+  the plugin is told of changes.
+- **Icons beside a line** are the plugin's own images, SVG or PNG. SVG is read by our own
+  reader (§10.5), extended where usual icons need it; what it can't draw is reported to
+  the author. PNG is read by SDL (`SDL_LoadPNG`, in 3.4), so there's no new dependency;
+  damaged or very large ones are refused. Parts with `currentColor` get the color of the
+  theme that the plugin names.
+- **What a plugin writes** goes to Osmium's own log, with the plugin's name before it.
+- **Tests:** xUnit for the C# code (§4), and doctest with the real host.
+- **The example plugin** highlights TODO and FIXME in files, with an icon beside the line,
+  a count in the status line, and a command that goes to the next one. It comes with
+  Osmium, but is off until it's turned on in the panel.
+
+**Details of the first part** (Decided 2026-12-26, built the same day):
+
+- **Code of a plugin**, as in Crucible: a class derived from `Plugin`, with
+  `Start(Editor editor)`, which says what each command runs
+  (`editor.Commands.Add("hello.greet", Greet)`), and `Stop()`, which can be left out.
+- **A plugin is known by its folder's name**, and its commands begin with it. Its display
+  name can be another.
+- **`plugin.json`** (comments allowed): `name`, `version`, `author`, `description`,
+  `api` (the number of the plugin interface, 1 now), `assembly` (the file with its code),
+  and `commands`: for each name its `title` and, if wanted, `keys` and `context`, which
+  mean what they do in `keys.json`. A mistake gives a notification with the line, and the
+  plugin stays off. An unknown field is only logged, so that a plugin made for a newer
+  Osmium can still run; but one with a higher `api` stays off, with a notification.
+- **The palette** shows such a command as "Hello: Say Hello". A notification from a plugin
+  begins with its name too.
+- **The plugins folder is watched**: one that's added or removed is noticed at once.
+- **Permission:** `The plugin "Hello" is new. Plugins can do anything a program can, such as
+  reading and changing your files. Allow only what you trust.` with Allow and Don't Allow.
+  Closing it asks again at the next start. A plugin that's changed later isn't asked about
+  again. What was allowed is in `plugins.json` in the state folder (§10.7).
+- **`plugins.restart`** ("Restart Plugins", Ctrl+K Ctrl+Shift+X) restarts the host, also
+  after it was given up.
+- **Texts:** `The plugin "Hello" has crashed 4 times, so it's turned off. The log says more.`
+  (Turn On); `Plugins have crashed 4 times, so they aren't started again. The log says more.`
+  (Restart); `The plugin "Hello" needs .NET 10 or newer, which wasn't found. Install it with:
+  sudo pacman -S dotnet-runtime then choose Restart.` (Copy Command, Restart), on Windows
+  `... Install it, then choose Restart.` (Download Page, Restart).
+- **A command that fails** (an exception the plugin doesn't handle) gives a notification
+  with the message; the whole error is logged, and the host goes on.
+- **A stuck plugin:** the host also checks each plugin. If one hasn't let anything else of
+  its own run for 10 seconds: `The plugin "Hello" doesn't respond.`, with a Restart button.
+  Nothing is ended by itself, as it may be long work.
+- **A plugin turned off for crashing** stays off until it's turned on, also after Osmium
+  is restarted.
+- **A command that a crash interrupts** isn't run again: `"Hello: Say Hello" was
+  interrupted, as plugins have crashed. They are being restarted.` A crash while no command
+  runs is silent at first.
+- **A plugin that can't be started** goes off until Restart Plugins, and its commands
+  with it: `The plugin "Hello" couldn't be started: Hello.dll wasn't found.` (Restart).
+- **Folder names** may have letters, digits and "-", but not be what one of Osmium's own
+  commands begins with (`file`, `edit`, ...). Otherwise the plugin stays off, with a
+  notification that says why.
+- **The plugins folder is made** when Osmium starts, if it isn't there. A changed
+  `plugin.json` is read again at once, but code that's running stays until Restart Plugins.
+- **In `keys.json`** an unknown command is a mistake only if it begins like one of Osmium's
+  own. Others are taken for a plugin's, do nothing, and are logged.
+- **On Debian** there's no command to copy, as its own sources don't have .NET: a button
+  "Installation Guide" opens Microsoft's page for it. Elsewhere, where the package isn't
+  known: `Install it with your package manager, then choose Restart.`
+- **For authors:** `await editor.Notify(text)`, `await editor.NotifyError(text)`,
+  `editor.Log.Info/Warning/Error(text)`; what's written to the console is logged too.
+  A command can also be a method without `await`.
+- **One plugin's code runs one part at a time**, so it needs no locks: while one part waits
+  with `await`, the next may run. Different plugins run side by side, and heavy work goes to
+  other threads with `Task.Run`. Measured: 0.0006 ms a call instead of 0.0002; four parts
+  that compute take 146 ms instead of 36, but 37 with `Task.Run`.
+- **In the repository:** `src/plugins/Osmium.Plugins` (the library),
+  `src/plugins/osmium-plugin-host`, `plugins/` for those that come with Osmium,
+  `tests/plugins`. The C# style is Crucible's (its `.editorconfig`; warnings are errors).
+
+How the first part is built: the editor's side is in `src/editor`: `PluginDescription`
+(reads `plugin.json`), `PluginHost` (the process and its messages, which are listed in
+`Host.cs`), `Plugins` (permission, starting, crashes) and `DotNetAdvice`. The host is asked
+whether it's alive only while an answer is awaited, so an idle Osmium stays idle. CMake
+builds the C# projects (`cmake/OsmiumDotNet.cmake`); without the .NET SDK, Osmium is built
+without plugins. `tests/plugins/hello` is a plugin to try things with. Measured on Linux in
+a release build: the host answers after 32 ms and the first plugin runs after 40 ms, with
+10 MB of its own memory (32 MB with the files of .NET that it maps).
+
+**How it's built** (Decided 2026-12-26: in parts, with a stop after each to try it and to
+ask what's open for the next). The parts:
+
+1. **The host:** the C# projects in the build, starting and ending it, messages,
+   `plugin.json`, commands and keys, notifications, permission, the log, crashes and hangs,
+   missing .NET.
+2. **The panel:** turning plugins on and off, settings, reloading, hot reload.
+3. **Files:** reading and subscribing to texts, events, edits, highlights, icons, text in a
+   line, status items; the TODO plugin.
+4. **Languages:** the library for language servers, and the C++ plugin until it does all the
+   editor does now. Then it takes over, and the built-in code goes.
 
 ### 9.6 API stability
 
@@ -2116,7 +2266,7 @@ workspaces), M5 (the editing helpers, column selection) and M6
 | M7 | Terminal | PTY, VT parser, terminal panel |
 | M8 | Tasks | Task definitions, CMake and dotnet presets, problem matchers |
 | M9 | Debugger | DAP client, breakpoints, stepping, variables, debug console |
-| M10 | Plugins | C# plugin host and API assembly (§9.3), IPC, crash recovery, hot reload, an example plugin |
+| M10 | Plugins | C# plugin host and API assembly (§9.3), IPC, crash recovery, hot reload, an example plugin; language support moves there. **Comes before the rest of M6** (Decided 2026-12-25) |
 | M11 | Windows | Feature parity on Windows (D3D12), installer **[Open]** |
 | 1.0 | Release | Budgets met, docs written, licenses collected |
 
@@ -2235,6 +2385,8 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | Minimap: words as colored bars, moves along with long files, on by default but not in narrow panes; a thin scrollbar with marks for the whole file | §8.6 | 2026-12-23 |
 | Positions: byte offsets; UTF-8 to language servers, UTF-16 to those that can't | §7.3 | 2026-12-24 |
 | Language servers: first step (clangd, problems, notifications), with its details | §8.1 | 2026-12-24 |
+| Language support goes entirely into plugins, which look like language servers to the editor; the host keeps no copy of a text unless a plugin subscribes; M10 before the rest of M6; C++ moves once its plugin is equal | §9.2, §9.5, §13 | 2026-12-25 |
+| Plugin host for .NET 10 or newer; JSON-RPC for all messages; where plugins are, permission, crashes, the panel, hot reload, settings, icons, the TODO plugin; xUnit for C# tests | §4, §9 | 2026-12-26 |
 
 ### 15.2 Open
 
@@ -2245,11 +2397,9 @@ Osmium doesn't use, cost about 20 MB on Windows.
 | 3 | Text shaping: own shaper vs HarfBuzz (rasterizing is decided: coverage, §10.4) | §10.4 | Own simple shaper first; revisit for ligatures or complex scripts |
 | 4 | Syntax highlighting: whether tree-sitter is wanted beside the lexers | §8.4 | Lexers built 2026-12-23; tree-sitter deferred |
 | 5 | Process model: DAP, plugins, shells as child processes (decided for LSP) | §6.1 | Proposal, not yet reviewed |
-| 9 | Plugin IPC transport and message format | §9.4 | Proposal, not yet reviewed |
 | 11 | Retained UI design: further widgets (basics, layout and event routing decided 2026-12-21) | §10.1 | Added as needed |
 | 13 | In-house components: VT parser, file watching, PTYs (JSON and regex are built) | §4.2 | Proposal, not yet reviewed |
 | 14 | Windows installer format | §13 | Decide at M11 |
-| 15 | .NET version for the plugin host | §9.3 | Current LTS when M10 starts |
 | 16 | Switch the Slag pin from `metal` to `master` once merged | §12.2 | Check at each milestone |
 | 17 | Which GPU on multi-GPU machines: Slag's default `HighPerformance` (used in M0) or `LowPower` (integrated GPU, less power; but the monitor may hang off the discrete GPU) | §10.3 | Keep default; revisit if power matters |
 | 19 | D3D12 Agility SDK (Microsoft license, pulled in by Slag on Windows): accept for Osmium's Windows builds | §4 | Decide before M11 |

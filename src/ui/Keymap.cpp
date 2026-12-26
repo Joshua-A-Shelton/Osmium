@@ -214,6 +214,18 @@ const KeyBinding* Keymap::find(std::span<const KeyStroke> pressed, std::span<con
     return best;
 }
 
+const KeyBinding* Keymap::conflict(std::span<const KeyStroke> keys, std::string_view context) const
+{
+    auto mayMeet = [&](std::string_view other) {
+        return context.empty() || other.empty() || context == other || context == "field" || other == "field";
+    };
+    auto found = std::ranges::find_if(list, [&](const KeyBinding& binding) {
+        size_t common = std::min(binding.keys.size(), keys.size());
+        return mayMeet(binding.context) && std::ranges::equal(std::span(binding.keys).first(common), keys.first(common));
+    });
+    return found != list.end() ? &*found : nullptr;
+}
+
 std::span<const KeyStroke> Keymap::keysFor(std::string_view command, std::span<const std::string_view> contexts) const
 {
     // Pressing the keys must really get there: another binding may count

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What plugins are written against (spec §9.3): the only assembly of
+       Osmium's that they see. -->
+
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="osmium-plugin-host" />
+    <InternalsVisibleTo Include="Osmium.Plugins.Tests" />
+  </ItemGroup>
+
+</Project>

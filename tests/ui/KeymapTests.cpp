@@ -227,3 +227,22 @@ TEST_CASE("keys: the built-in shortcuts")
               .empty());
     CHECK(keymap.bindings().size() == before);
 }
+
+TEST_CASE("keymap: keys that are in each other's way")
+{
+    Keymap keymap;
+    keymap.add({*parseKeys("Ctrl+S"), "", "save"});
+    keymap.add({*parseKeys("Ctrl+K Ctrl+C"), "editor", "copy"});
+    keymap.add({*parseKeys("Enter"), "tree", "open"});
+    auto taken = [&](const char* keys, const char* context) {
+        const KeyBinding* found = keymap.conflict(*parseKeys(keys), context);
+        return found ? found->command : "";
+    };
+    CHECK(taken("Ctrl+S", "editor") == "save");
+    CHECK(taken("Ctrl+S Ctrl+S", "editor") == "save"); // would never get there
+    CHECK(taken("Ctrl+K", "") == "copy");              // or the other wouldn't
+    CHECK(taken("Ctrl+K Ctrl+D", "") == "");
+    CHECK(taken("Ctrl+K Ctrl+C", "tree") == "");
+    CHECK(taken("Enter", "editor") == "");
+    CHECK(taken("Enter", "field") == "open"); // a field may be in it
+}

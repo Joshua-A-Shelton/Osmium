@@ -30,6 +30,7 @@ endif()
 
 # Third-party code: Slag and SDL3, pinned (spec §4.1, §12.2).
 include(OsmiumDependencies)
+include(OsmiumDotNet)
 
 if(MSVC)
     # CMake turns exceptions on by default. Taken out for our own code, which
@@ -49,6 +50,7 @@ add_subdirectory(src/lsp)
 add_subdirectory(src/ui)
 add_subdirectory(src/project)
 add_subdirectory(src/editor)
+add_subdirectory(src/plugins)
 add_subdirectory(src/app)
 if(OSMIUM_BUILD_TOOLS)
     add_subdirectory(tools/textlab)
